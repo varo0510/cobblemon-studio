@@ -412,14 +412,14 @@
     <button class="projchip" onclick="showLauncher()" title="Cambiar de pack">📦 <b id="projName">—</b> ▾</button>
     <span class="pill" id="pf">pack_format ?</span>
     <span class="status-badge off" id="destBadge"><span class="dot"></span><span>sin carpeta</span></span>
+    <button class="btn small" id="btnCheckUpd" onclick="checkForUpdates(true)" title="Buscar actualizaciones">🔄</button>
     <button id="btnHome" class="small hide" onclick="goHome()" aria-label="Inicio">Inicio</button>
   </div>
 </header>
 <div class="apptabs" id="appTabbar"></div>
 <div id="updBanner" class="upd-banner hide">
   <span id="updMsg"></span>
-  <button class="btn small primary" onclick="updRestart()">Reiniciar</button>
-  <button class="btn small" onclick="$('updBanner').classList.add('hide')">Luego</button>
+  <span id="updActions"></span>
 </div>
 <div class="app-shell">
 <aside class="appside" id="appside">
@@ -2847,13 +2847,27 @@ function csComputeUnsaved(){
 let _lastUnsaved=null;
 function csNoteDirty(){ const d=csComputeUnsaved(); if(d!==_lastUnsaved){ _lastUnsaved=d; try{ csInvoke('set_unsaved',{flag:d}); }catch(e){} } }   // inmediato (sin race al cerrar)
 window.csNoteDirty=csNoteDirty;   // los iframes lo llaman cuando cambia su estado
-async function checkForUpdates(){
-  try{ const r=await csInvoke('check_and_update');
-    if(typeof r==='string' && r.indexOf('updated')===0){
-      const ver=r.split(':')[1]||''; const b=$('updBanner');
-      if(b){ $('updMsg').textContent='✓ Actualización '+(ver?('v'+ver+' '):'')+'lista. Reiniciar para aplicar.'; b.classList.remove('hide'); }
+function updDismiss(){ const b=$('updBanner'); if(b) b.classList.add('hide'); }
+function updShow(msg, actionsHtml){ const b=$('updBanner'); if(!b) return; $('updMsg').textContent=msg; $('updActions').innerHTML=actionsHtml; b.classList.remove('hide'); }
+async function checkForUpdates(manual){
+  const btn=$('btnCheckUpd'); const prevLbl=btn&&btn.textContent;
+  if(manual&&btn){ btn.disabled=true; btn.textContent='⏳'; }
+  try{
+    const r=await csInvoke('check_and_update');
+    if(typeof r!=='string'){ if(manual) updShow('⚠️ No se pudo comprobar (respuesta inesperada).', '<button class="btn small" onclick="updDismiss()">Vale</button>'); return; }
+    if(r.indexOf('updated:')===0){
+      const ver=r.slice('updated:'.length);
+      updShow('✓ Actualización '+(ver?('v'+ver+' '):'')+'lista. Reiniciar para aplicar.', '<button class="btn small primary" onclick="updRestart()">Reiniciar</button><button class="btn small" onclick="updDismiss()">Luego</button>');
+    } else if(r==='none'){
+      if(manual) updShow('✓ Ya tienes la última versión.', '<button class="btn small" onclick="updDismiss()">Vale</button>');
+    } else {   // 'error:...' o 'disabled:...' — al arrancar (sin red, etc.) se queda silencioso; a mano SÍ se avisa
+      console.warn('[cobblemon-studio] comprobación de actualización:', r);
+      if(manual) updShow('⚠️ No se pudo comprobar la actualización (revisa tu conexión e inténtalo de nuevo).', '<button class="btn small" onclick="updDismiss()">Vale</button>');
     }
-  }catch(e){ /* sin red / sin release todavía → silencioso */ }
+  }catch(e){
+    console.warn('[cobblemon-studio] comprobación de actualización:', e);
+    if(manual) updShow('⚠️ No se pudo comprobar la actualización (revisa tu conexión e inténtalo de nuevo).', '<button class="btn small" onclick="updDismiss()">Vale</button>');
+  }finally{ if(manual&&btn){ btn.disabled=false; btn.textContent=prevLbl; } }
 }
 function updRestart(){ csInvoke('restart_app').catch(()=>{}); }
 checkForUpdates();
