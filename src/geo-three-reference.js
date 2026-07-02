@@ -58,7 +58,11 @@ function buildCubeGeometry(cube, TW, TH) {
   // mirror X (handedness Bedrock -> Three.js): origin es esquina MIN
   let from = [-(origin[0] + size[0]), origin[1], origin[2]];
   let to   = [from[0] + size[0], from[1] + size[1], from[2] + size[2]];
-  for (let i = 0; i < 3; i++) { from[i] -= inflate; to[i] += inflate; if (from[i] === to[i]) to[i] += 0.001; }
+  // cubo "plano" (0 de profundidad en algún eje): sin separación, sus 2 caras opuestas (p.ej. north/south)
+  // quedan coincidentes -> z-fighting (parpadeo/ruido moteado) con el depth buffer no-logarítmico a distancias
+  // normales de cámara. 0.001 era insuficiente; con un margen mayor (aún invisible: <0.5% de 1 unidad de bloque)
+  // el z-buffer las separa de sobra.
+  for (let i = 0; i < 3; i++) { from[i] -= inflate; to[i] += inflate; if (from[i] === to[i]) to[i] += 0.05; }
 
   const geom = new THREE.BufferGeometry();
   const pos = new Float32Array(72); setShape(pos, from, to);

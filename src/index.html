@@ -331,13 +331,6 @@
   .tip:hover,.tip:focus-visible{background:var(--accent);color:var(--on-accent);outline:none}
   .tip:hover::after,.tip:focus-visible::after{content:attr(data-tip);position:absolute;left:50%;bottom:155%;transform:translateX(-50%);width:235px;background:#0d131c;border:1px solid var(--accent);border-radius:8px;padding:8px 11px;font-size:11.5px;line-height:1.5;color:var(--text);z-index:30;box-shadow:0 6px 20px rgba(0,0,0,.55);white-space:normal;text-align:left;font-weight:400}
   .tip:hover::before,.tip:focus-visible::before{content:"";position:absolute;left:50%;bottom:155%;transform:translateX(-50%) translateY(98%);border:6px solid transparent;border-top-color:var(--accent);z-index:31}
-  .intro summary{cursor:pointer;font-size:15px;color:var(--accent2);list-style:none}
-  .intro summary::-webkit-details-marker{display:none}
-  .intro[open] summary{margin-bottom:8px;border-bottom:1px solid var(--line);padding-bottom:8px}
-  .introbody{font-size:13px;line-height:1.6;color:#c6cedd}
-  .introbody p{margin:8px 0}.introbody ol{margin:6px 0;padding-left:22px}.introbody li{margin:4px 0}
-  .introbody code{background:#0d131c;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:11.5px;color:var(--accent2);font-family:Consolas,monospace}
-  .introbody b{color:var(--text)}
   /* secciones de la Guía */
   .gsec{border:1px solid var(--line);border-radius:10px;margin:8px 0;background:var(--bg2);overflow:hidden}
   .gsec>summary{cursor:pointer;list-style:none;padding:11px 14px;font-size:14.5px;font-weight:600;color:var(--accent2);user-select:none}
@@ -351,6 +344,21 @@
   .gbody code{background:#0d131c;border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-size:11.5px;color:var(--accent2);font-family:Consolas,monospace}
   .gnote{background:rgba(224,164,78,.10);border-left:3px solid var(--warn);border-radius:6px;padding:7px 10px;color:#e7dccb}
   .tipdemo{display:inline-grid;place-items:center;width:14px;height:14px;border-radius:50%;background:var(--accent);color:var(--on-accent);font-size:10px;font-weight:700;vertical-align:middle}
+  /* Guía: cabecera + layout de dos columnas (índice fijo a la izq + contenido a la dcha), igual de pulida que el resto */
+  .gd-head{display:flex;align-items:flex-start;gap:14px;flex-wrap:wrap;margin-bottom:14px;padding-bottom:14px;border-bottom:1px solid var(--line)}
+  .gd-headtext{flex:1;min-width:220px}
+  .gd-headtext h2{margin:0 0 3px;font-size:20px}
+  .gd-headtext p{margin:0;color:var(--dim);font-size:13px;line-height:1.5}
+  .gd-search{flex:0 0 100%;display:flex;gap:6px;align-items:center;margin-top:4px}
+  .gd-search input{flex:1;margin:0}
+  .gd-body{display:flex;align-items:flex-start;gap:20px}
+  .gd-toc{flex:0 0 200px;display:flex;flex-direction:column;gap:1px;position:sticky;top:0;max-height:calc(100vh - 220px);overflow-y:auto;padding-right:2px}
+  .gd-tocitem{display:block;width:100%;text-align:left;background:transparent;border:1px solid transparent;border-radius:7px;
+    padding:7px 10px;font-size:12px;font-weight:500;color:var(--dim);cursor:pointer;line-height:1.35;transition:color .12s,background .12s}
+  .gd-tocitem:hover{background:var(--panel2);color:var(--text)}
+  .gd-tocitem.on{background:color-mix(in srgb,var(--accent) 16%,transparent);color:var(--text);font-weight:600;border-color:color-mix(in srgb,var(--accent) 30%,transparent)}
+  .gd-content{flex:1;min-width:0}
+  @media(max-width:880px){ .gd-toc{display:none} }
   .sections{display:flex;gap:8px;margin-bottom:10px}
   .sections button{flex:1;justify-content:center;padding:11px;font-size:14px;font-weight:600;border-radius:10px;border:1px solid var(--line);background:var(--panel2);color:var(--dim)}
   .sections button.active{color:var(--on-accent);background:var(--accent);border-color:var(--accent)}
@@ -553,22 +561,29 @@
   </div>
 
   <div class="panel hide" id="guideScreen">
-    <h2 class="goaltitle" style="font-size:20px">Guía y ayuda</h2>
-    <p class="goalsub">Todo lo que hace esta herramienta, explicado de cero. Despliega cada sección. Si vas con prisa, lee solo “Empezar en 1 minuto”.</p>
-    <div class="row" style="gap:6px;align-items:center;margin:8px 0">
-      <input type="text" id="guideSearch" class="search" style="flex:1;margin:0" placeholder="🔍 Buscar en la guía (ej: textura, montura, instalar, biomas…)" oninput="filterGuide(this.value)">
-      <button class="small" onclick="guideAll(false)">Cerrar todo</button>
-      <button class="small" onclick="guideAll(true)">Abrir todo</button>
+    <div class="gd-head">
+      <div class="gd-headtext">
+        <h2>📖 Guía y ayuda</h2>
+        <p>Todo lo que hace esta herramienta, explicado de cero. Elige un tema del índice o busca directamente. Si vas con prisa, lee solo “Empezar en 1 minuto”.</p>
+      </div>
+      <div class="gd-search">
+        <input type="text" id="guideSearch" class="search" style="margin:0" placeholder="🔍 Buscar en la guía (ej: textura, montura, instalar, biomas…)" oninput="filterGuide(this.value)">
+        <button class="small" onclick="guideAll(false)">Cerrar todo</button>
+        <button class="small" onclick="guideAll(true)">Abrir todo</button>
+      </div>
     </div>
+    <div class="gd-body">
+      <nav class="gd-toc" id="gdToc"></nav>
+      <div class="gd-content" id="gdContent">
 
     <details class="gsec" open><summary>🚀 Empezar en 1 minuto</summary><div class="gbody">
       <ol>
-        <li>Pulsa <b>← Inicio</b> y elige <b>“Añadir un Pokémon nuevo”</b> (o cualquier objetivo).</li>
-        <li>En <b>Sección 1</b> elige una carpeta de trabajo (o crea una nueva).</li>
+        <li>Al abrir la app eliges en el <b>Inicio</b>: <b>crear un pack nuevo</b> (le pones nombre) o <b>abrir uno existente</b> (una carpeta con <code>pack.mcmeta</code>). A partir de ahí todo lo que hagas va a parar ahí.</li>
+        <li>En la barra lateral, abre <b>Crear</b> y elige lo que quieras hacer (p. ej. <b>Pokémon nuevo</b>). Cada opción es un asistente paso a paso.</li>
         <li>Rellena el formulario. Cada campo tiene una ayuda con el icono <span class="tipdemo">i</span>.</li>
-        <li>Pulsa <b>Generar</b>. Se crean los archivos en disco.</li>
-        <li>Pulsa <b>📦 Empaquetar .zip</b>: te crea el datapack y el resource pack listos.</li>
-        <li>Instálalos (mira “Instalar en Minecraft”) y a jugar.</li>
+        <li>Pulsa <b>Crear y añadir al pack</b> (o <b>Siguiente</b> en los de varios pasos). Se crean los archivos en disco al momento.</li>
+        <li>Ve a <b>Mi pack → Editar mi pack</b> para ver/tocar lo que llevas, o <b>Doctor del pack</b> para que te diga qué falta.</li>
+        <li>Cuando esté listo, <b>Mi pack → Exportar .zip</b> te da el datapack y el resource pack listos para instalar.</li>
       </ol>
       <p class="gnote">No necesitas saber qué es un datapack: la herramienta crea y empaqueta los archivos por ti. Lo único que aportas tú es el <b>arte</b> (dibujos y modelos), porque eso no se puede generar con un formulario.</p>
     </div></details>
@@ -579,31 +594,106 @@
         <li><b>Datapack</b> = la <b>lógica</b> (qué Pokémon existe, sus tipos y stats, dónde aparece, evoluciones, objetos, recetas…). Son archivos bajo <code>data/</code>. Va en el <b>servidor</b> (o en el mundo).</li>
         <li><b>Resource pack</b> = lo <b>visual y los textos</b> (modelo 3D, textura, animaciones, nombres). Son archivos bajo <code>assets/</code>. Va en el <b>cliente</b> (cada jugador).</li>
       </ul>
-      <p>Por eso al empaquetar se crean <b>DOS zips</b>: <code>&lt;nombre&gt;_datapack.zip</code> y <code>&lt;nombre&gt;_resourcepack.zip</code>. Un Pokémon nuevo necesita los dos: la lógica para existir y el resource para verse.</p>
+      <p>Por eso al exportar se crean <b>DOS zips</b>: <code>&lt;nombre&gt;_datapack.zip</code> y <code>&lt;nombre&gt;_resourcepack.zip</code>. Un Pokémon nuevo necesita los dos: la lógica para existir y el resource para verse.</p>
     </div></details>
 
     <details class="gsec"><summary>🧭 El flujo completo, paso a paso</summary><div class="gbody">
       <ol>
-        <li><b>Carpeta de trabajo</b> (Sección 1): una carpeta donde conviven <code>data/</code> y <code>assets/</code>. Puedes crear una nueva o reutilizar una existente (se le suma, no se borra nada).</li>
-        <li><b>Añade bloques</b> (Sección 2): cada bloque es una cosa (un Pokémon, un spawn, una baya…). Usa los <b>asistentes</b> para hacer varias cosas de golpe, o añade piezas sueltas desde 📦 Datapack / 🎨 Resource pack.</li>
-        <li><b>Comprueba</b> con <b>{ } ver JSON</b> (previsualiza un bloque) o el botón <b>? ayuda</b> de cada bloque.</li>
-        <li><b>Generar</b>: escribe los archivos. Marca <b>“Sobrescribir”</b> si quieres reemplazar los que ya existan.</li>
-        <li><b>Empaquetar .zip</b>: crea los dos zips listos para instalar.</li>
-        <li><b>Aporta el arte</b> que falte (texturas, modelos) — mira el <b>checklist</b> en “Explorar pack”.</li>
+        <li><b>Tu pack</b> (Inicio): crea uno nuevo o abre uno existente. Todo lo que generes se guarda DENTRO de esa carpeta (se le suma, no se borra nada).</li>
+        <li><b>Crea contenido</b>: en la barra lateral, los grupos <b>Crear / Mundo / Objetos / Recursos</b> abren un <b>asistente</b> por cada cosa (un Pokémon, un spawn, una baya…). Cada uno hace todo de una vez (los archivos JSON correctos, en sus rutas correctas).</li>
+        <li><b>Revisa lo que llevas</b>: <b>Mi pack → Contenido del pack</b> (vista general) o <b>Editar mi pack</b> (toca/edita cualquier cosa ya creada, incluida la textura).</li>
+        <li><b>Valida</b>: <b>Mi pack → Doctor del pack</b> detecta lo que falta o está roto, con un checklist accionable.</li>
+        <li><b>Exporta</b>: <b>Mi pack → Exportar .zip</b> crea los dos zips listos para instalar.</li>
+        <li><b>Aporta el arte</b> que falte (texturas, modelos) — el Doctor te dice exactamente qué falta y dónde va.</li>
       </ol>
     </div></details>
 
 
-    <details class="gsec"><summary>✨ Los asistentes (hacen todo de una vez)</summary><div class="gbody">
+    <details class="gsec"><summary>✨ Los asistentes (formularios guiados)</summary><div class="gbody">
+      <p>Cada apartado de <b>Crear / Mundo / Objetos / Recursos</b> en la barra lateral abre un asistente: un único formulario centrado, con su explicación arriba. Si toca un Pokémon, eliges uno de tu pack en un buscador que se <b>colapsa a una pastilla</b> en cuanto eliges (deja sitio al formulario y al visor 3D); pulsa <b>Cambiar</b> para elegir otro.</p>
       <ul>
-        <li><b>Pokémon nuevo:</b> crea species + apariencia (resolver) + poser + nombre (lang) + (opcional) spawn y Pokédex. Puedes <b>importar de Blockbench</b> (.bbmodel/.geo/.animation/.png) y los coloca solos.</li>
-        <li><b>Cambiar aspecto (reskin):</b> una versión recoloreada de un Pokémon usando su mismo cuerpo. Tú pones el .png.</li>
-        <li><b>Variante (forma regional):</b> otra versión con tipos/habilidades distintos (estilo Alola/Galar).</li>
-        <li><b>Complemento por objeto:</b> al darle un objeto, le aparece puesto (gorras de Pikachu).</li>
-        <li><b>Que aparezca (spawn + Pokédex):</b> eliges biomas, nivel y rareza.</li>
-        <li><b>Evolución:</b> conecta uno con otro (nivel, piedra, intercambio, amistad).</li>
+        <li><b>Reskin / nuevo aspecto:</b> cambia la textura o el aspecto de un Pokémon que ya existe.</li>
+        <li><b>Forma regional:</b> una variante con tipos, habilidades y textura propios (estilo Alola/Galar).</li>
+        <li><b>Cosmético:</b> al darle un objeto, el Pokémon cambia de aspecto (gorras de Pikachu).</li>
+        <li><b>Apariciones:</b> dónde y cuándo aparece (biomas, nivel, rareza).</li>
+        <li><b>Pokédex:</b> número y descripción de la entrada de un Pokémon.</li>
         <li><b>Montura:</b> hace montable un Pokémon (tierra/aire/agua).</li>
+        <li><b>Bayas, Fósiles, Marcas, Cañas, Materiales/cocina, Recetas:</b> un asistente propio por cada objeto, sin visor 3D.</li>
+        <li><b>Nombres / idiomas:</b> renombra o traduce cualquier cosa que hayas creado.</li>
       </ul>
+      <p class="gnote"><b>Pokémon nuevo</b>, <b>Reskin</b> y <b>Evolución</b> tienen pantalla propia (no son un asistente de tarjeta suelta) — ver sus secciones más abajo.</p>
+    </div></details>
+
+    <details class="gsec"><summary>🆕 Pokémon nuevo</summary><div class="gbody">
+      <p>Asistente en <b>4 pasos</b> con visor 3D en vivo en cada uno:</p>
+      <ol>
+        <li><b>Modelo:</b> reutiliza uno de los más de 1200 modelos oficiales, o sube el tuyo de Blockbench (<code>.geo.json</code> + textura + animación opcional).</li>
+        <li><b>Especie:</b> nombre, número de Pokédex, tipos, habilidades, las 6 estadísticas base, grupos de huevo, captura, etc.</li>
+        <li><b>Mundo:</b> movimientos y, si quieres, dónde aparece (biomas/nivel/rareza).</li>
+        <li><b>Exportar:</b> revisa y crea. Se generan species + apariencia (resolver) + poser + nombre (lang) + lo que hayas marcado, todo a la vez.</li>
+      </ol>
+    </div></details>
+
+    <details class="gsec"><summary>🔀 Cadenas de evolución</summary><div class="gbody">
+      <p>Editor visual de evoluciones (sustituye al antiguo formulario suelto). Busca un Pokémon arriba y verás <b>toda su familia evolutiva como un grafo</b>, con una miniatura 3D de cada uno.</p>
+      <ul>
+        <li>Pulsa <b>▶ Evolucionar</b> sobre una flecha para ver la animación de transformación de un Pokémon al siguiente.</li>
+        <li>Pulsa <b>+</b> en un nodo para añadirle una evolución: eliges el Pokémon resultante con buscador y configuras las condiciones (nivel, objeto que se usa o se consume, intercambio, amistad, hora del día, bioma, mano libre…).</li>
+        <li>Cada flecha existente se puede <b>editar</b> o <b>quitar</b> con los botones que aparecen al pasar el ratón.</li>
+        <li>Clic en cualquier nodo para recentrar el grafo en ese Pokémon.</li>
+      </ul>
+    </div></details>
+
+    <details class="gsec"><summary>✏️ Editar mi pack</summary><div class="gbody">
+      <p>La vista de <b>Mi pack</b> más usada: una rejilla de <b>mini-fichas</b> (con miniatura 3D) de todo lo que tu pack ya tiene — Pokémon, formas regionales, reskins, cosméticos, spawns, entradas de Pokédex, bayas, marcas…</p>
+      <ul>
+        <li>Clic en un <b>Pokémon, forma regional o reskin</b> → abre su <b>Ficha</b> completa (ver sección siguiente).</li>
+        <li>Clic en cualquier otro tipo (cosmético, spawn, dex, baya, marca…) → un panel rápido para editar sus campos, ver/reemplazar sus archivos y borrarlo.</li>
+        <li>Desde ahí puedes <b>editar la textura</b> directamente (abre el Editor PNG con esa imagen cargada) y usar <b>✨ Guardar shiny</b> para crear la variante shiny sin tocar la normal.</li>
+      </ul>
+    </div></details>
+
+    <details class="gsec"><summary>👁️ Ficha de un Pokémon</summary><div class="gbody">
+      <p>Vista tipo "carta de juego" de un Pokémon de tu pack: modelo 3D con su animación idle (botón <b>✨ Shiny</b> para alternar texturas), tipos, estadísticas base, entrada de Pokédex, dónde aparece y detalles (habilidades, grupo huevo, captura, peso).</p>
+      <p>Abajo, un <b>checklist de estado</b> (Modelo · Datos · Pokédex · Aparición · Shiny): lo que está en verde ya lo tienes, lo que está en rojo se puede <b>pulsar directamente</b> para crearlo o editarlo. Se abre solo o desde <b>Editar mi pack</b> (clic en una casilla de Pokémon).</p>
+    </div></details>
+
+    <details class="gsec"><summary>🩺 Doctor del pack</summary><div class="gbody">
+      <p>Revisa tu pack de arriba a abajo en 8 categorías: <b>estructura</b>, <b>archivos rotos</b> (JSON), <b>nombres/identificadores</b>, <b>Pokémon y datos</b>, <b>conexiones rotas</b> (referencias a algo que no existe), <b>modelos y texturas</b>, <b>textos del juego</b> y <b>archivos que sobran</b> (huérfanos).</p>
+      <ul>
+        <li>Cada hallazgo explica el problema y, si es seguro arreglarlo solo, ofrece un botón <b>🛠️ Arreglar</b>.</li>
+        <li><b>🛠️ Arreglar todo lo seguro</b> aplica de golpe todos los arreglos automáticos.</li>
+        <li>Antes de tocar nada, guarda una <b>copia de seguridad</b> en <code>_backup_doctor</code> dentro de tu pack — siempre puedes <b>deshacerlo</b>.</li>
+      </ul>
+    </div></details>
+
+    <details class="gsec"><summary>📷 Modo foto</summary><div class="gbody">
+      <p>Estudio de fotografía 3D para sacarle partido a tus modelos. Coloca uno o varios Pokémon, posa con el <b>gizmo</b> (mover/rotar/escalar, también por hueso) y muévete con <b>cámara libre estilo Blender</b> (botón derecho + WASD).</p>
+      <p>Pestañas del panel derecho:</p>
+      <ul>
+        <li><b>Cámara:</b> encuadre, lente (ortográfica/perspectiva), giro automático (turntable).</li>
+        <li><b>Luz:</b> 8 estilos (Estudio, Retrato, Cine, Dramático, Suave, Atardecer, Plano, Envolvente) o control manual de <b>cada luz</b> (color, intensidad, dirección), <b>temperatura</b> en Kelvin, y sombras (activar/suavidad/opacidad).</li>
+        <li><b>Fondo:</b> color, imagen, transparente, o ciclorama de estudio.</li>
+        <li><b>Marca:</b> logo y texto (título/subtítulo) <b>arrastrables libremente</b> sobre la vista, con una mini-preview en vivo de cómo quedará la foto.</li>
+        <li><b>Salida:</b> foto PNG/JPG con resolución a elegir, GIF con giro y fps configurables, vídeo WebM, u hoja de contacto (varios ángulos en una imagen).</li>
+      </ul>
+    </div></details>
+
+    <details class="gsec"><summary>🎞️ Modo animar</summary><div class="gbody">
+      <p>Editor del archivo <code>.animation.json</code> de un modelo: una <b>línea de tiempo por hueso</b> con keyframes de posición/rotación/escala, y preview en vivo con el mismo motor 3D que el resto de la app.</p>
+      <ul>
+        <li>Cada animación puede ser <b>en bucle</b> (se repite sola, sin corte al reiniciar) o <b>congelar el último fotograma</b> (para debilitado/dormir).</li>
+        <li>Hay un modo <b>procedural</b> por plantillas (idle/andar/etc.) como punto de partida — todavía en mejora, no siempre da un resultado satisfactorio.</li>
+      </ul>
+    </div></details>
+
+    <details class="gsec"><summary>🖌️ Editor de modelos / 🖼️ Editor PNG</summary><div class="gbody">
+      <p>Misma herramienta, dos modos:</p>
+      <ul>
+        <li><b>Editor de modelos:</b> pinta directamente <b>sobre el modelo 3D</b> (te muestra dónde cae cada pincelada en la textura) y resalta las <b>islas UV</b>.</li>
+        <li><b>Editor PNG:</b> edición de imagen clásica estilo Blockbench (capas, zoom, herramientas de pintado).</li>
+      </ul>
+      <p>Ambos editan <b>cualquier textura de tu pack</b> directamente (también se abren desde Editar mi pack o la Ficha) y tienen un botón para <b>guardar la variante shiny</b> aparte, sin tocar la textura normal.</p>
     </div></details>
 
     <details class="gsec"><summary>📦 Tipos de DATAPACK (la lógica)</summary><div class="gbody">
@@ -619,6 +709,7 @@
         <li><b>Feature global:</b> una estadística aplicada a TODOS los Pokémon (un contador, etc.).</li>
         <li><b>Interacción:</b> usar un objeto sobre un Pokémon dispara efectos (6 disparadores reales: bone_meal, brush, bucket, glass_bottle, milking, shears).</li>
       </ul>
+      <p class="gnote">Estos tipos sueltos viven en el <b>modo Experto</b> del editor de bloques; lo normal es no necesitarlos porque los asistentes ya generan la combinación correcta.</p>
     </div></details>
 
     <details class="gsec"><summary>🎨 Tipos de RESOURCE PACK (lo visual)</summary><div class="gbody">
@@ -632,43 +723,45 @@
     </div></details>
 
     <details class="gsec"><summary>🖌️ Lo que aportas tú (y dónde va)</summary><div class="gbody">
-      <p>La herramienta genera el “pegamento” (JSON). El <b>arte</b> lo creas tú con otras apps:</p>
+      <p>La herramienta genera el “pegamento” (JSON). El <b>arte</b> lo creas tú con otras apps (o con el Editor de modelos/PNG integrado):</p>
       <ul>
-        <li><b>Modelo 3D</b> <code>.geo.json</code> y <b>animaciones</b> <code>.animation.json</code> → con <b>Blockbench</b> (gratis).</li>
-        <li><b>Texturas</b> <code>.png</code> y los iconos → con cualquier editor de imagen.</li>
+        <li><b>Modelo 3D</b> <code>.geo.json</code> y <b>animaciones</b> <code>.animation.json</code> → con <b>Blockbench</b> (gratis) o el Modo animar.</li>
+        <li><b>Texturas</b> <code>.png</code> y los iconos → con el Editor de modelos/PNG, o cualquier editor de imagen.</li>
         <li><b>Sonidos</b> <code>.ogg</code> (cries) → con un editor de audio.</li>
       </ul>
-      <p>¿No sabes qué falta ni dónde ponerlo? Ve a <b>📦 Explorar pack → ✅ Verificar fallos</b>: te da un <b>checklist “Lo que tienes que aportar tú”</b> con la <b>ruta exacta</b> de cada archivo y un botón de copiar.</p>
+      <p>¿No sabes qué falta ni dónde ponerlo? Ve a <b>Mi pack → 🩺 Doctor del pack</b>: te da un checklist accionable con la ruta exacta de cada archivo.</p>
     </div></details>
 
-    <details class="gsec"><summary>🔎 Explorar y mantener un pack</summary><div class="gbody">
-      <p>Botón <b>📦 Explorar pack</b> (arriba). Eliges la carpeta del pack y verás:</p>
+    <details class="gsec"><summary>🔎 Explorar y mantener un pack (vista técnica)</summary><div class="gbody">
+      <p>Desde <b>Mi pack → Contenido del pack → Ver detalle</b> entras a una vista técnica más profunda que la rejilla de Editar mi pack:</p>
       <ul>
-        <li><b>Todo por categorías</b> (minimiza/maximiza, busca dentro).</li>
-        <li><b>✅ Verificar fallos:</b> detecta JSON roto, texturas/modelos que faltan, marcas repetidas… y el <b>checklist</b> de lo que aportas tú.</li>
+        <li><b>Todo por categorías</b> (colapsa/expande, busca dentro).</li>
+        <li><b>Verificar fallos:</b> el mismo tipo de comprobación que el Doctor, aquí en formato lista.</li>
         <li><b>🗑 Borrar</b> un elemento (borra el archivo del disco; no hay deshacer).</li>
-        <li><b>Abrir</b> un elemento: ves su contenido, lo <b>📝 editas como texto</b> y guardas, o <b>✏️ lo reabres en el formulario</b> para tocarlo cómodo y volver a generar.</li>
-        <li><b>Texturas:</b> los <code>.png</code> se <b>previsualizan</b> al abrirlos.</li>
+        <li><b>Abrir</b> un elemento: ves su contenido, lo <b>editas como texto</b> y guardas, o lo <b>reabres en el formulario</b> de origen para tocarlo cómodo.</li>
+        <li><b>Texturas:</b> los <code>.png</code> se previsualizan al abrirlos.</li>
       </ul>
+      <p class="gnote">Para el día a día usa <b>Editar mi pack</b> (más visual) o el <b>Doctor</b> (más guiado); esta vista es para cuando necesitas precisión técnica.</p>
     </div></details>
 
     <details class="gsec"><summary>💾 Autoguardado</summary><div class="gbody">
       <ul>
-        <li><b>Autoguardado:</b> si cierras y vuelves, te ofrece <b>“Retomar”</b> lo último que estabas montando en el editor.</li>
+        <li><b>Autoguardado:</b> si cierras y vuelves, te ofrece <b>“Retomar”</b> lo último que estabas montando en el editor de bloques (modo Experto / asistentes).</li>
       </ul>
-      <p class="gnote">Esto guarda <b>el formulario</b> (lo que estás montando), no los archivos generados. Para los archivos, usa Generar/Empaquetar.</p>
+      <p class="gnote">Esto guarda <b>el formulario</b> (lo que estás montando), no los archivos generados. Para los archivos, usa Crear/Exportar.</p>
     </div></details>
 
     <details class="gsec"><summary>📥 Instalar en Minecraft</summary><div class="gbody">
+      <p>Al exportar (<b>Mi pack → Exportar .zip</b>) eliges entre <b>un solo .zip</b> (recomendado: combina datapack+resourcepack, cómodo para compartir o meter en un modpack) o <b>dos .zip separados</b>. Cómo instalarlos:</p>
       <p><b>Datapack</b> (la lógica) → en el servidor/mundo:</p>
       <ul>
-        <li>Copia <code>&lt;nombre&gt;_datapack.zip</code> en <code>&lt;tu_mundo&gt;/datapacks/</code>.</li>
+        <li>Copia el zip (o el <code>_datapack.zip</code> si exportaste por separado) en <code>&lt;tu_mundo&gt;/datapacks/</code>.</li>
         <li>En el juego ejecuta <code>/reload</code> para cargarlo en caliente.</li>
         <li>⚠️ Si añadiste <b>Pokémon nuevos</b>, Cobblemon a veces necesita <b>reiniciar</b> el servidor para registrarlos.</li>
       </ul>
       <p><b>Resource pack</b> (lo visual) → en el cliente:</p>
       <ul>
-        <li>Copia <code>&lt;nombre&gt;_resourcepack.zip</code> en la carpeta <code>resourcepacks/</code> de tu Minecraft (o del modpack).</li>
+        <li>Copia el zip (o el <code>_resourcepack.zip</code>) en la carpeta <code>resourcepacks/</code> de tu Minecraft (o del modpack).</li>
         <li>Actívalo en <b>Opciones → Paquetes de recursos</b> (pásalo a la derecha). Para recargar texturas en caliente: <b>F3 + T</b>.</li>
       </ul>
     </div></details>
@@ -694,47 +787,35 @@
         <li><b>spawnablePositionType:</b> dónde puede aparecer (grounded = en el suelo, etc.).</li>
         <li><b>MoLang:</b> mini-lenguaje de Cobblemon para animaciones/condiciones (lo que va con <code>q.</code>).</li>
         <li><b>grouping (interacción):</b> el “disparador” de una interacción (uno de los 6 reales).</li>
+        <li><b>Turntable:</b> giro automático de la cámara o del modelo alrededor de la escena (Modo foto).</li>
       </ul>
     </div></details>
 
     <details class="gsec"><summary>❓ Problemas frecuentes</summary><div class="gbody">
       <ul>
+        <li><b>“Windows dice ‘Editor desconocido’ al instalar”</b> → es normal en una app nueva sin firmar comercialmente (el código es público, no es peligroso). En el aviso azul: <b>Más información → Ejecutar de todas formas</b>. Si el navegador bloquea la descarga: <b>··· → Conservar → Conservar de todas formas</b>.</li>
         <li><b>“Mi Pokémon nuevo no aparece tras /reload”</b> → reinicia el servidor: Cobblemon registra las especies nuevas al arrancar.</li>
-        <li><b>“Se ve sin textura / como un sustituto”</b> → falta el <code>.png</code> (o el modelo). Mira el checklist en Explorar pack y ponlo en la ruta indicada.</li>
+        <li><b>“Se ve sin textura / como un sustituto”</b> → falta el <code>.png</code> (o el modelo). Mira el checklist del <b>Doctor del pack</b> y ponlo en la ruta indicada.</li>
         <li><b>“No se ven los cambios visuales”</b> → activa el resource pack en Opciones y pulsa <b>F3 + T</b> (o reentra al mundo).</li>
         <li><b>“Un campo está en rojo”</b> → es obligatorio y está vacío. En ámbar = el id no lo reconozco (puede ser de otro mod o una errata).</li>
-        <li><b>“No quiero perder lo que llevo”</b> → se autoguarda solo y al volver te ofrece <b>Retomar</b>.</li>
-        <li><b>“La ventana negra del servidor se cierra”</b> → es el motor; déjala abierta. Si no abre el navegador, ahí sale la dirección <code>http://localhost:…</code>.</li>
+        <li><b>“No quiero perder lo que llevo”</b> → el editor de bloques se autoguarda solo y al volver te ofrece <b>Retomar</b>.</li>
+        <li><b>“La app me avisa de que hay una versión nueva”</b> → se autoactualiza sola al abrirla; solo tienes que dejarla.</li>
       </ul>
     </div></details>
 
     <details class="gsec"><summary>⌨️ Atajos y detalles</summary><div class="gbody">
       <ul>
-        <li><b>Ctrl + Enter:</b> Generar.</li>
+        <li><b>Ctrl + Enter:</b> Generar (en el editor de bloques/asistentes).</li>
         <li><b>Esc:</b> cierra el visor de archivo / selector de carpeta / menús.</li>
         <li><b>⧉ Duplicar</b> un bloque para crear varios parecidos rápido.</li>
         <li><b>✨ Ejemplo</b> rellena un bloque con datos de muestra.</li>
-        <li><b>Empaquetar para distribuir:</b> el archivo <code>empaquetar_para_distribuir.bat</code> crea un .zip de la propia herramienta para compartirla.</li>
+        <li>En <b>Modo foto</b>, botón derecho + <b>WASD</b> = cámara libre; <b>Q/E</b> sube/baja; mantén <b>Shift</b> para ir más rápido.</li>
       </ul>
     </div></details>
-  </div>
 
-  <details class="panel intro hide" open>
-    <summary><b>ℹ️ Cómo funciona esta herramienta</b> <span class="muted">(léelo una vez)</span></summary>
-    <div class="introbody">
-      <p><b>Qué hace:</b> genera los archivos JSON de un <b>datapack</b> y un <b>resource pack</b> de Cobblemon rellenando formularios, sin escribirlos a mano. Todo está verificado contra Cobblemon 1.7.3.</p>
-      <p><b>Flujo en 4 pasos:</b></p>
-      <ol>
-        <li><b>Elige la carpeta destino</b> (sección 1). Es una carpeta de trabajo con <code>data/</code> (datapack) y <code>assets/</code> (resource pack) dentro.</li>
-        <li><b>Añade bloques de contenido</b> (sección 2). Lo más fácil: usa un <b>⭐ Asistente</b> (hace todo de una vez). O añade tipos sueltos desde 📦 Datapack / 🎨 Resource pack.</li>
-        <li><b>Pulsa Generar</b> (abajo). Escribe los archivos en la carpeta. Con <b>{ } ver JSON</b> previsualizas cada bloque antes.</li>
-        <li><b>Pulsa 📦 Empaquetar</b>. Crea dos .zip: <code>_datapack.zip</code> y <code>_resourcepack.zip</code>.</li>
-      </ol>
-      <p><b>Dónde va cada zip:</b> el <code>_datapack.zip</code> en <code>&lt;mundo&gt;/datapacks/</code> del servidor; el <code>_resourcepack.zip</code> en <code>resourcepacks/</code> del cliente (o servido por el server).</p>
-      <p><b>⚠️ Lo que la herramienta NO hace</b> (lo aportas tú con otras apps): el <b>modelo 3D</b> <code>.geo.json</code> y las <b>animaciones</b> (con Blockbench), las <b>texturas</b> <code>.png</code> (con un editor de imagen) y los <b>sonidos</b>. La herramienta genera el "pegamento" (resolver, poser, species, lang, spawns…) que conecta todo eso.</p>
-      <p class="muted">Consejo: pasa el ratón por los iconos <i class="tip" data-tip="¡así! cada campo tiene su explicación">i</i> y pulsa <b>? ayuda</b> en cada bloque para ver qué hace, un ejemplo y dónde se guarda.</p>
+      </div>
     </div>
-  </details>
+  </div>
 
   <div class="panel hide" id="panelDest">
     <h2><span class="num">1</span> ¿Dónde lo guardo?</h2>
@@ -1256,9 +1337,16 @@ function doSearch(q){
 // --- pantalla de inicio por objetivos ---
 function goHome(){ setFrameMode(false); amPackFull(false); exitAssist(); $('packHome')&&$('packHome').classList.add('hide'); $('goalScreen').classList.remove('hide'); $('panelDest').classList.add('hide'); $('panelContent').classList.add('hide'); $('packStatePanel').classList.add('hide'); $('explorerScreen').classList.add('hide'); $('guideScreen').classList.add('hide'); $('btnHome').classList.add('hide'); window.scrollTo({top:0,behavior:'smooth'}); }
 function revealEditor(){ setFrameMode(false); amPackFull(false); $('packHome')&&$('packHome').classList.add('hide'); $('goalScreen').classList.add('hide'); $('explorerScreen').classList.add('hide'); $('guideScreen').classList.add('hide'); $('panelDest').classList.remove('hide'); $('panelContent').classList.remove('hide'); $('packStatePanel').classList.remove('hide'); $('btnHome').classList.remove('hide'); refreshPackInfo(); }
-function openGuide(){ setFrameMode(false); amPackFull(false); exitAssist(); $('packHome')&&$('packHome').classList.add('hide'); $('goalScreen').classList.add('hide'); $('panelDest').classList.add('hide'); $('panelContent').classList.add('hide'); $('packStatePanel').classList.add('hide'); $('explorerScreen').classList.add('hide'); $('guideScreen').classList.remove('hide'); $('btnHome').classList.remove('hide'); window.scrollTo({top:0,behavior:'smooth'}); }
-function filterGuide(q){ q=(q||'').toLowerCase().trim(); document.querySelectorAll('#guideScreen .gsec').forEach(s=>{ const m=!q||s.textContent.toLowerCase().includes(q); s.style.display=m?'':'none'; if(q&&m) s.open=true; }); }
-function guideAll(open){ document.querySelectorAll('#guideScreen .gsec').forEach(s=>s.open=open); }
+function openGuide(){ setFrameMode(false); amPackFull(false); exitAssist(); $('packHome')&&$('packHome').classList.add('hide'); $('goalScreen').classList.add('hide'); $('panelDest').classList.add('hide'); $('panelContent').classList.add('hide'); $('packStatePanel').classList.add('hide'); $('explorerScreen').classList.add('hide'); $('guideScreen').classList.remove('hide'); $('btnHome').classList.remove('hide'); buildGuideToc(); window.scrollTo({top:0,behavior:'smooth'}); }
+function buildGuideToc(){ const toc=$('gdToc'); if(!toc||toc.dataset.built) return; toc.dataset.built='1';
+  const secs=[...document.querySelectorAll('#gdContent .gsec')];
+  toc.innerHTML=secs.map((s,i)=>{ s.dataset.gidx=i; const t=(s.querySelector('summary')||{}).textContent||''; return '<button type="button" class="gd-tocitem'+(s.open?' on':'')+'" data-gidx="'+i+'" onclick="gotoGuideSection('+i+')">'+esc(t.trim())+'</button>'; }).join(''); }
+function gotoGuideSection(i){ const sec=document.querySelector('#gdContent .gsec[data-gidx="'+i+'"]'); if(!sec) return; sec.open=true;
+  sec.scrollIntoView({behavior:'smooth',block:'start'});
+  document.querySelectorAll('#gdToc .gd-tocitem').forEach(b=>b.classList.toggle('on', b.dataset.gidx===String(i))); }
+function filterGuide(q){ q=(q||'').toLowerCase().trim(); document.querySelectorAll('#gdContent .gsec').forEach(s=>{ const m=!q||s.textContent.toLowerCase().includes(q); s.style.display=m?'':'none'; if(q&&m) s.open=true;
+    const tb=document.querySelector('#gdToc .gd-tocitem[data-gidx="'+s.dataset.gidx+'"]'); if(tb) tb.style.display=m?'':'none'; }); }
+function guideAll(open){ document.querySelectorAll('#gdContent .gsec').forEach(s=>s.open=open); }
 function clearAll(){ const box=$('cards'); if(!box.querySelector('.card'))return; if(confirm('¿Quitar todos los bloques añadidos?')){ box.innerHTML='<p class="muted" id="empty">Añade uno o varios bloques con los botones de arriba.</p>'; try{localStorage.removeItem('gd_project');}catch(e){} } }
 // --- Guardar / cargar proyecto (los bloques del editor) ---
 function serializeCards(){
