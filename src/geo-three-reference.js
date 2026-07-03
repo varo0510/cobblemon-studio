@@ -71,6 +71,23 @@ function buildCubeGeometry(cube, TW, TH) {
   const idx = []; for (let fc = 0; fc < 6; fc++) { const b = fc * 4; idx.push(b, b + 2, b + 1, b + 2, b + 3, b + 1); }
   geom.setIndex(idx);
 
+  // cubo de tamaño NEGATIVO en algún eje (truco "cáscara hacia adentro" para el brillo/aura, p.ej. Rotom):
+  // to[i] queda MENOR que from[i] en ese eje. setShape() asigna cada cara a un componente fijo (p.ej. "east"
+  // usa SIEMPRE t[0], nunca f[0]) sin importar cuál sea numéricamente mayor, así que el winding se invierte
+  // en ese eje y computeVertexNormals() calcularía la normal AL REVÉS -> esa cara se ilumina mal (se ve rota).
+  // Arreglo: computar las normales sobre esquinas CANÓNICAS (from/to ordenados de verdad, nunca invertidos)
+  // y aplicarlas a la geometría real -> la posición conserva el efecto "hacia adentro" querido, la normal
+  // siempre apunta en su dirección semántica correcta.
+  const canonFrom = [Math.min(from[0], to[0]), Math.min(from[1], to[1]), Math.min(from[2], to[2])];
+  const canonTo   = [Math.max(from[0], to[0]), Math.max(from[1], to[1]), Math.max(from[2], to[2])];
+  const npos = new Float32Array(72); setShape(npos, canonFrom, canonTo);
+  const ngeom = new THREE.BufferGeometry();
+  ngeom.setAttribute('position', new THREE.BufferAttribute(npos, 3));
+  ngeom.setIndex(idx);
+  ngeom.computeVertexNormals();
+  geom.setAttribute('normal', ngeom.getAttribute('normal'));
+  ngeom.dispose();
+
   const uvAttr = geom.attributes.uv;
   if (Array.isArray(cube.uv)) { // BOX UV
     const w = Math.floor(Math.abs(size[0])), h = Math.floor(Math.abs(size[1])), d = Math.floor(Math.abs(size[2]));
@@ -87,7 +104,6 @@ function buildCubeGeometry(cube, TW, TH) {
       writeFaceUV(uvAttr, i, rect, TW, TH, f.uv_rotation || 0);
     });
   }
-  geom.computeVertexNormals();
   return geom;
 }
 
