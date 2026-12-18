@@ -1,0 +1,68 @@
+{
+  "packs": [
+    "D:/Kyobble2/herramientas/skins/halloween/grimmsnarl_espantapajaros",
+    "D:/Kyobble2/herramientas/skins/halloween/dusknoir_caronte",
+    "D:/Kyobble2/herramientas/skins/halloween/krookodile_sobek",
+    "D:/Kyobble2/herramientas/skins/halloween/mimikyu_calabaza",
+    "D:/Kyobble2/herramientas/skins/halloween/conkeldurr_sepulturero"
+  ],
+  "fondo": "#2e2342",
+  "luz": "estudio",
+  "grupo": [
+    {
+      "especie": "dusknoir",
+      "aspecto": "caronte",
+      "pose": "standing",
+      "x": 0,
+      "z": 44,
+      "giro": -5,
+      "alto": 72
+    },
+    {
+      "especie": "grimmsnarl",
+      "aspecto": "espantapajaros",
+      "pose": "battle",
+      "x": 72,
+      "z": 24,
+      "giro": -30,
+      "alto": 56
+    },
+    {
+      "especie": "conkeldurr",
+      "aspecto": "sepulturero",
+      "pose": "standing",
+      "x": -66,
+      "z": 22,
+      "giro": 30,
+      "alto": 46
+    },
+    {
+      "especie": "krookodile",
+      "aspecto": "sobek",
+      "pose": "battle",
+      "x": 26,
+      "z": -32,
+      "giro": -12,
+      "alto": 44
+    },
+    {
+      "especie": "mimikyu",
+      "aspecto": "calabaza",
+      "pose": "standing",
+      "x": -28,
+      "z": -36,
+      "giro": 20,
+      "alto": 30
+    }
+  ],
+  "tomas": [
+    {
+      "nombre": "grupo",
+      "giro": -8,
+      "elev": 16,
+      "frac": 0.95,
+      "lado": 2000,
+      "muestras": 16
+    }
+  ]
+}
