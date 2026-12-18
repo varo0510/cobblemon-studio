@@ -1,0 +1,737 @@
+//! La app entera, usada con el ratón y el teclado. Hacen falta tarjeta gráfica y una copia de los archivos de Cobblemon; si no, se salta.
+use app::datos::Datos;
+use app::graba::Mov;
+use app::{Apartado, App, DeDonde, Lado, Que, Ventana};
+use eframe::egui::{Event, Key, Modifiers, MouseWheelSource, MouseWheelUnit, PointerButton, Pos2, Rect, TouchPhase, vec2};
+use egui_kittest::Harness;
+use egui_kittest::kittest::{NodeT, Queryable};
+use lector::fuente::{Imagen, escribe};
+use motor::escena::TipoFondo;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, MutexGuard};
+use std::time::{Duration, Instant};
+
+const TOPE: Duration = Duration::from_secs(90);
+/// De tres en tres: más a la vez ahogan la tarjeta.
+static TURNOS: [Mutex<()>; 3] = [const { Mutex::new(()) }; 3];
+static SIGUIENTE: AtomicUsize = AtomicUsize::new(0);
+
+struct Banco {
+    h: Harness<'static, Ventana>,
+    raiz: PathBuf,
+    _turno: MutexGuard<'static, ()>,
+}
+
+fn clon() -> Option<PathBuf> {
+    let p = std::env::var_os("COBBLEMON_ASSETS").map_or_else(|| PathBuf::from("../../../cobblemon-assets"), PathBuf::from);
+    p.is_dir().then_some(p)
+}
+fn ventana(raiz: &Path) -> Harness<'static, Ventana> {
+    ventana_con(raiz, DeDonde::Carpeta(clon().unwrap()))
+}
+fn ventana_con(raiz: &Path, de: DeDonde) -> Harness<'static, Ventana> {
+    let datos = Datos { raiz: raiz.into() };
+    let mut s = eframe::egui_wgpu::WgpuSetupCreateNew::without_display_handle();
+    s.power_preference = eframe::wgpu::PowerPreference::HighPerformance;
+    Harness::builder()
+        .with_size(vec2(1440.0, 900.0))
+        .with_step_dt(1.0 / 60.0)
+        .wgpu_setup(eframe::egui_wgpu::WgpuSetup::CreateNew(s))
+        .build_eframe(move |cc| Ventana(App::nueva(&cc.egui_ctx, cc.wgpu_render_state.clone().unwrap(), datos, de)))
+}
+fn banco(n: &str) -> Option<Banco> {
+    clon()?;
+    let _turno = TURNOS[SIGUIENTE.fetch_add(1, Ordering::Relaxed) % 3].lock().unwrap_or_else(|e| e.into_inner());
+    let raiz = std::env::temp_dir().join(format!("clics ñ {n} {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&raiz);
+    let mut b = Banco { h: ventana(&raiz), raiz, _turno };
+    b.al_dia();
+    Some(b)
+}
+impl Drop for Banco {
+    fn drop(&mut self) {
+        if !std::thread::panicking() {
+            let _ = std::fs::remove_dir_all(&self.raiz);
+        }
+    }
+}
+impl Banco {
+    fn a(&self) -> &App {
+        &self.h.state().0
+    }
+    #[track_caller]
+    fn espera(&mut self, que: &str, f: impl Fn(&Banco) -> bool) {
+        let t = Instant::now();
+        loop {
+            self.h.step();
+            if f(self) {
+                return;
+            }
+            if t.elapsed() > TOPE {
+                self.retrata("atasco");
+                panic!("no llega: {que}");
+            }
+            std::thread::sleep(Duration::from_millis(3));
+        }
+    }
+    #[track_caller]
+    fn al_dia(&mut self) {
+        self.espera("la foto al día", |b| b.a().al_dia());
+    }
+    /// Una captura de la ventana entera en `salida/ventana`.
+    fn retrata(&mut self, n: &str) {
+        let p = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../salida/ventana");
+        std::fs::create_dir_all(&p).unwrap();
+        self.h.step();
+        self.h.render().unwrap().save(p.join(format!("{n}.png"))).unwrap();
+    }
+    #[track_caller]
+    fn pulsa(&mut self, n: &str) {
+        self.h.get_all_by_label(n).find(|x| x.accesskit_node().role() == eframe::egui::accesskit::Role::Button).unwrap_or_else(|| panic!("no hay botón «{n}»")).click();
+        self.h.step();
+        self.h.remove_cursor();
+        self.h.step();
+    }
+    #[track_caller]
+    fn elige(&mut self, apartado: &str, n: &str) {
+        if self.h.query_by_label(n).is_none() {
+            self.pulsa(apartado);
+        }
+        self.h.get_by_label(n).scroll_to_me();
+        for _ in 0..40 {
+            self.h.step();
+        }
+        self.pulsa(n);
+        self.al_dia();
+    }
+    fn tecla(&mut self, m: Modifiers, k: Key) {
+        self.h.key_press_modifiers(m, k);
+        self.h.step();
+    }
+    fn quieta(&mut self) {
+        if self.a().h.estado().actores.iter().any(|a| a.animado) {
+            self.pulsa("Parar");
+        }
+        self.al_dia();
+    }
+    fn foto(&self) -> Rect {
+        self.h.get_all_by_label_contains("La foto.").next().unwrap().rect()
+    }
+    fn arrastra(&mut self, boton: PointerButton, de: Pos2, a: Pos2) {
+        self.h.hover_at(de);
+        self.h.event(Event::PointerButton { pos: de, button: boton, pressed: true, modifiers: Modifiers::NONE });
+        for i in 1..=8 {
+            self.h.hover_at(de + (a - de) * i as f32 / 8.0);
+        }
+        self.h.event(Event::PointerButton { pos: a, button: boton, pressed: false, modifiers: Modifiers::NONE });
+        self.h.remove_cursor();
+        self.h.step();
+        self.al_dia();
+    }
+    fn nombres(&self) -> Vec<String> {
+        self.a().h.estado().actores.iter().map(|a| format!("{:?}", a.fuente).to_lowercase()).collect()
+    }
+}
+fn lejos(a: &Imagen, b: &Imagen) -> u8 {
+    assert_eq!((a.w, a.h), (b.w, b.h));
+    a.rgba.iter().zip(&b.rgba).map(|(x, y)| x.abs_diff(*y)).max().unwrap()
+}
+
+#[test]
+fn buscar_poner_y_deshacer() {
+    let Some(mut b) = banco("poner") else { return };
+    assert!(b.nombres().len() == 1 && b.nombres()[0].contains("charizard"));
+    assert!(b.a().h.deshara().is_none(), "abrir la app no es un paso");
+    b.retrata("1 al abrir");
+    b.pulsa("Pokémon"); // lo cierra…
+    assert_eq!(b.a().abierto, None);
+    b.pulsa("Pokémon");
+    assert_eq!(b.a().abierto, Some(Apartado::Pokemon));
+    let campo = b.h.get_by_role(eframe::egui::accesskit::Role::TextInput);
+    campo.click();
+    b.h.step();
+    b.h.get_by_role(eframe::egui::accesskit::Role::TextInput).type_text("pikachu");
+    b.h.step();
+    b.pulsa("Pikachu macho");
+    b.al_dia();
+    assert!(b.nombres()[0].contains("pikachu"));
+    // otro a su lado, con mayúsculas
+    b.h.get_by_label("Pikachu macho").click_modifiers(Modifiers::SHIFT);
+    b.h.step();
+    b.espera("el segundo", |b| b.nombres().len() == 2);
+    b.al_dia();
+    b.retrata("2 dos");
+    b.tecla(Modifiers::COMMAND, Key::Z);
+    b.tecla(Modifiers::COMMAND, Key::Z);
+    b.al_dia();
+    assert!(b.nombres().len() == 1 && b.nombres()[0].contains("charizard"), "{:?}", b.nombres());
+    b.tecla(Modifiers::COMMAND, Key::Y);
+    b.al_dia();
+    assert!(b.nombres()[0].contains("pikachu"));
+}
+
+#[test]
+fn elegir_mirando_miniaturas() {
+    let Some(mut b) = banco("tiras") else { return };
+    b.quieta();
+    for (i, (ap, n)) in [("Pose", "Combate"), ("Luz", "Atardecer"), ("Fondo", "Cielo"), ("Cámara", "De lado")].into_iter().enumerate() {
+        b.quieta();
+        let antes = b.a().vista().unwrap();
+        let estado = b.a().h.estado().clone();
+        b.pulsa(ap);
+        b.espera("las miniaturas", |b| b.a().tira_lista());
+        b.retrata(&format!("3 {} {ap}", i + 1));
+        let ops: Vec<String> = b.h.get_all_by_role(eframe::egui::accesskit::Role::Button).filter_map(|x| x.accesskit_node().label()).collect();
+        assert!(ops.iter().any(|x| x == n), "«{ap}» no tiene «{n}»: {ops:?}");
+        b.elige(ap, n);
+        b.quieta();
+        assert!(lejos(&antes, &b.a().vista().unwrap()) > 40, "«{n}» no cambia la foto");
+        while *b.a().h.estado() != estado {
+            assert!(b.a().h.deshara().is_some(), "deshacer no vuelve a lo de antes de «{n}»");
+            b.tecla(Modifiers::COMMAND, Key::Z);
+            b.al_dia();
+        }
+        assert!(lejos(&antes, &b.a().vista().unwrap()) <= 1, "deshacer «{n}» no deja la foto como estaba");
+        b.elige(ap, n);
+    }
+    b.retrata("4 todo elegido");
+    for (ap, t) in [("Pose", "ajustar pose"), ("Luz", "ajustar luz"), ("Fondo", "ajustar fondo"), ("Cámara", "ajustar camara"), ("Pokémon", "ajustar pokemon")] {
+        b.pulsa(ap);
+        if b.a().lado != Some(Lado::Ajustes) {
+            b.pulsa("Ajustar");
+        }
+        b.al_dia();
+        b.retrata(&format!("5 {t}"));
+    }
+}
+
+#[test]
+fn guardar_lo_que_se_ve() {
+    let Some(mut b) = banco("guardar") else { return };
+    b.quieta();
+    b.pulsa("Guardar");
+    assert_eq!(b.a().lado, Some(Lado::Guardar));
+    b.al_dia();
+    b.retrata("6 guardar");
+    let vista = b.a().vista().unwrap();
+    let saca = |b: &mut Banco, n: &str| {
+        let p = b.raiz.join("mis fotos").join(n);
+        b.h.state_mut().0.guarda_en(p.clone());
+        b.espera("la foto guardada", |b| b.a().guardar.va.is_none());
+        Imagen::lee(&std::fs::read(&p).unwrap()).unwrap()
+    };
+    b.pulsa("×1");
+    let f = saca(&mut b, "uno.png");
+    assert!(lejos(&vista, &f) <= 1, "lo guardado no es lo que se ve: {}", lejos(&vista, &f));
+    b.pulsa("×2");
+    let f = saca(&mut b, "dos.png");
+    assert_eq!((f.w, f.h), (vista.w * 2, vista.h * 2));
+    // sin fondo: el PNG sale transparente y el JPG no
+    b.elige("Fondo", "Sin fondo");
+    assert_eq!(b.a().h.estado().fondo.tipo, TipoFondo::Transparente);
+    b.retrata("7 sin fondo");
+    let f = saca(&mut b, "nada.png");
+    assert!(f.rgba[3] == 0 && f.pixeles().any(|p| p[3] == 255));
+    b.pulsa("JPG");
+    let f = saca(&mut b, "nada.jpg");
+    assert!(f.rgba[3] == 255 && f.rgba[..3] != [255, 255, 255]);
+    // un tamaño listo cambia la forma de la foto y sale clavado
+    b.pulsa("Móvil");
+    b.al_dia();
+    let f = saca(&mut b, "movil.jpg");
+    assert_eq!((f.w, f.h), (1080, 1920));
+    b.retrata("8 guardada");
+}
+
+#[test]
+fn raton_en_la_foto() {
+    let Some(mut b) = banco("raton") else { return };
+    b.quieta();
+    let r = b.foto();
+    b.tecla(Modifiers::NONE, Key::F); // (se encuadró en otro instante de la animación)
+    let pasos = b.a().h.version;
+    b.tecla(Modifiers::NONE, Key::F);
+    assert_eq!(b.a().h.version, pasos, "encuadrar lo ya encuadrado no es un paso");
+    b.al_dia();
+    let c0 = b.a().h.estado().camara.unwrap();
+    let esquina = r.min + vec2(60.0, 60.0);
+    let cuantos = |b: &Banco| b.a().h.deshara().map(str::to_string);
+    b.arrastra(PointerButton::Primary, esquina, esquina + vec2(100.0, 0.0));
+    let c1 = b.a().h.estado().camara.unwrap();
+    assert!((c1.giro - c0.giro - 35.0).abs() < 0.01 && c1.elev == c0.elev, "{c0:?} {c1:?}");
+    assert_eq!(cuantos(&b).as_deref(), Some("girar la cámara"));
+    b.tecla(Modifiers::COMMAND, Key::Z);
+    assert_eq!(b.a().h.estado().camara.unwrap(), c0, "girar no es un solo paso");
+    // coger el Pokémon lo mueve por el suelo, sin tocar la cámara
+    b.arrastra(PointerButton::Primary, r.center(), r.center() + vec2(120.0, 0.0));
+    let a = b.a().h.estado().actores[0].clone();
+    assert!((a.x, a.z) != (0.0, 0.0) && b.a().h.estado().camara.unwrap() == c0, "{} {}", a.x, a.z);
+    b.tecla(Modifiers::COMMAND, Key::Z);
+    // el derecho desplaza, la rueda acerca, dos clics encuadran
+    b.arrastra(PointerButton::Secondary, r.center(), r.center() + vec2(80.0, 30.0));
+    assert!(b.a().h.estado().camara.unwrap().centro != c0.centro);
+    b.h.hover_at(r.center());
+    b.h.event(Event::MouseWheel { unit: MouseWheelUnit::Point, delta: vec2(0.0, 120.0), phase: TouchPhase::Move, source: MouseWheelSource::Wheel, modifiers: Modifiers::NONE });
+    for _ in 0..30 {
+        b.h.step();
+    }
+    b.al_dia();
+    assert!(b.a().h.estado().camara.unwrap().dist < c0.dist);
+    for _ in 0..2 {
+        for pressed in [true, false] {
+            b.h.event(Event::PointerButton { pos: r.center(), button: PointerButton::Primary, pressed, modifiers: Modifiers::NONE });
+        }
+    }
+    b.h.step();
+    b.al_dia();
+    let c = b.a().h.estado().camara.unwrap();
+    assert!((c.dist / c0.dist - 1.0).abs() < 1e-6 && !b.a().h.estado().a_mano, "{c:?} {c0:?}");
+    // con el teclado también
+    b.tecla(Modifiers::NONE, Key::ArrowLeft);
+    assert!((b.a().h.estado().camara.unwrap().giro - c0.giro - 5.0).abs() < 1e-6);
+    b.tecla(Modifiers::NONE, Key::Space);
+    assert!(b.a().h.estado().actores[0].animado);
+}
+
+#[test]
+fn una_carpeta_de_skins() {
+    let Some(mut b) = banco("carpeta") else { return };
+    let d = b.raiz.join("mi pack ñ");
+    let geo = r#"{"minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"body","cubes":[{"origin":[-5,0,-6],"size":[10,16,12],"uv":[0,0]}]}]}]}"#;
+    escribe(&d.join("assets/cobblemon/cubito.geo.json"), geo.as_bytes()).unwrap();
+    let vacia = b.raiz.join("vacía");
+    std::fs::create_dir_all(&vacia).unwrap();
+    assert!(!b.h.state_mut().0.abre_carpeta(&vacia));
+    b.h.step();
+    b.retrata("9 aviso");
+    assert!(b.h.state_mut().0.abre_carpeta(&d));
+    b.h.step();
+    b.pulsa("Cubito modelo");
+    b.espera("el cubito", |b| b.nombres()[0].contains("cubito"));
+    b.al_dia();
+    b.retrata("10 carpeta");
+    b.pulsa("Quitar mi pack ñ de la lista");
+    b.h.step();
+    assert!(b.h.query_by_label("mi pack ñ").is_none() && d.join("assets/cobblemon/cubito.geo.json").exists());
+    assert!(b.h.query_by_label("Cubito modelo").is_none(), "tras quitar la carpeta se vuelve a Cobblemon");
+}
+
+#[test]
+fn las_escenas_se_guardan_solas() {
+    let Some(mut b) = banco("escenas") else { return };
+    b.elige("Luz", "Atardecer");
+    b.espera("que se guarde", |b| Datos { raiz: b.raiz.clone() }.escenas().len() == 1);
+    let estado = b.a().h.estado().clone();
+    // se cierra y se vuelve a abrir: sigue donde estaba
+    b.h.state_mut().0.cierra();
+    b.h = ventana(&b.raiz);
+    b.al_dia();
+    assert_eq!(b.a().h.estado().luz, estado.luz);
+    b.pulsa("Charizard. Mis escenas");
+    assert_eq!(b.a().lado, Some(Lado::Escenas));
+    b.espera("la foto de la escena", |b| Datos { raiz: b.raiz.clone() }.escenas().first().is_some_and(|g| b.raiz.join("escenas").join(&g.id).join("foto.png").exists()));
+    b.retrata("11 escenas");
+    b.pulsa("Escena nueva");
+    b.al_dia();
+    assert!(b.a().h.estado().luz != estado.luz);
+    b.pulsa("Abrir Charizard");
+    b.al_dia();
+    assert_eq!(b.a().h.estado().luz, estado.luz);
+    b.pulsa("Borrar");
+    b.al_dia();
+    assert_eq!(Datos { raiz: b.raiz.clone() }.escenas().len(), 0);
+    b.pulsa("Recuperarla");
+    assert_eq!(Datos { raiz: b.raiz.clone() }.escenas().len(), 1);
+}
+
+#[test]
+fn quitar_duplicar_y_quedarse_sin_nadie() {
+    let Some(mut b) = banco("vacia") else { return };
+    b.pulsa("Duplicar");
+    b.al_dia();
+    assert_eq!(b.nombres().len(), 2);
+    b.pulsa("Shiny");
+    b.al_dia();
+    assert_eq!(b.a().h.estado().actores.iter().filter(|a| a.shiny).count(), 1);
+    b.tecla(Modifiers::NONE, Key::Delete);
+    b.al_dia();
+    b.tecla(Modifiers::NONE, Key::Delete);
+    b.al_dia();
+    assert!(b.nombres().is_empty());
+    // sin nadie, todo sigue respondiendo
+    for ap in ["Pose", "Luz", "Fondo", "Cámara", "Pokémon"] {
+        b.pulsa(ap);
+        if b.a().lado.is_none() {
+            b.pulsa("Ajustar");
+        }
+        b.al_dia();
+    }
+    b.tecla(Modifiers::NONE, Key::Space);
+    b.tecla(Modifiers::NONE, Key::F);
+    b.al_dia();
+    b.retrata("12 sin nadie");
+    for _ in 0..4 {
+        b.tecla(Modifiers::COMMAND, Key::Z);
+    }
+    b.al_dia();
+    assert_eq!(b.nombres().len(), 1);
+}
+
+#[test]
+fn ventana_pequena_y_deslizadores() {
+    let Some(mut b) = banco("pequena") else { return };
+    b.quieta();
+    b.h.set_size(vec2(960.0, 620.0));
+    b.al_dia();
+    for ap in ["Pose", "Luz", "Pokémon"] {
+        b.pulsa(ap);
+        if b.a().lado.is_none() {
+            b.pulsa("Ajustar");
+        }
+        b.al_dia();
+        if ap != "Pokémon" {
+            b.espera("las miniaturas", |b| b.a().tira_lista());
+        }
+        b.retrata(&format!("13 pequeña {ap}"));
+    }
+    let estado = b.a().h.estado().clone();
+    let r = b.h.get_by_label("Tamaño").rect();
+    b.arrastra(PointerButton::Primary, r.center(), r.center() + vec2(60.0, 0.0));
+    assert!(b.a().h.estado().actores[0].escala > 1.5, "{}", b.a().h.estado().actores[0].escala);
+    b.tecla(Modifiers::COMMAND, Key::Z);
+    b.al_dia();
+    assert_eq!(*b.a().h.estado(), estado, "arrastrar un deslizador no es un solo paso");
+}
+
+#[test]
+fn clics_seguidos_y_cosas_que_no_estan() {
+    use lector::skin::Origen;
+    let Some(mut b) = banco("seguidos") else { return };
+    // gana el último, y los que no llegaron a verse no dejan paso
+    for n in ["Bulbasaur macho", "Squirtle", "Wartortle", "Caterpie"] {
+        b.pulsa(n);
+    }
+    b.al_dia();
+    assert!(b.nombres()[0].contains("caterpie"), "{:?}", b.nombres());
+    // algo que no existe: se dice, y la escena ni se entera
+    let estado = b.a().h.estado().clone();
+    b.h.state_mut().0.pon(Origen::Suelto { raiz: b.raiz.join("no está"), rel: "nada.geo.json".into() }, false, false);
+    b.espera("el aviso", |b| b.h.query_by_label("Reintentar").is_some());
+    assert_eq!(*b.a().h.estado(), estado);
+    b.retrata("14 no está");
+    // una carpeta, una imagen y un modelo, soltados encima
+    let d = b.raiz.join("suelto ñ");
+    let geo = r#"{"minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"body","cubes":[{"origin":[-5,0,-6],"size":[10,16,12],"uv":[0,0]}]}]}]}"#;
+    escribe(&d.join("cosa.geo.json"), geo.as_bytes()).unwrap();
+    b.h.state_mut().0.abre_modelo(&d.join("cosa.geo.json"));
+    b.espera("el modelo", |b| b.nombres()[0].contains("cosa"));
+    b.al_dia();
+    std::fs::remove_dir_all(&d).unwrap(); // (la app tiene su copia)
+    b.pulsa("Duplicar");
+    b.al_dia();
+    assert_eq!(b.nombres().len(), 2);
+}
+
+/// Un servidor de mentira con paquetes de modelos hechos del clon.
+struct Servidor {
+    dir: String,
+    webs: std::sync::Arc<Mutex<std::collections::HashMap<String, Vec<u8>>>>,
+}
+impl Servidor {
+    fn nuevo() -> Servidor {
+        use std::io::{BufRead, BufReader, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let s = Servidor { dir: format!("http://{}", l.local_addr().unwrap()), webs: Default::default() };
+        let w = s.webs.clone();
+        std::thread::spawn(move || {
+            for mut s in l.incoming().flatten() {
+                let (mut r, mut linea, mut x) = (BufReader::new(s.try_clone().unwrap()), String::new(), String::new());
+                let _ = r.read_line(&mut linea);
+                while r.read_line(&mut x).is_ok_and(|n| n > 2) {
+                    x.clear();
+                }
+                let b = w.lock().unwrap().get(linea.split(' ').nth(1).unwrap_or("")).cloned();
+                let _ = write!(s, "HTTP/1.1 {}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", if b.is_some() { "200 OK" } else { "404 No" }, b.as_ref().map_or(0, Vec::len));
+                let _ = s.write_all(&b.unwrap_or_default());
+            }
+        });
+        s
+    }
+    /// Con estas especies, y las rutas cambiadas de `de` a `a` (como cuando Cobblemon reordena sus carpetas).
+    fn publica(&self, version: &str, especies: &[&str], de: &str, a: &str) {
+        use sha2::Digest;
+        use std::io::Write;
+        fn rutas(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
+            match v {
+                serde_json::Value::String(s) if s.starts_with("blockbench/") => _ = out.insert(s.clone()),
+                serde_json::Value::Array(l) => l.iter().for_each(|x| rutas(x, out)),
+                serde_json::Value::Object(o) => o.values().for_each(|x| rutas(x, out)),
+                _ => {}
+            }
+        }
+        let mut i: serde_json::Value = serde_json::from_str(include_str!("../../../datos/indice.json")).unwrap();
+        i["models"].as_array_mut().unwrap().retain(|m| especies.contains(&m["name"].as_str().unwrap()));
+        let mut rs = Default::default();
+        rutas(&i, &mut rs);
+        rs.extend(rs.clone().iter().filter(|r| r.ends_with(".geo.json")).map(|r| r.replace(".geo.", ".animation.")));
+        let mut z = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
+        let mut mete = |n: &str, b: &[u8]| {
+            z.start_file(n, zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(b).unwrap();
+        };
+        mete("indice.json", i.to_string().replace(de, a).as_bytes());
+        for r in rs {
+            mete(&r.replace(de, a), &std::fs::read(clon().unwrap().join(&r)).unwrap_or_default());
+        }
+        let b = z.finish().unwrap().into_inner();
+        let suma: String = sha2::Sha256::digest(&b).iter().map(|x| format!("{x:02x}")).collect();
+        let ficha = format!(r#"{{"formato":1,"version":"{version}","modelos":{},"bytes":{},"sha256":"{suma}"}}"#, especies.len(), b.len());
+        let mut w = self.webs.lock().unwrap();
+        w.insert(format!("/releases/download/m-{version}/modelos.zip"), b);
+        w.insert("/releases/latest/download/modelos.json".into(), ficha.into());
+    }
+}
+
+/// Como quien la estrena, y como quien la abre cuando Cobblemon ha cambiado algo.
+#[test]
+fn los_modelos_siempre_al_dia() {
+    if clon().is_none() {
+        return;
+    }
+    let raiz = std::env::temp_dir().join(format!("clics modelos {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&raiz);
+    let s = Servidor::nuevo();
+    let abre = |r: &Path| ventana_con(r, DeDonde::Internet(lector::paquete::Modelos::de_sitio(r, &s.dir)));
+    let hay = |r: &Path| {
+        let mut v: Vec<String> =
+            std::fs::read_dir(r).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).filter(|n| n.starts_with("modelos") || n.starts_with("iconos")).collect();
+        v.sort();
+        v
+    };
+    let _turno = TURNOS[0].lock().unwrap_or_else(|e| e.into_inner());
+    let mut b = Banco { h: abre(&raiz), raiz, _turno };
+    // sin internet la primera vez: se dice, y se puede reintentar. Mientras, se ha pedido otro
+    b.espera("el aviso", |b| b.h.query_by_label("Reintentar").is_some());
+    b.pulsa("Squirtle");
+    b.retrata("15 sin internet");
+    assert!(!b.a().hay_modelos);
+    s.publica("uno", &["charizard", "squirtle"], "", "");
+    b.pulsa("Reintentar");
+    b.al_dia();
+    assert!(b.nombres()[0].contains("squirtle"), "lo pedido mientras no había modelos se pone al llegar: {:?}", b.nombres());
+    b.espera("los iconos", |b| std::fs::read_dir(b.raiz.join("iconos-1-uno")).is_ok_and(|d| d.count() == 2));
+    b.retrata("16 primera vez");
+    b.h.state_mut().0.cierra();
+    // otro día: hay una versión nueva, con las carpetas cambiadas. Se baja sola, se quita la vieja y la escena sigue igual
+    s.publica("dos", &["charizard", "squirtle", "wartortle"], "gen1/", "kanto/");
+    let estado = b.a().h.estado().clone();
+    b.h = abre(&b.raiz);
+    b.espera("la versión nueva", |b| b.h.query_by_label("Wartortle").is_some());
+    b.al_dia();
+    b.espera("que se quite la vieja", |b| hay(&b.raiz).iter().all(|n| n.contains("dos")));
+    assert!(hay(&b.raiz).contains(&"modelos-dos.zip".to_string()));
+    assert_eq!(b.a().h.estado().actores, estado.actores);
+    b.retrata("17 versión nueva");
+    // sin internet y con modelos: ni una queja
+    s.webs.lock().unwrap().clear();
+    b.h = abre(&b.raiz);
+    b.al_dia();
+    for _ in 0..30 {
+        b.h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(b.h.query_by_label("Reintentar").is_none() && b.nombres()[0].contains("squirtle"));
+}
+
+#[test]
+fn texto_y_logo_sobre_la_foto() {
+    use eframe::egui::accesskit::Role;
+    let Some(mut b) = banco("texto") else { return };
+    b.quieta();
+    b.pulsa("Guardar");
+    b.pulsa("×1");
+    b.pulsa("Texto");
+    b.al_dia();
+    let limpia = b.a().vista().unwrap();
+    b.h.get_by_role_and_label(Role::TextInput, "Título").click();
+    b.h.step();
+    b.h.get_by_role_and_label(Role::TextInput, "Título").type_text("Charizard");
+    b.h.step();
+    b.h.get_by_role_and_label(Role::TextInput, "Debajo").click();
+    b.h.step();
+    b.h.get_by_role_and_label(Role::TextInput, "Debajo").type_text("por alguien ñ");
+    b.h.step();
+    let logo = b.raiz.join("mi logo.png");
+    image::RgbaImage::from_fn(200, 100, |x, y| image::Rgba([250, 40, 120, if (x / 20 + y / 20) % 2 == 0 { 255 } else { 0 }])).save(&logo).unwrap();
+    b.h.state_mut().0.pon_logo(&logo);
+    std::fs::remove_file(&logo).unwrap(); // (la app tiene su copia)
+    b.al_dia();
+    assert_eq!(b.a().h.estado().texto.titulo, "Charizard");
+    b.retrata("18 texto");
+    // se arrastran sobre la foto, y cada arrastre es un paso
+    let r = b.foto();
+    let en = |x: f64, y: f64| r.min + vec2(r.width() * x as f32, r.height() * y as f32);
+    let cam = b.a().h.estado().camara;
+    b.arrastra(PointerButton::Primary, en(0.5, 0.87), en(0.3, 0.2));
+    let t = b.a().h.estado().texto.clone();
+    assert!((t.x - 0.3).abs() < 0.01 && (t.y - 0.2).abs() < 0.01 && b.a().h.estado().camara == cam, "{t:?}");
+    b.arrastra(PointerButton::Primary, en(0.88, 0.1), en(0.6, 0.8));
+    assert!((b.a().h.estado().logo.as_ref().unwrap().x - 0.6).abs() < 0.01);
+    b.tecla(Modifiers::COMMAND, Key::Z);
+    assert!((b.a().h.estado().logo.as_ref().unwrap().x - 0.88).abs() < 1e-9);
+    b.al_dia();
+    b.retrata("19 texto arrastrado");
+    // en la foto guardada está, donde se ve
+    let p = b.raiz.join("con texto.png");
+    b.h.state_mut().0.guarda_en(p.clone());
+    b.espera("la foto", |b| b.a().guardar.va.is_none());
+    let f = Imagen::lee(&std::fs::read(&p).unwrap()).unwrap();
+    let cambia = |x: f64, y: f64| {
+        let (cx, cy) = ((f.w as f64 * x) as usize, (f.h as f64 * y) as usize);
+        (cy - 20..cy + 20).flat_map(|y| (cx - 40..cx + 40).map(move |x| (y * f.w as usize + x) * 4)).filter(|q| f.rgba[*q].abs_diff(limpia.rgba[*q]) > 60).count()
+    };
+    assert!(cambia(0.3, 0.2) > 300 && cambia(0.88, 0.1) > 300 && cambia(0.5, 0.87) == 0, "{} {} {}", cambia(0.3, 0.2), cambia(0.88, 0.1), cambia(0.5, 0.87));
+    // y la ventana enseña los mismos píxeles que se guardan
+    b.h.hover_at(Pos2::new(5.0, 5.0));
+    b.h.step();
+    let v = b.h.render().unwrap();
+    let mal = (0..80).flat_map(|i| (0..40).map(move |j| (i, j))).filter(|(i, j)| {
+        let (x, y) = ((f.w as f64 * 0.3) as u32 - 40 + i, (f.h as f64 * 0.2) as u32 - 20 + j);
+        let (a, c) = (v.get_pixel(r.left() as u32 + x, r.top() as u32 + y), &f.rgba[((y * f.w + x) * 4) as usize..][..3]);
+        (0..3).any(|k| a[k].abs_diff(c[k]) > 6)
+    });
+    assert!(mal.count() < 40, "el texto guardado no es el que se ve");
+}
+
+#[test]
+fn girar_partes_y_mover_luces() {
+    let Some(mut b) = banco("manos") else { return };
+    b.quieta();
+    b.pulsa("Cámara");
+    b.elige("Cámara", "De frente");
+    b.pulsa("Pose");
+    b.al_dia();
+    b.retrata("20 pose sin tocar");
+    let r = b.foto();
+    let cam = b.a().h.estado().camara;
+    // por el centro, hacia arriba, hasta dar con la cabeza
+    let mut cabeza = None;
+    for k in 0..60 {
+        let p = r.center() - vec2(0.0, r.height() * 0.45 * (1.0 - k as f32 / 60.0));
+        b.h.hover_at(p);
+        b.h.step();
+        if b.h.query_by_label_contains("Cabeza").is_some() || b.h.query_by_label("Parte mayor").is_some() {
+            break;
+        }
+        b.arrastra(PointerButton::Primary, p, p + vec2(60.0, 0.0));
+        if let Some(h) = b.a().h.estado().actores[0].pose.keys().next() {
+            cabeza = Some((p, h.clone()));
+            break;
+        }
+        if b.a().h.estado().camara != cam {
+            b.tecla(Modifiers::COMMAND, Key::Z);
+        }
+    }
+    let (p, hueso) = cabeza.expect("no hay ninguna parte que coger");
+    assert!(hueso.contains("head") || hueso.contains("horn"), "{hueso}");
+    assert!(b.a().h.estado().camara == cam, "girar una parte mueve la cámara");
+    assert_eq!((b.a().h.estado().actores[0].x, b.a().h.estado().actores[0].z), (0.0, 0.0));
+    b.h.hover_at(p);
+    b.h.step();
+    b.h.step();
+    b.retrata("21 parte girada");
+    b.h.remove_cursor();
+    b.h.step();
+    b.pulsa("Como estaba");
+    assert!(b.a().h.estado().actores[0].pose.is_empty());
+    b.tecla(Modifiers::COMMAND, Key::Z);
+    assert_eq!(b.a().h.estado().actores[0].pose.len(), 1);
+    b.tecla(Modifiers::COMMAND, Key::Z);
+    assert!(b.a().h.estado().actores[0].pose.is_empty(), "girar no es un solo paso");
+    b.al_dia();
+    // el sol, al otro lado
+    b.pulsa("Luz");
+    b.al_dia();
+    let antes = b.a().vista().unwrap();
+    b.retrata("22 luces");
+    let s = b.h.get_by_label_contains("Sol. Arr").rect().center();
+    assert!(s.x < r.center().x && s.y < r.center().y, "el sol viene de arriba a la izquierda: {s:?}");
+    b.arrastra(PointerButton::Primary, s, Pos2::new(2.0 * r.center().x - s.x, s.y));
+    let d = b.a().h.estado().luz.sol.dir.unwrap();
+    assert!(d[0] > 0.3 && d[1] > 0.3, "{d:?}");
+    assert!(lejos(&antes, &b.a().vista().unwrap()) > 40);
+    b.tecla(Modifiers::COMMAND, Key::Z);
+    assert_eq!(b.a().h.estado().luz.sol.dir, None);
+}
+
+#[test]
+fn gif_video_angulos_y_sesion() {
+    use image::AnimationDecoder;
+    let Some(mut b) = banco("mueve") else { return };
+    b.pulsa("Guardar");
+    let saca = |b: &mut Banco, que: &str, n: &str| {
+        b.pulsa(que);
+        b.al_dia();
+        b.retrata(&format!("23 guardar {que}"));
+        let p = b.raiz.join("salen").join(n);
+        let t = Instant::now();
+        b.h.state_mut().0.guardar.segundos = 2.0;
+        b.h.state_mut().0.guarda_en(p.clone());
+        b.espera(que, |b| b.a().guardar.va.is_none());
+        println!("{que}: {:.1} s", t.elapsed().as_secs_f32());
+        p
+    };
+    let gif = |p: &Path| {
+        let b = std::fs::read(p).unwrap();
+        (b.len(), image::codecs::gif::GifDecoder::new(std::io::Cursor::new(b)).unwrap().into_frames().collect_frames().unwrap())
+    };
+    let p = saca(&mut b, "GIF", "vuelta.gif");
+    let (pesa, fs) = gif(&p);
+    println!("GIF: {} cuadros, {:.2} MB, {:?}", fs.len(), pesa as f64 / 1e6, fs[0].buffer().dimensions());
+    let dura: u32 = fs.iter().map(|f| f.delay().numer_denom_ms().0).sum();
+    assert!(pesa < 3_900_000 && fs.len() > 30 && (1900..4200).contains(&dura), "{pesa} {} {dura}", fs.len());
+    // a media vuelta se ve la espalda
+    let (a, c) = (fs[0].buffer(), fs[fs.len() / 2].buffer());
+    assert!(a.as_raw().iter().zip(c.as_raw()).filter(|(x, y)| x.abs_diff(**y) > 30).count() > 20_000);
+    let copia = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../salida/ventana");
+    std::fs::copy(&p, copia.join("vuelta.gif")).unwrap();
+    let p = saca(&mut b, "Vídeo", "vuelta.mp4");
+    let v = std::fs::read(&p).unwrap();
+    assert!(v.len() > 100_000 && &v[4..8] == b"ftyp", "{}", v.len());
+    std::fs::copy(&p, copia.join("vuelta.mp4")).unwrap();
+    let p = saca(&mut b, "Ángulos", "angulos.png");
+    let i = Imagen::lee(&std::fs::read(&p).unwrap()).unwrap();
+    assert_eq!((i.w, i.h), (1920, 1280));
+    std::fs::copy(&p, copia.join("angulos.png")).unwrap();
+    // la sesión, con solo unas cuantas tomas
+    b.pulsa("Sesión completa");
+    let casilla = eframe::egui::accesskit::Role::CheckBox;
+    for n in ["Combate", "De espaldas", "Shiny", "Vuelta (GIF)", "Combate en movimiento (GIF)", "Ataque especial en movimiento (GIF)", "Estado en movimiento (GIF)", "Grito (GIF)"]
+    {
+        b.h.get_by_role_and_label(casilla, n).scroll_to_me();
+        (0..20).for_each(|_| b.h.step());
+        b.h.get_by_role_and_label(casilla, n).click();
+        b.h.step();
+    }
+    assert_eq!(b.a().guardar.que, Que::Sesion);
+    let d = b.raiz.join("sesión");
+    let t = Instant::now();
+    b.h.state_mut().0.guarda_en(d.clone());
+    b.espera("la sesión", |b| b.a().guardar.va.is_none());
+    println!("sesión: {:.1} s", t.elapsed().as_secs_f32());
+    let mut hay: Vec<String> = std::fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+    hay.sort();
+    assert_eq!(hay, ["charizard_01_portada.png", "charizard_02_ataque.png", "charizard_03_cabeza.png", "charizard_04_ataque_en_movimiento.gif"]);
+    b.retrata("24 sesión hecha");
+    // cancelar no deja nada a medias
+    b.pulsa("Vídeo");
+    b.h.state_mut().0.guardar.mov = Mov::Mece;
+    b.h.state_mut().0.guardar.segundos = 12.0;
+    let p = b.raiz.join("cancelado").join("no.mp4");
+    b.h.state_mut().0.guarda_en(p.clone());
+    b.espera("que empiece", |b| b.a().guardar.va.is_some_and(|v| v > 0.02));
+    b.pulsa("Cancelar");
+    b.espera("que pare", |b| b.a().guardar.va.is_none());
+    b.espera("que limpie", |_| std::fs::read_dir(p.parent().unwrap()).unwrap().count() == 0);
+}

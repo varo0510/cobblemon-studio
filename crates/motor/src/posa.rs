@@ -1,0 +1,275 @@
+//! Coloca un Pokémon en un instante: las animaciones de su postura sumadas, la expresión, lo girado a mano y qué partes se ven.
+use crate::escena::Actor;
+use crate::particulas::Simulador;
+use glam::{DMat4, DQuat, DVec3, EulerRot};
+use lector::geo::{Modelo, giro_zyx};
+use lector::skin::{Junta, Postura, Skin};
+use std::sync::Arc;
+
+/// Giro, sitio y talla que una animación añade a un hueso.
+#[derive(Clone, Copy)]
+struct Cambio {
+    giro: [f64; 3],
+    sitio: [f64; 3],
+    talla: [f64; 3],
+}
+const NADA: Cambio = Cambio { giro: [0.0; 3], sitio: [0.0; 3], talla: [1.0; 3] };
+type Cambios = Vec<Option<Cambio>>;
+
+/// Cada hueso, colocado en la escena.
+#[derive(Clone, Default)]
+pub struct Colocado {
+    pub huesos: Vec<DMat4>,
+    pub visible: Vec<bool>,
+    /// El giro de cada hueso sin lo girado a mano.
+    pub base: Vec<[f64; 3]>,
+}
+
+/// Un Pokémon de la escena, con su skin abierta.
+pub struct Figura {
+    pub actor: Actor,
+    pub skin: Arc<Skin>,
+    pub en: Colocado,
+    /// El instante en el que está, que animado no es el del actor.
+    pub t: f64,
+    pub particulas: Option<Simulador>,
+}
+
+/// Lo que hay bajo el ratón.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Toque {
+    pub actor: u32,
+    pub hueso: usize,
+    pub punto: DVec3,
+    pub lejos: f64,
+}
+
+/// Una parte del cuerpo cogida con el ratón: gira como una bola que se empuja. De lado, alrededor de la vertical; arriba y abajo,
+/// alrededor del eje horizontal de la cámara.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Agarre {
+    mundo: DQuat,
+    padre: DQuat,
+    base: [f64; 3],
+    der: DVec3,
+}
+impl Agarre {
+    /// Los grados que le quedan tras arrastrarla esos píxeles.
+    pub fn gira(&self, dx: f64, dy: f64) -> [f64; 3] {
+        let q = DQuat::from_rotation_y(dx * 0.01) * DQuat::from_axis_angle(self.der, dy * 0.01);
+        let (z, y, x) = (self.padre.inverse() * q * self.mundo).normalize().to_euler(EulerRot::ZYX);
+        // (el mismo giro se puede escribir de dos maneras: la de números más pequeños, para que los deslizadores no den saltos)
+        let corto = |v: f64| (v + 180.0).rem_euclid(360.0) - 180.0;
+        let pi = std::f64::consts::PI;
+        [[x, y, z], [x + pi, pi - y, z + pi]]
+            .map(|v| [0, 1, 2].map(|k| (corto((v[k] - self.base[k]).to_degrees()) * 10.0).round() / 10.0))
+            .into_iter()
+            .min_by(|a, b| a.iter().map(|x| x.abs()).sum::<f64>().total_cmp(&b.iter().map(|x| x.abs()).sum()))
+            .unwrap()
+    }
+}
+
+fn suma(skin: &Skin, lista: &[(&str, f64, bool)]) -> Cambios {
+    let mut d: Cambios = vec![None; skin.modelo.huesos.len()];
+    for (nombre, t, fijo) in lista {
+        let Some(c) = skin.clip(nombre) else { continue };
+        let largo = if c.dura == 0.0 { 1.0 } else { c.dura };
+        // lo que no es un bucle se repite desde el principio (una postura hecha con una animación que acaba)
+        let t = if !fijo && !c.bucle && !c.sin_fin { t.rem_euclid(largo) } else { *t };
+        let (dentro, seguido, dura) = c.relojes(t, *fijo);
+        for h in &c.huesos {
+            let Some(i) = skin.modelo.hueso(&h.hueso) else { continue };
+            let x = d[i].get_or_insert(NADA);
+            let en = |x: &Option<lector::anim::Canal>, nada: f64| x.as_ref().map_or([nada; 3], |k| k.en(dentro, seguido, dura, c.bucle));
+            let (r, p, s) = (en(&h.giro, 0.0), en(&h.sitio, 0.0), en(&h.talla, 1.0));
+            let (r, p) = ([-r[0].to_radians(), -r[1].to_radians(), r[2].to_radians()], [-p[0], p[1], p[2]]);
+            for k in 0..3 {
+                x.giro[k] += r[k];
+                x.sitio[k] += p[k];
+                x.talla[k] *= if s[k].is_finite() { s[k] } else { 1.0 };
+            }
+        }
+    }
+    d
+}
+
+/// La postura que toca, o la de pie, o la de combate.
+pub fn postura<'a>(skin: &'a Skin, a: &Actor) -> Option<Postura<'a>> {
+    let pide = a.postura.as_deref().unwrap_or("standing");
+    skin.postura(pide).or_else(|| skin.postura("standing")).or_else(|| skin.postura("battle"))
+}
+
+pub fn coloca(skin: &Skin, a: &Actor, t: f64, corre: bool) -> Colocado {
+    let m = &skin.modelo;
+    let p = postura(skin, a);
+    let hay = |c: &Option<String>| c.as_deref().filter(|n| skin.clip(n).is_some()).map(str::to_string);
+    let anim = hay(&a.anim);
+    let gesto = a.anim.as_deref().is_some_and(|n| skin.accion(p.as_ref(), n.rsplit('.').next().unwrap_or("")).is_some_and(|x| x.1 == Junta::Suma));
+    let mut d = match &anim {
+        Some(n) if !gesto => suma(skin, &[(n, t, !corre)]),
+        _ => {
+            let clips = p.iter().flat_map(|p| &p.clips).map(|c| (c.as_str(), t + 1000.0, false));
+            suma(skin, &clips.chain(anim.iter().map(|n| (n.as_str(), t, false))).collect::<Vec<_>>())
+        }
+    };
+    // la base, congelada y por debajo: se nota en lo que la otra no mueve
+    if let Some(b) = hay(&a.base) {
+        let debajo = suma(skin, &[(&b, a.base_t, true)]);
+        d.iter_mut().zip(debajo).for_each(|(x, y)| *x = x.or(y));
+    }
+    if let Some(c) = hay(&a.cara) {
+        let medio = skin.clip(&c).map_or(0.0, |c| c.dura * 0.5);
+        let encima = suma(skin, &[(&c, medio, true)]);
+        d.iter_mut().zip(encima).for_each(|(x, y)| *x = y.or(*x));
+    }
+    let partes = skin.partes(p.as_ref(), a.anim.as_deref().filter(|_| !gesto));
+    for (n, r) in partes.iter().flat_map(|p| &p.giros) {
+        if let Some(i) = m.hueso(n) {
+            let x = d[i].get_or_insert(NADA);
+            x.giro[0] -= r[0].to_radians();
+            x.giro[1] -= r[1].to_radians();
+            x.giro[2] += r[2].to_radians();
+        }
+    }
+    // lo que esta postura esconde; y lo que «sobra» (las lianas recogidas de Bulbasaur), mientras nada lo mueva
+    let mueve = |h: usize| (0..d.len()).any(|i| (d[i].is_some() || a.pose.contains_key(&m.huesos[i].nombre)) && m.dentro(i, h));
+    let mut oculto = vec![false; m.huesos.len()];
+    for p in partes.iter() {
+        p.ocultos.iter().filter_map(|n| m.hueso(n)).for_each(|i| oculto[i] = true);
+        p.sobran.iter().filter_map(|n| m.hueso(n)).filter(|i| !mueve(*i)).for_each(|i| oculto[i] = true);
+    }
+
+    let grupo = DMat4::from_translation(DVec3::new(a.x, a.y, a.z)) * DMat4::from_rotation_y(a.giro.to_radians()) * DMat4::from_scale(DVec3::splat(a.escala));
+    let local = |i: usize| {
+        let (h, x) = (&m.huesos[i], d[i].unwrap_or(NADA));
+        let mano = a.pose.get(&h.nombre).copied().unwrap_or([0.0; 3]);
+        let giro = [0, 1, 2].map(|k| h.giro[k] + x.giro[k] + mano[k].to_radians());
+        DMat4::from_scale_rotation_translation(DVec3::from(x.talla), giro_zyx(giro), h.sitio + DVec3::from(x.sitio))
+    };
+    let mut huesos: Vec<Option<(DMat4, bool)>> = vec![None; m.huesos.len()];
+    fn sube(i: usize, m: &Modelo, hechos: &mut Vec<Option<(DMat4, bool)>>, local: &dyn Fn(usize) -> DMat4, oculto: &[bool], grupo: DMat4) -> (DMat4, bool) {
+        if let Some(x) = hechos[i] {
+            return x;
+        }
+        let (padre, v) = m.huesos[i].padre.map_or((grupo, true), |p| sube(p, m, hechos, local, oculto, grupo));
+        let x = (padre * local(i), v && !oculto[i]);
+        hechos[i] = Some(x);
+        x
+    }
+    let (huesos, visible) = (0..m.huesos.len()).map(|i| sube(i, m, &mut huesos, &local, &oculto, grupo)).unzip();
+    let base = (0..m.huesos.len()).map(|i| [0, 1, 2].map(|k| m.huesos[i].giro[k] + d[i].unwrap_or(NADA).giro[k])).collect();
+    Colocado { huesos, visible, base }
+}
+
+impl Figura {
+    /// La parte que se quiere girar al tocar un hueso: un párpado o la boca llevan a la cabeza.
+    pub fn parte(&self, mut hueso: usize) -> usize {
+        const DETALLE: [&str; 13] = ["eye", "pupil", "lid", "iris", "brow", "teeth", "tooth", "fang", "tongue", "mouth", "cheek", "nostril", "expression"];
+        let hs = &self.skin.modelo.huesos;
+        while let Some(p) = hs[hueso].padre {
+            let n = hs[hueso].nombre.to_lowercase();
+            if !DETALLE.iter().any(|d| n.contains(d)) && !n.trim_end_matches(|c: char| c.is_ascii_digit()).ends_with("_ai") {
+                break;
+            }
+            hueso = p;
+        }
+        hueso
+    }
+    pub fn agarra(&self, hueso: usize, giro_camara: f64) -> Agarre {
+        let a = &self.actor;
+        let gira = |m: &DMat4| m.to_scale_rotation_translation().1;
+        let padre = self.skin.modelo.huesos[hueso].padre.map_or_else(|| DQuat::from_rotation_y(a.giro.to_radians()), |p| gira(&self.en.huesos[p]));
+        Agarre { mundo: gira(&self.en.huesos[hueso]), padre, base: self.en.base[hueso], der: crate::camara::ejes(giro_camara, 0.0).der }
+    }
+
+    pub fn nueva(actor: Actor, skin: Arc<Skin>) -> Figura {
+        let particulas = (!skin.particulas.is_empty()).then(|| Simulador::nuevo(&skin));
+        let mut f = Figura { actor, skin, en: Colocado::default(), t: 0.0, particulas };
+        let t = f.actor.t;
+        f.lleva(t, false);
+        f
+    }
+
+    /// El Pokémon y sus partículas, al instante `t`: se rehacen los 3 segundos de antes, que es lo que tarda en llenarse el aire.
+    pub fn lleva(&mut self, t: f64, corre: bool) {
+        self.en = coloca(&self.skin, &self.actor, t, corre);
+        self.t = t;
+        let Some(mut s) = self.particulas.take() else { return };
+        s.vacia(self.actor.escala);
+        if self.actor.particulas {
+            for i in (1..=30).rev() {
+                let (t0, t1) = (t - i as f64 / 10.0, t - (i - 1) as f64 / 10.0);
+                let en = coloca(&self.skin, &self.actor, t1, corre);
+                s.tramo(&self.skin, &self.actor, &en, t0, t1);
+            }
+        }
+        self.particulas = Some(s);
+    }
+
+    /// Un paso adelante, animado: las partículas siguen su camino en vez de rehacerse.
+    pub fn avanza(&mut self, t: f64) {
+        let t0 = self.t;
+        if t <= t0 || t - t0 >= 0.5 {
+            return self.lleva(t, true);
+        }
+        self.en = coloca(&self.skin, &self.actor, t, true);
+        self.t = t;
+        if let Some(s) = self.particulas.as_mut().filter(|_| self.actor.particulas) {
+            s.tramo(&self.skin, &self.actor, &self.en, t0, t);
+        }
+    }
+
+    /// Lo primero que toca un rayo, sin contar los huecos de la textura ni las caras vistas por detrás.
+    pub fn toca(&self, ojo: DVec3, hacia: DVec3) -> Option<Toque> {
+        let mut cerca: Option<Toque> = None;
+        let tex = if self.actor.shiny { self.skin.shiny.as_ref().unwrap_or(&self.skin.textura) } else { &self.skin.textura }.en(self.t);
+        for c in self.skin.modelo.cubos.iter().filter(|c| self.en.visible[c.hueso]) {
+            let a = self.en.huesos[c.hueso] * c.base;
+            let p = c.pos.map(|p| a.transform_point3(DVec3::from(p.map(f64::from))));
+            for t in c.indices.chunks_exact(3) {
+                let [i, j, k] = [t[0], t[1], t[2]].map(usize::from);
+                let (e1, e2) = (p[j] - p[i], p[k] - p[i]);
+                let q = hacia.cross(e2);
+                let det = e1.dot(q);
+                if det < 1e-12 {
+                    continue; // (de lado o por detrás)
+                }
+                let s = ojo - p[i];
+                let u = s.dot(q) / det;
+                let r = s.cross(e1);
+                let (v, lejos) = (hacia.dot(r) / det, e2.dot(r) / det);
+                if u < 0.0 || v < 0.0 || u + v > 1.0 || lejos <= 0.0 || cerca.is_some_and(|c| c.lejos <= lejos) {
+                    continue;
+                }
+                let en = |x: usize| c.uv[i][x] as f64 * (1.0 - u - v) + c.uv[j][x] as f64 * u + c.uv[k][x] as f64 * v;
+                let px = |x: usize, n: u32| ((en(x) * n as f64).max(0.0) as u32).min(n - 1) as usize;
+                if tex.rgba[(px(1, tex.h) * tex.w as usize + px(0, tex.w)) * 4 + 3] > 127 {
+                    cerca = Some(Toque { actor: self.actor.id, hueso: c.hueso, punto: ojo + hacia * lejos, lejos });
+                }
+            }
+        }
+        cerca
+    }
+
+    /// Las ocho esquinas de cada cubo que se ve; con `hueso`, solo lo que cuelga de él.
+    pub fn esquinas(&self, hueso: Option<usize>, out: &mut Vec<DVec3>) {
+        let m = &self.skin.modelo;
+        for c in &m.cubos {
+            if !self.en.visible[c.hueso] || hueso.is_some_and(|h| !m.dentro(c.hueso, h)) {
+                continue;
+            }
+            let a = self.en.huesos[c.hueso] * c.base;
+            let de = |i: usize| {
+                a.transform_point3(DVec3::new(
+                    if i & 4 == 0 { c.min[0] } else { c.max[0] } as f64,
+                    if i & 2 == 0 { c.min[1] } else { c.max[1] } as f64,
+                    if i & 1 == 0 { c.min[2] } else { c.max[2] } as f64,
+                ))
+            };
+            let v: [DVec3; 8] = std::array::from_fn(de);
+            if v[0].distance_squared(v[7]) > 1e-6 {
+                out.extend(v); // (lo que la animación esconde con talla 0 no cuenta)
+            }
+        }
+    }
+}
