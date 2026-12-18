@@ -24,6 +24,19 @@
     return Object.assign({}, animJson, { animations: out });
   }
 
+  // rutas de un lote que ya existen en el pack y se reemplazarían (las que se fusionan no pierden nada: no cuentan)
+  function existing(invoke, root, files, rawFiles) {
+    const rels = files.filter(f => !f.merge).concat(rawFiles || []).map(f => f.rel);
+    return rels.length ? invoke('paths_exist', { root, rels: [...new Set(rels)] }) : Promise.resolve([]);
+  }
+  // write_pack no falla entero si falla un archivo: aquí se convierte en error para que ninguna pantalla lo dé por guardado
+  async function writePack(invoke, args) {
+    const r = await invoke('write_pack', args);
+    const bad = (r.results || []).filter(x => x.status === 'error');
+    if (bad.length) r.error = 'No se pudieron guardar ' + bad.length + ' archivo(s): ' + bad.map(x => x.rel + ' (' + (x.error || 'error') + ')').join('; ');
+    return r;
+  }
+
   async function doGenerate(invoke, b) {
     const B = CSB().BUILDERS || {};
     const files = [], errors = [];
@@ -33,8 +46,10 @@
       try { for (const f of fn(it)) files.push(f); } catch (e) { errors.push('(' + it.kind + ') ' + e.message); }
     }
     const root = (b.target && (b.target.path || ((b.target.parent || '') + '\\' + (b.target.name || '')))) || '';
-    if (b.dryRun) return { dryRun: true, root, willWrite: files.length, exists: [], errors };
-    return await invoke('write_pack', { root, files, rawFiles: b.rawFiles || [], overwrite: !!b.overwrite });
+    const rawFiles = b.rawFiles || [];
+    if (b.dryRun) return { dryRun: true, root, willWrite: files.length, exists: root ? await existing(invoke, root, files, rawFiles) : [], errors };
+    if (errors.length) return { error: errors.join('; '), results: [] };   // no escribir a medias callando lo que falló
+    return await writePack(invoke, { root, files, rawFiles, overwrite: !!b.overwrite });
   }
 
   async function doCreatorBuild(invoke, b) {
@@ -84,8 +99,15 @@
     const root = b.outDir ? (b.outDir + '\\' + outName) : null;
     if (!root) return { error: 'No hay pack abierto (vuelve al Inicio y abre/crea uno).' };
     const desc = b.desc || ('Cobblemon: ' + (s.name || sp));
-    const gen = await invoke('write_pack', { root, files, rawFiles, overwrite: true });
-    const zips = await invoke('build_zips', { root, name: outName, datapackFormat: 48, resourceFormat: 34, desc });
+    if (!b.overwrite) {   // ya hay un Pokémon con esos archivos: que la página pregunte y reenvíe con overwrite
+      const exists = await existing(invoke, root, files, rawFiles);
+      if (exists.length) return { needsConfirm: true, exists };
+    }
+    const gen = await writePack(invoke, { root, files, rawFiles, overwrite: true });
+    if (gen.error) return { error: gen.error, results: gen.results, root };
+    let zips;
+    try { zips = await invoke('build_zips', { root, name: outName, datapackFormat: 48, resourceFormat: 34, desc }); }
+    catch (e) { return { error: 'El Pokémon está guardado en el pack, pero no se pudieron crear los .zip: ' + String((e && e.message) || e), results: gen.results, root }; }
     return { ok: true, root, zips, results: gen.results, species: sp, folder, rootBone };
   }
 

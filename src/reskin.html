@@ -165,6 +165,14 @@ const $ = id => document.getElementById(id);
 function toggleSide(){ const s=$('appside'); if(!s) return; s.classList.toggle('collapsed'); try{ localStorage.setItem('gd_side', s.classList.contains('collapsed')?'1':'0'); }catch(e){} }
 try{ if(localStorage.getItem('gd_side')==='1') $('appside').classList.add('collapsed'); }catch(e){}
 const PROJECT = (()=>{ try{ return JSON.parse(localStorage.getItem('cs_current')||'null'); }catch(e){ return null; } })();
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// anti-pérdida: lo consulta el padre al cerrar pestaña/app
+let dirtyWork=false, editRev=0, savedKey=null;   // savedKey: aspecto ya guardado en esta sesión (no volver a preguntar)
+window.csFrameDirty=()=>dirtyWork;
+function noteDirty(){ try{ if(window.parent&&window.parent!==window&&window.parent.csNoteDirty) window.parent.csNoteDirty(); }catch(e){} }
+function markDirty(){ editRev++; if(!dirtyWork){ dirtyWork=true; noteDirty(); } }
+function clearDirty(){ if(dirtyWork){ dirtyWork=false; noteDirty(); } }
+['input','change'].forEach(t=>document.addEventListener(t,e=>{ if(e.target&&!['search','showOrig'].includes(e.target.id)) markDirty(); }));
 function splitPath(p){ const s=String(p).replace(/[\\/]+$/,''); const i=Math.max(s.lastIndexOf('\\'),s.lastIndexOf('/')); return {parent:s.slice(0,i),base:s.slice(i+1)}; }
 async function apiPost(url,body){ try{ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}); return await r.json(); }catch(e){ return {error:'No se pudo conectar: '+e.message}; } }
 
@@ -182,17 +190,18 @@ const controls=new THREE.OrbitControls(camera,canvas); controls.enableDamping=tr
 scene.add(new THREE.AmbientLight(0xffffff,0.85));
 const dl=new THREE.DirectionalLight(0xffffff,0.85); dl.position.set(40,80,50); scene.add(dl);
 scene.add(new THREE.GridHelper(64,16,0x3a3026,0x2f261d));
-function resize(){ const w=canvas.clientWidth,h=canvas.clientHeight; if(canvas.width!==w||canvas.height!==h){ renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); } }
+function resize(){ const w=canvas.clientWidth,h=canvas.clientHeight; if(canvas.width!==Math.floor(w*renderer.getPixelRatio())||canvas.height!==Math.floor(h*renderer.getPixelRatio())){ renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); } }
 function loop(){ requestAnimationFrame(loop); resize(); if(current){ if(animOn&&clip) window.applyAnimClip(current,clip,(performance.now()-animStart)/1000); if(spin) current.rotation.y+=0.01; } controls.update(); renderer.render(scene,camera); }
 loop();
 function frameModel(o){ const b=new THREE.Box3().setFromObject(o),c=b.getCenter(new THREE.Vector3()),s=b.getSize(new THREE.Vector3()); o.position.sub(c); o.position.y+=s.y/2; const r=Math.max(s.x,s.y,s.z)||16; camera.position.set(r*1.25,s.y*0.65+r*0.45,-r*1.7); controls.target.set(0,s.y*0.45,0); controls.update(); }
 const loadTex=url=>new Promise(res=>{ if(!url) return res(null); new THREE.TextureLoader().load(url,t=>res(t),undefined,()=>res(null)); });
-async function renderModel(){
+let renderReq=0, pickReq=0;   // si se cambia rápido de Pokémon, gana el último
+async function renderModel(){ const my=++renderReq;
   if(!cur.geo){ if(current){scene.remove(current);current=null;} $('hud').textContent='elige un Pokémon'; return; }
   const url=(!$('showOrig').checked && cur.userTex) ? cur.userTex : cur.defTex;
-  const tex=await loadTex(url);
+  const tex=await loadTex(url); if(my!==renderReq) return;
   if(current) scene.remove(current);
-  try{ current=window.geoToThreeGroup(cur.geo,tex); clip=cur.animation?window.buildAnimClip(cur.animation):null; animStart=performance.now(); scene.add(current); frameModel(current); $('hud').textContent=(picked?picked.name:'')+(cur.userTex&&!$('showOrig').checked?' · tu skin':' · original'); }
+  try{ current=window.geoToThreeGroup(cur.geo,tex); clip=cur.animation?window.buildAnimClip(cur.animation):null; animStart=performance.now(); scene.add(current); frameModel(current); $('hud').textContent=(picked?(picked.model||picked.name):'')+(cur.userTex&&!$('showOrig').checked?' · tu skin':' · original'); }
   catch(e){ $('hud').textContent='error: '+e.message; }
 }
 function toggleAnim(){ animOn=!animOn; $('animbtn').textContent=animOn?'▶':'⏸'; if(!animOn&&current) window.resetToRest(current); }
@@ -206,7 +215,7 @@ function renderList(ms){ const el=$('rlist'); if(!ms.length){ el.innerHTML='<div
     d.onclick=()=>{ document.querySelectorAll('#rlist .mrow.active').forEach(x=>x.classList.remove('active')); d.classList.add('active'); pick(m); }; el.appendChild(d); } }
 // ---- fuente del modelo: lista oficial vs importar el tuyo ----
 let srcMode='list';
-function setSrc(m){ srcMode=m;
+function setSrc(m){ srcMode=m; pickReq++;
   $('src-list').classList.toggle('on', m==='list'); $('src-import').classList.toggle('on', m==='import');
   $('pane-list').style.display=m==='list'?'':'none'; $('pane-import').style.display=m==='import'?'':'none';
   if(m==='list'){ if(picked&&picked.imported) picked=null; } else { impSync(); }
@@ -220,14 +229,17 @@ function impSync(){ const sp=slug($('imp-sp').value); const folder=slug($('imp-f
   picked = sp ? {name:sp, geo:null, folder, imported:true} : (picked&&picked.imported?null:picked);
   if(current) $('hud').textContent=(sp||'modelo importado')+(cur.userTex&&!$('showOrig').checked?' · tu skin':' · base'); }
 function filterList(){ const q=$('search').value.toLowerCase(); renderList(allModels.filter(m=>m.name.toLowerCase().includes(q))); }
-async function pick(m){
-  const folder=m.geo.replace(/\/[^/]+$/,'').split('/').pop();   // p.ej. 0025_pikachu
-  picked={name:m.name, geo:m.geo, folder};
+// especie y carpeta reales del modelo: «bidoof_male» es de bidoof (0399_bidoof)
+function modelTarget(m){ const fo=(m.geo.split('/').find(x=>/^\d{4}_/.test(x)))||m.geo.split('/').slice(-2)[0]; let sp=null; try{ sp=window.CSB&&window.CSB.speciesFromModel&&window.CSB.speciesFromModel(m); }catch(e){} return {sp:sp||m.name, folder:slug(fo)}; }
+async function pick(m){ const my=++pickReq;
+  picked=null; cur.userTex=null; $('texinfo').textContent='— sin textura —';   // hasta que cargue no hay Pokémon elegido
   $('hud').textContent='cargando '+m.name+'…';
   const r=await fetch('/api/preview/model?geo='+encodeURIComponent(m.geo)).then(r=>r.json()).catch(()=>({error:'no se pudo cargar el modelo'}));
-  if(r.error){ $('hud').textContent=r.error; return; }
-  cur={geo:r.geo, defTex:r.texture, userTex:null, animation:r.animation};
-  $('showOrig').checked=false; $('texinfo').textContent='— sin textura —';
+  if(my!==pickReq) return;
+  if(r.error){ cur={geo:null,defTex:null,userTex:cur.userTex,animation:null}; await renderModel(); $('hud').textContent=r.error; return; }
+  const t=modelTarget(m); picked={name:t.sp, model:m.name, geo:m.geo, folder:t.folder};
+  cur={geo:r.geo, defTex:r.texture, userTex:cur.userTex, animation:r.animation};   // conserva la textura subida mientras cargaba
+  $('showOrig').checked=false;
   renderModel();
 }
 
@@ -249,11 +261,16 @@ async function doBuild(){
   const body={ target:{mode:'existing',path:PROJECT.root}, overwrite:true,
     items:[{kind:'wizreskin', target:'cobblemon:'+sp, aspect, folder:picked.folder, order:1}],
     rawFiles:[{rel:texRel, base64:String(cur.userTex).replace(/^data:[^,]+,/,'')}] };
-  const r=await apiPost('/api/generate',body);
+  const rev=editRev, key=(picked.geo||picked.folder+'/'+sp)+'|'+aspect; let r;
+  if(savedKey!==key){ const d=await apiPost('/api/generate',Object.assign({},body,{dryRun:true})); const ex=((d&&d.exists)||[]).filter(x=>x.startsWith('assets/'));
+    if(d&&d.error) r=d; else if(ex.length&&!confirm('Tu pack ya tiene el aspecto «'+aspect+'» para '+sp+':\n\n'+ex.join('\n')+'\n\n¿Reemplazarlo?')) r={error:'No se ha guardado nada. Ponle otro nombre al aspecto.'}; }
+  if(!r) r=await apiPost('/api/generate',body);
   btn.disabled=false; btn.textContent='✓ Crear y añadir al pack';
   if(r.error) return errMsg(r.error);
+  const ns=(r.results||[]).filter(x=>x.status==='skipped'||x.status==='error'); if(ns.length) return errMsg('No se guardaron: '+ns.map(x=>x.rel).join(', '));
+  savedKey=key; if(rev===editRev) clearDirty();
   const ok=(r.results||[]).filter(x=>x.status==='written'||x.status==='merged').length;
-  $('okbox').innerHTML='<b style="color:var(--ok)">✓ ¡Reskin añadido a tu pack!</b><div class="hint" style="margin-top:6px">'+ok+' archivo(s). Aspecto: <code>'+aspect+'</code> sobre <code>'+sp+'</code>.</div>'+
+  $('okbox').innerHTML='<b style="color:var(--ok)">✓ ¡Reskin añadido a tu pack!</b><div class="hint" style="margin-top:6px">'+ok+' archivo(s). Aspecto: <code>'+esc(aspect)+'</code> sobre <code>'+esc(sp)+'</code>.</div>'+
     '<div class="row" style="gap:8px;margin-top:10px"><button class="btn small" onclick="$(\'okbox\').style.display=\'none\'">Otro reskin</button><button class="btn small" onclick="verPack()">Ver mi pack</button></div>';
   $('okbox').style.display='block';
 }

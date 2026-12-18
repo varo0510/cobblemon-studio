@@ -413,7 +413,7 @@
     <span class="pill" id="pf">pack_format ?</span>
     <span class="status-badge off" id="destBadge"><span class="dot"></span><span>sin carpeta</span></span>
     <button class="btn small" id="btnCheckUpd" onclick="checkForUpdates(true)" title="Buscar actualizaciones">🔄</button>
-    <button id="btnHome" class="small hide" onclick="goHome()" aria-label="Inicio">Inicio</button>
+    <button id="btnHome" class="small hide" onclick="navHome()" aria-label="Inicio">Inicio</button>
   </div>
 </header>
 <div class="apptabs" id="appTabbar"></div>
@@ -594,7 +594,7 @@
         <li><b>Datapack</b> = la <b>lógica</b> (qué Pokémon existe, sus tipos y stats, dónde aparece, evoluciones, objetos, recetas…). Son archivos bajo <code>data/</code>. Va en el <b>servidor</b> (o en el mundo).</li>
         <li><b>Resource pack</b> = lo <b>visual y los textos</b> (modelo 3D, textura, animaciones, nombres). Son archivos bajo <code>assets/</code>. Va en el <b>cliente</b> (cada jugador).</li>
       </ul>
-      <p>Por eso al exportar se crean <b>DOS zips</b>: <code>&lt;nombre&gt;_datapack.zip</code> y <code>&lt;nombre&gt;_resourcepack.zip</code>. Un Pokémon nuevo necesita los dos: la lógica para existir y el resource para verse.</p>
+      <p>Por eso al exportar puedes sacar <b>dos zips</b> (o uno solo con todo): <code>&lt;nombre&gt;_datapack.zip</code> y <code>&lt;nombre&gt;_resourcepack.zip</code>. Un Pokémon nuevo necesita los dos: la lógica para existir y el resource para verse.</p>
     </div></details>
 
     <details class="gsec"><summary>🧭 El flujo completo, paso a paso</summary><div class="gbody">
@@ -603,23 +603,23 @@
         <li><b>Crea contenido</b>: en la barra lateral, los grupos <b>Crear / Mundo / Objetos / Recursos</b> abren un <b>asistente</b> por cada cosa (un Pokémon, un spawn, una baya…). Cada uno hace todo de una vez (los archivos JSON correctos, en sus rutas correctas).</li>
         <li><b>Revisa lo que llevas</b>: <b>Mi pack → Contenido del pack</b> (vista general) o <b>Editar mi pack</b> (toca/edita cualquier cosa ya creada, incluida la textura).</li>
         <li><b>Valida</b>: <b>Mi pack → Doctor del pack</b> detecta lo que falta o está roto, con un checklist accionable.</li>
-        <li><b>Exporta</b>: <b>Mi pack → Exportar .zip</b> crea los dos zips listos para instalar.</li>
+        <li><b>Exporta</b>: <b>Mi pack → Exportar .zip</b> crea el zip (o los dos por separado) listo para instalar.</li>
         <li><b>Aporta el arte</b> que falte (texturas, modelos) — el Doctor te dice exactamente qué falta y dónde va.</li>
       </ol>
     </div></details>
 
 
     <details class="gsec"><summary>✨ Los asistentes (formularios guiados)</summary><div class="gbody">
-      <p>Cada apartado de <b>Crear / Mundo / Objetos / Recursos</b> en la barra lateral abre un asistente: un único formulario centrado, con su explicación arriba. Si toca un Pokémon, eliges uno de tu pack en un buscador que se <b>colapsa a una pastilla</b> en cuanto eliges (deja sitio al formulario y al visor 3D); pulsa <b>Cambiar</b> para elegir otro.</p>
+      <p>Cada apartado de <b>Crear / Mundo / Objetos / Recursos</b> en la barra lateral abre un asistente: un único formulario centrado, con su explicación arriba. Si toca un Pokémon, eliges uno de Cobblemon en un buscador (o escribes su nombre en el formulario) que se <b>colapsa a una pastilla</b> en cuanto eliges (deja sitio al formulario y al visor 3D); pulsa <b>Cambiar</b> para elegir otro.</p>
       <ul>
         <li><b>Reskin / nuevo aspecto:</b> cambia la textura o el aspecto de un Pokémon que ya existe.</li>
         <li><b>Forma regional:</b> una variante con tipos, habilidades y textura propios (estilo Alola/Galar).</li>
         <li><b>Cosmético:</b> al darle un objeto, el Pokémon cambia de aspecto (gorras de Pikachu).</li>
         <li><b>Apariciones:</b> dónde y cuándo aparece (biomas, nivel, rareza).</li>
-        <li><b>Pokédex:</b> número y descripción de la entrada de un Pokémon.</li>
+        <li><b>Pokédex:</b> formas visibles y descripción de un Pokémon.</li>
         <li><b>Montura:</b> hace montable un Pokémon (tierra/aire/agua).</li>
         <li><b>Bayas, Fósiles, Marcas, Cañas, Materiales/cocina, Recetas:</b> un asistente propio por cada objeto, sin visor 3D.</li>
-        <li><b>Nombres / idiomas:</b> renombra o traduce cualquier cosa que hayas creado.</li>
+        <li><b>Nombres / idiomas:</b> cambia o traduce el nombre y la descripción de un Pokémon.</li>
       </ul>
       <p class="gnote"><b>Pokémon nuevo</b>, <b>Reskin</b> y <b>Evolución</b> tienen pantalla propia (no son un asistente de tarjeta suelta) — ver sus secciones más abajo.</p>
     </div></details>
@@ -648,7 +648,7 @@
       <p>La vista de <b>Mi pack</b> más usada: una rejilla de <b>mini-fichas</b> (con miniatura 3D) de todo lo que tu pack ya tiene — Pokémon, formas regionales, reskins, cosméticos, spawns, entradas de Pokédex, bayas, marcas…</p>
       <ul>
         <li>Clic en un <b>Pokémon, forma regional o reskin</b> → abre su <b>Ficha</b> completa (ver sección siguiente).</li>
-        <li>Clic en cualquier otro tipo (cosmético, spawn, dex, baya, marca…) → un panel rápido para editar sus campos, ver/reemplazar sus archivos y borrarlo.</li>
+        <li>Clic en cualquier otro tipo (cosmético, spawn, dex, baya, marca…) → un panel rápido para editar sus campos, ver o reemplazar sus archivos.</li>
         <li>Desde ahí puedes <b>editar la textura</b> directamente (abre el Editor PNG con esa imagen cargada) y usar <b>✨ Guardar shiny</b> para crear la variante shiny sin tocar la normal.</li>
       </ul>
     </div></details>
@@ -710,7 +710,7 @@
         <li><b>Feature global:</b> una estadística aplicada a TODOS los Pokémon (un contador, etc.).</li>
         <li><b>Interacción:</b> usar un objeto sobre un Pokémon dispara efectos (6 disparadores reales: bone_meal, brush, bucket, glass_bottle, milking, shears).</li>
       </ul>
-      <p class="gnote">Estos tipos sueltos viven en el <b>modo Experto</b> del editor de bloques; lo normal es no necesitarlos porque los asistentes ya generan la combinación correcta.</p>
+      <p class="gnote">Los asistentes ya generan la combinación correcta. Lo que no tenga asistente (presets, cebos, tags, features globales, interacciones…) lo puedes ver y tocar como JSON en <b>Contenido del pack</b> si tu pack ya lo trae.</p>
     </div></details>
 
     <details class="gsec"><summary>🎨 Tipos de RESOURCE PACK (lo visual)</summary><div class="gbody">
@@ -734,22 +734,24 @@
     </div></details>
 
     <details class="gsec"><summary>🔎 Explorar y mantener un pack (vista técnica)</summary><div class="gbody">
-      <p>Desde <b>Mi pack → Contenido del pack → Ver detalle</b> entras a una vista técnica más profunda que la rejilla de Editar mi pack:</p>
+      <p><b>Mi pack → Contenido del pack</b> es una vista más técnica que la rejilla de Editar mi pack:</p>
       <ul>
-        <li><b>Todo por categorías</b> (colapsa/expande, busca dentro).</li>
-        <li><b>Verificar fallos:</b> el mismo tipo de comprobación que el Doctor, aquí en formato lista.</li>
-        <li><b>🗑 Borrar</b> un elemento (borra el archivo del disco; no hay deshacer).</li>
-        <li><b>Abrir</b> un elemento: ves su contenido, lo <b>editas como texto</b> y guardas, o lo <b>reabres en el formulario</b> de origen para tocarlo cómodo.</li>
-        <li><b>Texturas:</b> los <code>.png</code> se previsualizan al abrirlos.</li>
+        <li><b>Árbol por categorías</b> a la izquierda (se pliega y se puede buscar dentro). Cada archivo que pulses se abre en su pestaña.</li>
+        <li><b>JSON:</b> ves su contenido y con <b>✏️ Editar</b> lo cambias como texto y lo guardas.</li>
+        <li><b>Modelos y texturas:</b> los <code>.geo.json</code> se ven en 3D y los <code>.png</code> se previsualizan.</li>
+        <li><b>🔍 Verificar:</b> el mismo tipo de comprobación que el Doctor, aquí en formato lista.</li>
+        <li><b>📂 Abrir carpeta:</b> abre el pack en el Explorador de Windows (por ejemplo, para borrar un archivo).</li>
       </ul>
       <p class="gnote">Para el día a día usa <b>Editar mi pack</b> (más visual) o el <b>Doctor</b> (más guiado); esta vista es para cuando necesitas precisión técnica.</p>
     </div></details>
 
-    <details class="gsec"><summary>💾 Autoguardado</summary><div class="gbody">
+    <details class="gsec"><summary>💾 Guardar y cambios sin guardar</summary><div class="gbody">
       <ul>
-        <li><b>Autoguardado:</b> si cierras y vuelves, te ofrece <b>“Retomar”</b> lo último que estabas montando en el editor de bloques (modo Experto / asistentes).</li>
+        <li>Los archivos se escriben en tu pack cuando pulsas <b>Crear y añadir al pack</b> o <b>Guardar</b>: no hay autoguardado.</li>
+        <li>Puedes ir de una pestaña a otra: lo que tengas a medias se conserva mientras no cierres la pestaña, el pack o la app.</li>
+        <li>Al cerrar algo con cambios sin guardar, o al cambiar de pack, la app te <b>avisa antes</b>.</li>
+        <li>Si algo que vas a crear con un asistente ya existe con otro contenido, te pregunta antes de reemplazarlo.</li>
       </ul>
-      <p class="gnote">Esto guarda <b>el formulario</b> (lo que estás montando), no los archivos generados. Para los archivos, usa Crear/Exportar.</p>
     </div></details>
 
     <details class="gsec"><summary>📥 Instalar en Minecraft</summary><div class="gbody">
@@ -799,17 +801,16 @@
         <li><b>“Se ve sin textura / como un sustituto”</b> → falta el <code>.png</code> (o el modelo). Mira el checklist del <b>Doctor del pack</b> y ponlo en la ruta indicada.</li>
         <li><b>“No se ven los cambios visuales”</b> → activa el resource pack en Opciones y pulsa <b>F3 + T</b> (o reentra al mundo).</li>
         <li><b>“Un campo está en rojo”</b> → es obligatorio y está vacío. En ámbar = el id no lo reconozco (puede ser de otro mod o una errata).</li>
-        <li><b>“No quiero perder lo que llevo”</b> → el editor de bloques se autoguarda solo y al volver te ofrece <b>Retomar</b>.</li>
-        <li><b>“La app me avisa de que hay una versión nueva”</b> → se autoactualiza sola al abrirla; solo tienes que dejarla.</li>
+        <li><b>“No quiero perder lo que llevo”</b> → pulsa Crear o Guardar antes de cerrar. Si queda algo a medias, la app te avisa.</li>
+        <li><b>“La app me avisa de que hay una versión nueva”</b> → guarda lo que tengas a medias y pulsa <b>Actualizar</b>: se instala y la app se vuelve a abrir sola. También puedes buscarla con el botón 🔄 de arriba.</li>
       </ul>
     </div></details>
 
     <details class="gsec"><summary>⌨️ Atajos y detalles</summary><div class="gbody">
       <ul>
-        <li><b>Ctrl + Enter:</b> Generar (en el editor de bloques/asistentes).</li>
-        <li><b>Esc:</b> cierra el visor de archivo / selector de carpeta / menús.</li>
-        <li><b>⧉ Duplicar</b> un bloque para crear varios parecidos rápido.</li>
-        <li><b>✨ Ejemplo</b> rellena un bloque con datos de muestra.</li>
+        <li><b>Ctrl + Enter:</b> Crear (en los asistentes).</li>
+        <li><b>Esc:</b> cierra los menús.</li>
+        <li><b>Botón derecho</b> sobre el formulario de un asistente: ver el JSON que va a generar o su ayuda.</li>
         <li>En <b>Modo foto</b>, botón derecho + <b>WASD</b> = cámara libre; <b>Q/E</b> sube/baja; mantén <b>Shift</b> para ir más rápido.</li>
       </ul>
     </div></details>
@@ -1160,6 +1161,8 @@ fh('newPF','48 = datapack en MC 1.21.1. El resource pack usa 34 (al empaquetar).
 
 // escape HTML: los nombres/resúmenes/rutas vienen de archivos en disco (packs de terceros)
 function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+// ruta para incrustar en un onclick: encodeURIComponent deja pasar la comilla simple y un nombre de archivo podría colar código
+function encRel(s){ return encodeURIComponent(s).replace(/'/g,'%27'); }
 function decorateHelp(scope){
   scope.querySelectorAll('input,select').forEach(inp=>{
     let txt=null;
@@ -1181,9 +1184,11 @@ async function init(){
   buildSets();
   // recordar destino/zip de la última sesión
   try{ const last=JSON.parse(localStorage.getItem('gd_last')||'{}');
+    if(!lastRoot){
     if(last.parent)$('newParent').value=last.parent; if(last.name)$('newName').value=last.name; if(last.exPath)$('exPath').value=last.exPath;
     if(last.mode==='ex'){ $('mEx').checked=true; $('mEx').dispatchEvent(new Event('change')); }
     if(last.root){ lastRoot=last.root; $('btnZip').classList.remove('hide'); }
+    }
   }catch(e){}
   // solo ids válidos de especie (sin espacios/puntos/dos-puntos) para no sugerir "tapu koko" etc.
   const SPV=(DATA.species||[]).filter(s=>/^[a-z0-9_]+$/.test(s));
@@ -1220,7 +1225,7 @@ async function navTo(p){
   if(r.error){ const d=document.createElement('div'); d.className='muted'; d.style.padding='10px'; d.textContent='⚠ No se puede abrir: '+r.error; list.appendChild(d); }
   (r.dirs||[]).forEach(dir=>{
     const el=document.createElement('div'); el.className='pickitem';
-    el.innerHTML='<span class="ic">'+(r.roots?'💽':'📁')+'</span>'+dir.name;
+    el.innerHTML='<span class="ic">'+(r.roots?'💽':'📁')+'</span>'+esc(dir.name);
     el.onclick=()=>{ list.querySelectorAll('.pickitem.sel').forEach(x=>x.classList.remove('sel')); el.classList.add('sel'); setChosen(dir.path); };  // 1 clic: marcar
     el.ondblclick=()=>navTo(dir.path);  // doble clic: entrar
     list.appendChild(el);
@@ -1283,20 +1288,20 @@ async function handleBBImport(input){
         const anims=(bb.animations||[]).map(a=>(a.name||'').split('.').pop()).filter(Boolean);
         if(anims.some(a=>/shoulder/.test(a))) q('.w-shoulder').checked=true;
         const ntex=(bb.textures||[]).length;
-        log.push('✓ <b>'+name+'</b>: especie=<b>'+(id||'?')+'</b>, rootBone=<b>'+(root||'?')+'</b>');
-        log.push('&nbsp;&nbsp;animaciones detectadas: '+(anims.join(', ')||'ninguna')+' · texturas: '+ntex);
+        log.push('✓ <b>'+esc(name)+'</b>: especie=<b>'+(id||'?')+'</b>, rootBone=<b>'+esc(root||'?')+'</b>');
+        log.push('&nbsp;&nbsp;animaciones detectadas: '+(esc(anims.join(', '))||'ninguna')+' · texturas: '+ntex);
         log.push('&nbsp;&nbsp;<span class="muted">ahora exporta en Blockbench el .geo.json, las animaciones .animation.json y la textura .png y súbelos también aquí.</span>');
       } else if(low.endsWith('.geo.json')){
         c._rawFiles.push({rel:`assets/${ns()}/bedrock/pokemon/models/${folderOf()}/${name}`,text:await file.text()});
-        log.push('✓ geometría → models/'+folderOf()+'/'+name);
+        log.push('✓ geometría → models/'+folderOf()+'/'+esc(name));
       } else if(low.endsWith('.animation.json')){
         c._rawFiles.push({rel:`assets/${ns()}/bedrock/pokemon/animations/${folderOf()}/${name}`,text:await file.text()});
-        log.push('✓ animación → animations/'+folderOf()+'/'+name);
+        log.push('✓ animación → animations/'+folderOf()+'/'+esc(name));
       } else if(low.endsWith('.png')){
         c._rawFiles.push({rel:`assets/${ns()}/textures/pokemon/${folderOf()}/${name}`,base64:await fileB64(file)});
-        log.push('✓ textura → textures/pokemon/'+folderOf()+'/'+name);
-      } else log.push('· ignorado (extensión no soportada): '+name);
-    }catch(e){ log.push('✗ error con '+name+': '+e.message); }
+        log.push('✓ textura → textures/pokemon/'+folderOf()+'/'+esc(name));
+      } else log.push('· ignorado (extensión no soportada): '+esc(name));
+    }catch(e){ log.push('✗ error con '+esc(name)+': '+esc(e.message)); }
   }
   q('.bb-summary').innerHTML=log.map(l=>'<div>'+l+'</div>').join('');
   updatePreview(c);
@@ -1408,7 +1413,7 @@ async function loadExplorer(){
     h+='<div class="expgroup"><h3>'+GNAME[g]+'</h3>';
     for(const cat in cats){ const lab=d.labels[cat]||['📦',cat];
       h+='<div class="expcard"><div class="ech" onclick="toggleCat(this)"><span class="ecarrow">▾</span><span class="eci">'+lab[0]+'</span><div><b>'+lab[1]+'</b> <span class="muted">· '+cats[cat].length+'</span><div class="edesc">'+(CATDESC[cat]||'')+'</div></div></div><div class="eitems">';
-      cats[cat].forEach(it=>{ const e=encodeURIComponent(it.rel); h+='<div class="expitem"><span class="nm" onclick="viewFile(\''+e+'\')">'+esc(it.name)+'</span>'+(it.summary?'<span class="sm" onclick="viewFile(\''+e+'\')">'+esc(it.summary)+'</span>':'')+'<span class="ev" onclick="viewFile(\''+e+'\')">ver ›</span><span class="exdel" title="Borrar este elemento" onclick="event.stopPropagation();delItem(\''+e+'\')">🗑</span></div>'; });
+      cats[cat].forEach(it=>{ const e=encRel(it.rel); h+='<div class="expitem"><span class="nm" onclick="viewFile(\''+e+'\')">'+esc(it.name)+'</span>'+(it.summary?'<span class="sm" onclick="viewFile(\''+e+'\')">'+esc(it.summary)+'</span>':'')+'<span class="ev" onclick="viewFile(\''+e+'\')">ver ›</span><span class="exdel" title="Borrar este elemento" onclick="event.stopPropagation();delItem(\''+e+'\')">🗑</span></div>'; });
       h+='</div></div>'; }
     h+='</div>'; }
   body.innerHTML=h;
@@ -1433,7 +1438,7 @@ async function runVerify(){
   if(chk.length){
     h+='<div class="vbox" style="margin-top:10px"><div class="vhead"><b>📦 Lo que tienes que aportar tú ('+chk.length+')</b></div>'+
        '<div class="muted" style="font-size:11.5px;margin-bottom:6px">Estos archivos los crea Blockbench / tu editor de imagen. Cópialos en la ruta indicada (dentro de la carpeta del pack).</div>';
-    chk.forEach(it=>{ h+='<div class="chkrow"><span class="chkkind">'+esc(it.kind)+'</span><code class="chkpath">'+esc(it.path)+'</code>'+(it.hint?'<span class="chkhint">'+esc(it.hint)+'</span>':'')+'<button class="small chkcopy" onclick="copyText(this,\''+encodeURIComponent(it.path)+'\')">📋 copiar</button></div>'; });
+    chk.forEach(it=>{ h+='<div class="chkrow"><span class="chkkind">'+esc(it.kind)+'</span><code class="chkpath">'+esc(it.path)+'</code>'+(it.hint?'<span class="chkhint">'+esc(it.hint)+'</span>':'')+'<button class="small chkcopy" onclick="copyText(this,\''+encRel(it.path)+'\')">📋 copiar</button></div>'; });
     h+='</div>';
   }
   box.innerHTML=h;
@@ -2040,21 +2045,23 @@ function addCard(kind){$('empty')&&$('empty').remove();const c=document.createEl
   const onEdit=debounce((e)=>{ e.target.classList&&e.target.classList.remove('ac-err'); autofill(c,e.target); if(/(^| )(rs|po|lg|w|tg|rc|ws)-ns($| )/.test(' '+e.target.className+' ')&&e.target.value)lastNS=e.target.value.trim()||'cobblemon'; if(/(^| )(e|w|ws)-region($| )/.test(' '+e.target.className+' ')&&e.target.value)lastRegion=e.target.value.trim()||'custom'; if(e.target.matches('input[list]'))validateInput(e.target); updatePreview(c); },300);
   c.addEventListener('input',onEdit);
   c.scrollIntoView({behavior:'smooth',block:'nearest'}); autosaveProject();}
-function rm(btn){btn.closest('.entry,.spawnrow,.effect,.drop,.evo,.baitfx,.ireffect,.seffect,.nmat,.rkey,.card').remove(); autosaveProject();}
+function rm(btn){markCardDirty(btn); btn.closest('.entry,.spawnrow,.effect,.drop,.evo,.baitfx,.ireffect,.seffect,.nmat,.rkey,.card').remove(); autosaveProject();}
 function dupCard(c){
   const kind=c.dataset.kind; addCard(kind); const nu=$('cards').lastElementChild;
   // igualar nº de filas dinámicas
   for(const t in ROWBOX){ const sb=c.querySelector(ROWBOX[t]); const db=nu.querySelector(ROWBOX[t]); if(!sb||!db)continue; const need=sb.children.length-db.children.length; for(let i=0;i<need;i++) addRowTo(nu,t); }
   // copiar valores por índice
   const src=[...c.querySelectorAll('input,select')], dst=[...nu.querySelectorAll('input,select')];
-  for(let i=0;i<Math.min(src.length,dst.length);i++){ const a=src[i],b=dst[i]; if(a.type==='checkbox')b.checked=a.checked; else b.value=a.value; }
+  for(let i=0;i<Math.min(src.length,dst.length);i++){ const a=src[i],b=dst[i]; if(a.type==='file') continue; if(a.type==='checkbox')b.checked=a.checked; else b.value=a.value; }
   // no heredar campos auto-únicos del original (provocaría colisión de índice/dex)
   if(kind==='mark'){ const ix=nu.querySelector('.r-index'); if(ix) ix.value=markAuto++; }
   if(kind==='wiznewpokemon'){ const dx=nu.querySelector('.w-dex'); if(dx) dx.value=dexAuto++; const fo=nu.querySelector('.w-folder'); if(fo) fo.value=''; }
   // disparar eventos (toggles, validación, preview)
   dst.forEach(el=>{ try{ el.dispatchEvent(new Event(el.tagName==='SELECT'||el.type==='checkbox'?'change':'input',{bubbles:true})); }catch(e){} });
 }
-function addRow(btn,type){addRowTo(btn.closest('.card'),type);}
+// los asistentes a medias cuentan como trabajo sin guardar (al cerrar pestaña/app o cambiar de pack)
+function markCardDirty(el){ const c=el&&el.closest&&el.closest('#cards .card'); if(!c) return; c._dirty=true; c._rev=(c._rev||0)+1; csNoteDirty(); }
+function addRow(btn,type){markCardDirty(btn); addRowTo(btn.closest('.card'),type);}
 function addRowTo(card,type){const box=card.querySelector(ROWBOX[type]);if(!box)return;const d=document.createElement('div');d.innerHTML=ROW[type]();const el=d.firstElementChild;box.appendChild(el);applyAC(el);decorateHelp(el);}
 function toggle(chk,cls){chk.closest('fieldset,.card').querySelector('.'+cls).classList.toggle('hide',!chk.checked);}
 
@@ -2098,12 +2105,12 @@ function collectCard(c){
     shiny:c.querySelector('.w-shiny').checked,emissive:c.querySelector('.w-emis').checked,shoulder:c.querySelector('.w-shoulder').checked,
     spawnBiomes:c.querySelector('.w-spawnon').checked?v(c,'.w-biomes'):'',bucket:v(c,'.w-bucket'),level:v(c,'.w-level'),
     dexId:c.querySelector('.w-dexon').checked?v(c,'.w-dexid'):'',region:v(c,'.w-region')};
-  if(k==='wizregional'){ const f=c._files||{}; const sp=((v(c,'.g-target').split(':').pop())||'').toLowerCase().replace(/[^a-z0-9_]/g,''); const aspect=(window.CSB.slug(v(c,'.g-aspect')))||'regional'; const K=sp&&aspect?sp+'_'+aspect:'';
+  if(k==='wizregional'){ const f=c._files||{}; const sp=window.CSB.splitTarget(v(c,'.g-target')).sp; const aspect=(window.CSB.slug(v(c,'.g-aspect')))||'regional'; const K=sp&&aspect?sp+'_'+aspect:'';
     return {kind:'wizregional',target:v(c,'.g-target'),aspect:v(c,'.g-aspect'),folder:v(c,'.g-folder'),formName:v(c,'.g-formname'),primaryType:v(c,'.g-t1'),secondaryType:v(c,'.g-t2'),abilities:v(c,'.g-abil'),
       model:(f.model&&K)?K:undefined, poser:(f.anim&&K)?K:undefined, emissive:!!f.emissive}; }
   if(k==='wizreskin') return {kind:'wizreskin',target:v(c,'.k-target'),aspect:v(c,'.k-aspect'),folder:v(c,'.k-folder'),texture:v(c,'.k-tex')};
-  if(k==='wizcosmetic'){ const f=c._files||{}; const sp=((v(c,'.wc-target').split(':').pop())||'').toLowerCase().replace(/[^a-z0-9_]/g,'');
-    const itemRaw=v(c,'.wc-item'); const itemName=(itemRaw.includes(':')?itemRaw.split(':').pop():itemRaw).toLowerCase();
+  if(k==='wizcosmetic'){ const f=c._files||{}; const sp=window.CSB.splitTarget(v(c,'.wc-target')).sp;
+    const itemRaw=v(c,'.wc-item'); const itemName=(itemRaw.includes(':')?itemRaw.split(':').pop():itemRaw).trim().toLowerCase().replace(/\s+/g,'_');
     const aspect=window.CSB.slug(v(c,'.wc-aspect'))||('cosmetic_item-'+itemName); const suffix=window.CSB.slug(aspect); const K=sp&&suffix?sp+'_'+suffix:'';
     return {kind:'wizcosmetic',target:v(c,'.wc-target'),item:v(c,'.wc-item'),aspect:v(c,'.wc-aspect'),folder:v(c,'.wc-folder'),
       model:(f.model&&K)?K:v(c,'.wc-model'), texture:(f.tex)?'':v(c,'.wc-tex'), poser:(f.anim&&K)?K:undefined, emissive:!!f.emissive}; }
@@ -2120,7 +2127,7 @@ function collectCard(c){
   if(k==='naturalmaterial') return {kind:'naturalmaterial',fileName:v(c,'.nm-file'),entries:rows(c,'.nmat').map(e=>{const it=v(e,'.nm-item');return {content:v(e,'.nm-content'),item:it.startsWith('#')?'':it,tag:it.startsWith('#')?it:'',returnItem:v(e,'.nm-return')};})};
   if(k==='seasoning') return {kind:'seasoning',ingredient:v(c,'.se-ing'),colour:v(c,'.se-col'),mobEffects:rows(c,'.seffect').map(e=>({effect:v(e,'.sf-eff'),duration:v(e,'.sf-dur'),amplifier:v(e,'.sf-amp')}))};
   if(k==='tag') return {kind:'tag',registry:v(c,'.tg-reg'),namespace:v(c,'.tg-ns'),name:v(c,'.tg-name'),values:v(c,'.tg-values'),replace:c.querySelector('.tg-replace').checked};
-  if(k==='recipe') return {kind:'recipe',namespace:v(c,'.rc-ns'),name:v(c,'.rc-name'),result:v(c,'.rc-result'),count:v(c,'.rc-count'),shaped:c.querySelector('.rc-shaped').checked,ingredients:v(c,'.rc-ings'),pattern:[v(c,'.rc-p1'),v(c,'.rc-p2'),v(c,'.rc-p3')].filter(x=>x.length),keys:rows(c,'.rkey').map(e=>({char:v(e,'.rk-char'),item:v(e,'.rk-item')}))};
+  if(k==='recipe') return {kind:'recipe',namespace:v(c,'.rc-ns'),name:v(c,'.rc-name'),result:v(c,'.rc-result'),count:v(c,'.rc-count'),shaped:c.querySelector('.rc-shaped').checked,ingredients:v(c,'.rc-ings'),pattern:[v(c,'.rc-p1'),v(c,'.rc-p2'),v(c,'.rc-p3')],keys:rows(c,'.rkey').map(e=>({char:v(e,'.rk-char'),item:v(e,'.rk-item')}))};
   return null;
 }
 function collect(){ return [...document.querySelectorAll('#cards > .card')].map(collectCard).filter(Boolean); }
@@ -2131,7 +2138,7 @@ function capWord(s){ s=(s||'').trim(); return s?s.charAt(0).toUpperCase()+s.slic
 const T2FOLDER={'k-target':'.k-folder','g-target':'.g-folder','wc-target':'.wc-folder','ro-target':'.ro-folder'};
 const slugc=s=>(s||'').toLowerCase().trim().replace(/[^a-z0-9_]+/g,'_').replace(/^_+|_+$/g,'');
 function autofill(c,el){
-  if(!el||!el.classList) return; const cls=[...el.classList];
+  if(!el||!el.classList||c._edit) return; const cls=[...el.classList];
   // nombre visible desde la especie
   if(cls.includes('w-sp')){ const n=c.querySelector('.w-name'); if(n&&!n.value) n.value=capWord(el.value); }
   // carpeta de un Pokémon NUEVO: NNNN_nombre desde especie+dex
@@ -2171,34 +2178,61 @@ function scanIds(items){
   for(const it of items){ chkMoves(it.moves); chkAbil(it.abilities); chkEgg(it.eggGroups); if(it.form){ chkAbil(it.form.abilities); chkMoves(it.form.moves); } (it.evolutions||[]).forEach(e=>chkMoves(e.learnableMoves)); }
   return [...new Set(out)];
 }
+let _genBusy=false;
 async function generate(){
-  const items=collect();
+  if(_genBusy) return; _genBusy=true;
+  const c=$('cards').querySelector('.card');
+  try{ if(c&&c._edit) await saveEdit(c); else await generateCards(); }
+  catch(e){ console.error(e); alert('✖ No se pudo completar: '+((e&&e.message)||e)); }
+  finally{ _genBusy=false; }
+}
+// compara JSON sin importar el orden de las claves
+function sameJson(a,b){ if(a===b) return true; if(!a||!b||typeof a!=='object'||typeof b!=='object'||Array.isArray(a)!==Array.isArray(b)) return false; const k=Object.keys(a); return k.length===Object.keys(b).length && k.every(x=>x in b&&sameJson(a[x],b[x])); }
+// de los archivos que ya existen, los que cambiarían de verdad (si están idénticos no hay nada que preguntar)
+async function existingDifferent(root,items,rawFiles,exists){
+  const plan={}; const pv=await apiPost('/api/preview',{items}); (pv.items||[]).forEach(it=>(it.files||[]).forEach(f=>{ plan[f.rel]={obj:f.obj}; })); rawFiles.forEach(f=>{ plan[f.rel]=f; });
+  const out=[];
+  for(const rel of exists){ const p=plan[rel]; let same=false;
+    try{
+      if(p&&p.base64!=null){ const im=await apiPost('/api/readimage',{path:root,rel}); same=im.base64===String(p.base64).split(',').pop(); }
+      else if(p){ const t=await apiPost('/api/readfile',{path:root,rel}); same=p.obj!==undefined?sameJson(JSON.parse(t.text),p.obj):t.text===p.text; }
+    }catch(e){}
+    if(!same) out.push(rel); }
+  return out;
+}
+async function generateCards(){
+  const items=collect(); const assist=document.body.classList.contains('assist');
   if(!items.length){alert('Añade al menos un bloque.');return;}
   const miss=validateRequired(); if(miss){ alert('⚠ Falta rellenar: '+miss); return; }
   const badIds=scanIds(items);
   if(badIds.length){ if(!confirm('Hay ids que no reconozco en Cobblemon (pueden ser de otro mod, nuevos, o erratas):\n\n• '+badIds.slice(0,15).join('\n• ')+(badIds.length>15?'\n…y '+(badIds.length-15)+' más':'')+'\n\n¿Generar igualmente?')) return; }
+  const cards=[...document.querySelectorAll('#cards > .card')].map(c=>({c,rev:c._rev}));
   const mode=$('mEx').checked?'existing':'new';
   const target=mode==='existing'?{mode,path:$('exPath').value}:{mode,parent:$('newParent').value,name:$('newName').value,desc:$('newDesc').value,packFormat:$('newPF').value};
+  let ow=!assist&&$('overwrite').checked;   // en un asistente no hay casilla: si algo se va a reemplazar, se pregunta cada vez
   const rawFiles=await finalizeAssets();
-  const ow=$('overwrite').checked;
-  try{ const dry=await(await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target,items,rawFiles,dryRun:true})})).json();
-    if(dry.errors&&dry.errors.length){ alert('⚠ Revisa estos bloques antes de generar:\n• '+dry.errors.join('\n• ')); return; }
-    if(ow&&dry.exists&&dry.exists.length){ if(!confirm('Vas a SOBRESCRIBIR '+dry.exists.length+' archivo(s) que ya existen:\n\n'+dry.exists.slice(0,10).join('\n')+(dry.exists.length>10?'\n…y '+(dry.exists.length-10)+' más':'')+'\n\n¿Seguir?')) return; }
-  }catch(e){}
-  const r=await(await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target,overwrite:ow,items,rawFiles})})).json();
+  const dry=await apiPost('/api/generate',{target,items,rawFiles,dryRun:true});
+  if(dry.error){ alert('✖ '+dry.error); return; }
+  if(dry.errors&&dry.errors.length){ alert('⚠ Revisa estos bloques antes de generar:\n• '+dry.errors.join('\n• ')); return; }
+  if((ow||assist)&&dry.exists&&dry.exists.length){
+    const dif=await existingDifferent(dry.root,items,rawFiles,dry.exists);
+    if(dif.length){ if(!confirm('Vas a SOBRESCRIBIR '+dif.length+' archivo(s) que ya existen con otro contenido:\n\n'+dif.slice(0,10).join('\n')+(dif.length>10?'\n…y '+(dif.length-10)+' más':'')+'\n\n¿Seguir? Si cancelas no se cambia nada.')) return; ow=true; }
+  }
+  const r=await apiPost('/api/generate',{target,overwrite:ow,items,rawFiles});
+  if(!r.error){ cards.forEach(x=>{ if(x.c._rev===x.rev) x.c._dirty=false; }); csNoteDirty(); }
+  if(assist){ refreshPackInfo(); if(r.error) alert('✖ '+r.error); else assistDone(r); return; }   // asistente: confirmación limpia
   $('resPanel').classList.remove('hide');const box=$('results');
-  if(r.error){box.innerHTML='<span class="error">Error: '+r.error+'</span>';return;}
+  if(r.error){box.innerHTML='<span class="error">Error: '+esc(r.error)+'</span>';return;}
   lastRoot=r.root; $('btnZip').classList.remove('hide');
   const n=(s)=>r.results.filter(x=>x.status===s).length;
-  const nw=n('written'),nm=n('merged'),nsk=n('skipped'),ne=n('error');
-  let html='Pack: '+r.root+'\n';
-  html+='<b>'+( ne? '<span class="error">⚠ '+ne+' con error</span> · ':'')+'<span class="written">'+(nw+nm)+' creados/actualizados</span>'+(nsk?' · <span class="skipped">'+nsk+' ya existían (sin tocar)</span>':'')+'</b>\n\n';
-  r.results.forEach(x=>{const tag=x.status==='written'?'[creado]  ':x.status==='merged'?'[fusionado]':x.status==='skipped'?'[ya existe]':'[ERROR]   ';html+='<span class="'+x.status+'">'+tag+x.rel+(x.error?'  ('+x.error+')':'')+'</span>\n';});
+  const nw=n('written'),nm=n('merged'),nsk=n('skipped');
+  let html='Pack: '+esc(r.root)+'\n';
+  html+='<b><span class="written">'+(nw+nm)+' creados/actualizados</span>'+(nsk?' · <span class="skipped">'+nsk+' ya existían (sin tocar)</span>':'')+'</b>\n\n';
+  r.results.forEach(x=>{const tag=x.status==='written'?'[creado]  ':x.status==='merged'?'[fusionado]':'[ya existe]';html+='<span class="'+x.status+'">'+tag+esc(x.rel)+'</span>\n';});
   if(nsk) html+='\n<span class="skipped">ℹ '+nsk+' archivo(s) ya existían y NO se tocaron. Marca “Sobrescribir” arriba si querías reemplazarlos.</span>\n';
   html+='\nPulsa “📦 Empaquetar .zip” para crear los packs listos para el servidor.';
   box.innerHTML=html;
   refreshPackInfo();
-  if(document.body.classList.contains('assist')){ assistDone(r); return; }   // asistente: confirmación limpia
   $('resPanel').scrollIntoView({behavior:'smooth'});
   try{ localStorage.setItem('gd_last',JSON.stringify({parent:$('newParent').value,name:$('newName').value,exPath:$('exPath').value,mode:$('mEx').checked?'ex':'new',root:r.root})); }catch(e){}
 }
@@ -2208,9 +2242,9 @@ async function zipPack(){
   const name=$('mEx').checked?'':$('newName').value;
   const r=await(await fetch('/api/zip',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({root:lastRoot,name,datapackFormat:$('newPF').value,resourceFormat:($('newRPF')||{}).value||34,desc:$('newDesc').value})})).json();
   const box=$('results');
-  if(r.error){box.innerHTML+='\n<span class="error">ZIP: '+r.error+'</span>';return;}
+  if(r.error){box.innerHTML+='\n<span class="error">ZIP: '+esc(r.error)+'</span>';return;}
   let h='\n\n=== Empaquetado (.zip) ===\n';
-  r.zips.forEach(z=>{h+='<span class="written">['+z.kind+'] '+z.file+'  ('+z.sizeKB+' KB · '+z.files+' archivos)</span>\n';});
+  r.zips.forEach(z=>{h+='<span class="written">['+z.kind+'] '+esc(z.file)+'  ('+z.sizeKB+' KB · '+z.files+' archivos)</span>\n';});
   box.innerHTML+=h;$('resPanel').scrollIntoView({behavior:'smooth'});
 }
 
@@ -2256,7 +2290,9 @@ init();
 // --- NAVEGACIÓN POR SIDEBAR (cablea el árbol a las funciones que ya existen) ---
 // ===== PESTAÑAS GLOBALES (toda la app por pestañas, estado conservado) =====
 let appTabs=[], appActive=null;
-function snapshotActiveTab(){ const t=appTabs.find(x=>x.id===appActive); if(t&&t.kind==='assistant'){ try{ t.state=serializeCards(); }catch(e){} } else if(t&&t.id==='pack'){ try{ t.state={pkTabs, pkActiveRel}; }catch(e){} } }
+function snapshotActiveTab(){ const t=appTabs.find(x=>x.id===appActive);
+  if(t&&t.kind==='assistant'){ t.nodes=[...$('cards').childNodes]; t.nodes.forEach(n=>n.remove()); }   // los propios nodos: así no se pierden archivos adjuntos ni textos
+  else if(t&&t.id==='pack'){ try{ t.state={pkTabs, pkActiveRel}; }catch(e){} } }
 function openAppTab(id,title,icon,opener,kind){
   snapshotActiveTab();   // conserva lo escrito del asistente actual antes de re-renderizar
   let tab=appTabs.find(t=>t.id===id);
@@ -2265,20 +2301,21 @@ function openAppTab(id,title,icon,opener,kind){
   appActive=id; renderAppTabs();
   if(tab.id==='pack'&&tab.state){ try{ pkTabs=tab.state.pkTabs||[]; pkActiveRel=tab.state.pkActiveRel||null; }catch(e){} }   // restaura pestañas del pack antes de renderizar
   tab.opener();
-  if(tab.kind==='assistant'&&tab.state){ try{ restoreCards(tab.state); }catch(e){} }
 }
 function activateAppTab(id){ const t=appTabs.find(x=>x.id===id); if(t) openAppTab(t.id,t.title,t.icon,t.opener,t.kind); }
 function closeTabsBatch(ids){ ids=ids||[]; const dirty=ids.filter(tabIsDirty); if(dirty.length && !confirm(dirty.length+' pestaña(s) tienen cambios sin guardar.\n¿Cerrarlas y perder los cambios?')) return; ids.forEach(x=>closeAppTab(x,null,true)); }
 function tabIsDirty(id){
   if(id.indexOf('frame:')===0){ const fr=document.querySelector('#frameScreen iframe[data-frame="'+id.slice(6)+'"]'); try{ return !!(fr&&fr.contentWindow&&fr.contentWindow.csFrameDirty&&fr.contentWindow.csFrameDirty()); }catch(e){ return false; } }
   if(id==='pack'){ try{ return Object.keys(pkDrafts||{}).length>0; }catch(e){ return false; } }
+  const t=appTabs.find(x=>x.id===id); if(t&&t.kind==='assistant') return (id===appActive?[...$('cards').children]:(t.nodes||[])).some(n=>n._dirty);
   return false;
 }
 function closeAppTab(id,ev,skipConfirm){ if(ev)ev.stopPropagation(); const i=appTabs.findIndex(t=>t.id===id); if(i<0)return;
   if(!skipConfirm && tabIsDirty(id) && !confirm('Esta pestaña tiene cambios sin guardar.\n¿Cerrarla y perder los cambios?')) return;   // anti-pérdida
   if(id.indexOf('frame:')===0){ const fr=document.querySelector('#frameScreen iframe[data-frame="'+id.slice(6)+'"]'); if(fr) fr.remove(); }   // libera el iframe
+  if(id==='pack'){ if(pkEditCM){ try{ pkEditCM.toTextArea(); }catch(e){} } pkEditCM=null; pkCurEditRel=null; pkEditRel=null; pkDrafts={}; pkTabs=[]; pkActiveRel=null; }
   const wasActive=(appActive===id); appTabs.splice(i,1);
-  if(wasActive){ appActive=null; const nxt=appTabs[Math.min(i,appTabs.length-1)]; if(nxt) activateAppTab(nxt.id); else navHome(); }
+  if(wasActive){ if(id.indexOf('a:')===0) $('cards').innerHTML=''; appActive=null; const nxt=appTabs[Math.min(i,appTabs.length-1)]; if(nxt) activateAppTab(nxt.id); else navHome(); }
   else renderAppTabs();
   csNoteDirty();
 }
@@ -2393,28 +2430,91 @@ function csEditFiles(rels){ if(!rels||!rels.length) return; pkPendingOpen=rels[0
 function pkCatOfRel(rel){ try{ const g=pkDetail&&pkDetail.groups; if(g) for(const grp in g){ for(const cat in g[grp]){ if((g[grp][cat]||[]).some(it=>it.rel===rel)) return cat; } } }catch(e){}
   const r=String(rel).toLowerCase(); if(r.endsWith('.geo.json')||r.endsWith('.geo')) return 'models'; if(r.endsWith('.png')) return 'textures'; return 'datapack'; }
 function csEditSet(card, sel, val){ const el=card.querySelector(sel); if(!el) return; if(el.type==='checkbox') el.checked=!!val; else el.value=(val==null?'':String(val)); try{ el.dispatchEvent(new Event(el.tagName==='SELECT'||el.type==='checkbox'?'change':'input',{bubbles:true})); }catch(e){} }
-const CS_EDIT_REVERSE={
-  berry:(c,d)=>{ const b=d.berry||{}, fl=b.flavours||{}, y=b.baseYield||{}, g=b.growthTime||{}; csEditSet(c,'.y-name',d.name); csEditSet(c,'.y-colour',(b.colour||'RED')); csEditSet(c,'.y-biomes',(b.preferredBiomeTags||[]).join(', ')); csEditSet(c,'.y-ymin',y.min); csEditSet(c,'.y-ymax',y.max); csEditSet(c,'.y-gmin',g.min); csEditSet(c,'.y-gmax',g.max); csEditSet(c,'.y-spicy',fl.SPICY||0); csEditSet(c,'.y-dry',fl.DRY||0); csEditSet(c,'.y-sweet',fl.SWEET||0); csEditSet(c,'.y-bitter',fl.BITTER||0); csEditSet(c,'.y-sour',fl.SOUR||0); },
-  mark:(c,d)=>{ const m=d.mark||{}; csEditSet(c,'.r-name',d.name); if(d.ns) csEditSet(c,'.r-ns',d.ns); if(d.title!=null) csEditSet(c,'.r-title',d.title); if(d.descText!=null) csEditSet(c,'.r-desc',d.descText); csEditSet(c,'.r-index',m.indexNumber); csEditSet(c,'.r-color',m.titleColor?('#'+String(m.titleColor).replace(/^#/,'')):''); csEditSet(c,'.r-chance',m.chance); csEditSet(c,'.r-texture',m.texture); },
-  dexEntry:(c,d)=>{ const e=d.entry||{}; csEditSet(c,'.e-species',(e.speciesId||'')); csEditSet(c,'.e-forms',(e.forms||[]).map(f=>f.displayForm).filter(Boolean).join(', ')); csEditSet(c,'.e-aspects',(e.displayAspects||[]).join(', ')); if(d.region) csEditSet(c,'.e-region',d.region); },
-  regional:(c,d)=>{ const fm=d.form||{}; csEditSet(c,'.g-target',d.target||('cobblemon:'+d.sp)); csEditSet(c,'.g-aspect',d.aspect); csEditSet(c,'.g-formname',fm.name); csEditSet(c,'.g-t1',fm.primaryType); csEditSet(c,'.g-t2',fm.secondaryType); csEditSet(c,'.g-abil',(fm.abilities||[]).join(', ')); if(d.folder) csEditSet(c,'.g-folder',d.folder); },
-  reskin:(c,d)=>{ csEditSet(c,'.k-target',d.target||('cobblemon:'+d.sp)); csEditSet(c,'.k-aspect',d.aspect); if(d.folder) csEditSet(c,'.k-folder',d.folder); },
-  cosmetic:(c,d)=>{ const co=d.cos||{}; const sp=(co.pokemon||[])[0]||''; const ci=(co.cosmeticItems||[])[d.idx||0]||(co.cosmeticItems||[])[0]||{}; csEditSet(c,'.wc-target',sp?('cobblemon:'+String(sp).split(':').pop()):''); csEditSet(c,'.wc-item',(ci.consumedItem||'').split(':').pop()); csEditSet(c,'.wc-aspect',(ci.aspects||[])[0]||''); if(d.folder) csEditSet(c,'.wc-folder',d.folder); },
-  spawn:(c,d)=>{ const s=d.spawn||{}, cond=s.condition||{}; csEditSet(c,'.ws-mon',(s.pokemon||'').split(':').pop()); if(s.bucket) csEditSet(c,'.ws-bucket',s.bucket); if(s.spawnablePositionType) csEditSet(c,'.ws-pos',s.spawnablePositionType); if(s.level) csEditSet(c,'.ws-level',s.level); if(s.weight!=null) csEditSet(c,'.ws-weight',s.weight); if(cond.timeRange) csEditSet(c,'.ws-time',cond.timeRange); if(cond.biomes) csEditSet(c,'.ws-biomes',(cond.biomes||[]).join(', ')); if(cond.minY!=null) csEditSet(c,'.ws-miny',cond.minY); if(cond.maxY!=null) csEditSet(c,'.ws-maxy',cond.maxY); },
+// Editar = cambiar SOLO los campos tocados dentro del JSON original (mismo archivo y posición); lo que el formulario no conoce se conserva.
+// Campo: [selector, ruta en el JSON, tipo, obligatorio]
+const edGet=(o,path)=>path.split('.').reduce((x,k)=>x==null?undefined:x[k],o);
+function edPut(o,path,val){ const ks=path.split('.'), last=ks.pop(), chain=[]; let x=o;
+  for(const k of ks){ if(x[k]==null||typeof x[k]!=='object'){ if(val===undefined) return; x[k]={}; } chain.push([x,k]); x=x[k]; }
+  if(val!==undefined){ x[last]=val; return; }
+  delete x[last]; for(const [p,k] of chain.reverse()){ if(Object.keys(p[k]).length) break; delete p[k]; } }
+const edShow=x=>x==null?'':Array.isArray(x)?x.join(', '):typeof x==='object'?'':String(x);
+function edParse(txt,tipo){ const t=String(txt).trim(); if(!t) return undefined;
+  if(tipo==='num'){ const n=Number(t.replace(',','.')); if(isNaN(n)) throw new Error('"'+t+'" no es un número'); return n; }
+  if(tipo==='int'){ const n=Number(t); if(!Number.isInteger(n)) throw new Error('"'+t+'" tiene que ser un número entero'); return n; }
+  if(tipo==='bool') return t==='true';
+  if(tipo==='list') return window.CSB.list(t);
+  if(tipo==='item') return window.CSB.resId(t,'minecraft');
+  if(tipo==='color') return t.replace(/^#/,'');
+  return t; }
+const _cond=(sel,k,t)=>['.ws-'+sel,'condition.'+k,t];
+const CS_EDIT={
+  spawn:{ assist:'aparezca', list:'spawns', same:(e,d)=>!d.spawn||e.id===d.spawn.id, fields:[['.ws-mon','pokemon','str',1],['.ws-bucket','bucket','str',1],['.ws-pos','spawnablePositionType','str',1],['.ws-level','level','str',1],['.ws-weight','weight','num',1],
+    _cond('biomes','biomes','list'),_cond('time','timeRange','str'),_cond('minlight','minLight','int'),_cond('maxlight','maxLight','int'),_cond('minsky','minSkyLight','int'),_cond('maxsky','maxSkyLight','int'),_cond('miny','minY','int'),_cond('maxy','maxY','int'),_cond('sky','canSeeSky','bool'),_cond('moon','moonPhase','str'),_cond('rain','isRaining','bool'),_cond('thunder','isThundering','bool'),_cond('fluid','fluid','str'),_cond('struct','structures','list'),_cond('nearby','neededNearbyBlocks','list')] },
+  cosmetic:{ assist:'complemento', list:'cosmeticItems', same:(e,d)=>{ const o=((d.cos||{}).cosmeticItems||[])[d.idx||0]; return !o||sameJson(e.aspects,o.aspects); }, fields:[['.wc-item','consumedItem','item',1]],
+    info:(e,d,root)=>({'.wc-target':edShow(root.pokemon),'.wc-aspect':edShow(e.aspects)}) },
+  regional:{ assist:'variante', list:'forms', same:(e,d)=>!d.form||sameJson(e.aspects,d.form.aspects), fields:[['.g-formname','name','str',1],['.g-t1','primaryType','str'],['.g-t2','secondaryType','str'],['.g-abil','abilities','list']],
+    info:(e,d,root)=>({'.g-target':edShow(root.target),'.g-aspect':edShow(e.aspects)}) },
+  dexEntry:{ assist:'pokedex', fields:[['.e-species','speciesId','str',1],['.e-aspects','displayAspects','list'],['.e-forms','forms','forms']], texts:(e)=>{ const t=window.CSB.splitTarget(e.speciesId); return {ns:t.ns,keys:{'.e-desc':'cobblemon.species.'+t.sp+'.desc'}}; },
+    info:(e,d)=>({'.e-region':d.region,'.e-id':e.id}) },
+  berry:{ assist:'berry', fields:[['.y-colour','colour','str',1],['.y-biomes','preferredBiomeTags','list'],['.y-ymin','baseYield.min','int'],['.y-ymax','baseYield.max','int'],['.y-gmin','growthTime.min','int'],['.y-gmax','growthTime.max','int'],['.y-spicy','flavours.SPICY','int'],['.y-dry','flavours.DRY','int'],['.y-sweet','flavours.SWEET','int'],['.y-bitter','flavours.BITTER','int'],['.y-sour','flavours.SOUR','int']],
+    info:(e,d)=>({'.y-name':d.name}) },
+  mark:{ assist:'mark', fields:[['.r-index','indexNumber','int',1],['.r-color','titleColor','color'],['.r-chance','chance','num'],['.r-texture','texture','str',1]], texts:(e,d)=>({ns:d.ns||'cobblemon',keys:{'.r-title':e.title,'.r-desc':e.description}}),
+    info:(e,d)=>({'.r-name':d.name,'.r-ns':d.ns}) },
 };
-function csOpenAssist(assistId, presets){ if(!lastRoot){ showLauncher(); return; } assistant(assistId); const card=$('cards')&&$('cards').querySelector('.card'); if(card&&presets){ for(const sel in presets) csEditSet(card, sel, presets[sel]); } }
-const CS_EDIT_ASSIST={ berry:'berry', mark:'mark', dexEntry:'pokedex', regional:'variante', reskin:'aspecto', cosmetic:'complemento', spawn:'aparezca' };
-function csEditEntity(type, ent){ if(!lastRoot){ showLauncher(); return; }
-  const assistId=CS_EDIT_ASSIST[type], rev=CS_EDIT_REVERSE[type];
-  if(!assistId||!rev){ csEditFiles(ent&&ent.files); return; }
-  assistant(assistId);
-  const card=$('cards')&&$('cards').querySelector('.card'); if(!card) return;
-  try{ rev(card, ent.data||{}); }catch(e){ console.error(e); }
-  try{ if($('overwrite')) $('overwrite').checked=true; }catch(e){}   // editar = sobrescribir
-  const t=$('assistTitle'); if(t) t.textContent='✏️ Editando: '+(ent.title||assistId);
-  const h=document.querySelector('#assistBar .assist-hint'); if(h) h.innerHTML='Cambia lo que quieras y pulsa <b>Crear y añadir al pack</b> (sobrescribe).';
+function edLocate(ed,root){ const cfg=CS_EDIT[ed.type]; if(!root||typeof root!=='object') return null; if(!cfg.list) return Array.isArray(root)?null:root;
+  const arr=root[cfg.list]; if(!Array.isArray(arr)) return null; const i=ed.idx!=null?ed.idx:(arr.length===1?0:-1); return arr[i]&&typeof arr[i]==='object'?arr[i]:null; }
+const edField=(e,f)=>f[2]==='forms'?(e.forms||[]).map(x=>x&&x.displayForm).filter(Boolean).join(', '):f[2]==='color'?(e.titleColor?'#'+String(e.titleColor).replace(/^#/,''):''):edShow(edGet(e,f[1]));
+async function edReadTexts(want){ const out={};   // busca cada clave en los lang del pack (en_us primero, que es donde escriben los asistentes)
+  const det=await apiPost('/api/packdetail',{path:lastRoot}); const fs=(((det.groups||{}).resource||{}).lang||[]).map(f=>f.rel).sort((a,b)=>/en_us\.json$/.test(b)-/en_us\.json$/.test(a));
+  for(const rel of fs){ const m=rel.match(/^assets\/([^/]+)\/lang\/([^/]+)\.json$/); if(!m) continue; let j; try{ j=JSON.parse((await apiPost('/api/readfile',{path:lastRoot,rel})).text); }catch(e){ continue; }
+    for(const sel in want.keys){ const k=want.keys[sel]; if(k&&!out[sel]&&j&&typeof j[k]==='string') out[sel]={ns:m[1],lang:m[2],key:k,text:j[k]}; } }
+  for(const sel in want.keys) if(want.keys[sel]&&!out[sel]) out[sel]={ns:want.ns,lang:'en_us',key:want.keys[sel],text:''};
+  return out; }
+function editHeader(ed){ const t=$('assistTitle'); if(t) t.textContent='✏️ Editando: '+ed.title; const g=$('btnGen'); if(g) g.textContent='✓ Guardar cambios';
+  const h=document.querySelector('#assistBar .assist-hint'); if(h) h.textContent='Solo se cambia lo que toques en '+ed.rel.split('/').pop()+'. Lo que sale en gris no se cambia desde aquí.'; }
+let _edSeq=0;
+// ent = {type,title,files:[rel…],data:{…,rel,idx}} (lo manda mypack.html). Si no se puede editar sin riesgo, abre el JSON de ese archivo
+async function csEditEntity(type, ent){ if(!lastRoot){ showLauncher(); return; } ent=ent||{};
+  const seq=++_edSeq, cfg=CS_EDIT[type], data=ent.data||{}, root=lastRoot;
+  const rel=data.rel||data.file||(ent.files||[]).find(f=>/^data\//.test(f)&&/\.json$/i.test(f))||(ent.files||[])[0]; if(!rel) return;
+  if(!cfg||rel in pkDrafts){ csEditFiles([rel]); return; }   // sin formulario, o con cambios a medias en el editor de JSON
+  const ed={type,rel,root,idx:data.idx,title:ent.title||rel.split('/').pop()}; let j,e; try{ j=JSON.parse((await apiPost('/api/readfile',{path:root,rel})).text); e=edLocate(ed,j); }catch(_){}
+  if(seq!==_edSeq||root!==lastRoot) return;
+  if(!e||(cfg.same&&!cfg.same(e,data))){ csEditFiles([rel]); return; }
+  const texts=cfg.texts?await edReadTexts(cfg.texts(e,data)):{}; if(seq!==_edSeq||root!==lastRoot) return;
+  const card=asstFresh(cfg.assist); if(!card) return;
+  ed.orig=JSON.parse(JSON.stringify(e)); ed.texts=texts; card._edit=ed;
+  const info=cfg.info?cfg.info(e,data,j):{}, editable=new Set([...cfg.fields.map(f=>f[0]),...Object.keys(texts)]);
+  card.querySelectorAll('input,select,textarea').forEach(el=>{ if(el.type==='file') return; if(![...el.classList].some(c=>editable.has('.'+c))){ el.disabled=true; el.title='No se cambia desde aquí'; if(el.type!=='checkbox') el.value=''; } });
+  card.querySelectorAll(type==='mark'?'.res-sec':'.asst-assets').forEach(x=>x.remove());   // los archivos se reemplazan desde «Editar mi pack»
+  for(const sel in info){ const el=card.querySelector(sel); if(el) el.value=edShow(info[sel]); }
+  for(const f of cfg.fields) card.querySelector(f[0]).value=edField(e,f);
+  for(const sel in texts) card.querySelector(sel).value=texts[sel].text;
+  // valores de partida: se leen del propio control, así lo que no sepa mostrar (p. ej. un momento del día raro) no cuenta como cambio
+  ed.init={}; for(const sel of editable) ed.init[sel]=card.querySelector(sel).value;
+  card._dirty=false; const tab=appTabs.find(t=>t.id===appActive); tab.nodes=[...$('cards').childNodes]; assistantRender(cfg.assist); csNoteDirty();   // re-pinta la cabecera en modo edición
 }
-
+async function saveEdit(card){ const ed=card._edit, cfg=CS_EDIT[ed.type], rev=card._rev; if(ed.root!==lastRoot) return;
+  const val=sel=>card.querySelector(sel).value, changed=cfg.fields.filter(f=>val(f[0])!==ed.init[f[0]]), txts=Object.keys(ed.texts).filter(sel=>val(sel)!==ed.init[sel]), icon=(card._files||{}).markicon;
+  if(!changed.length&&!txts.length&&!icon){ alert('No has cambiado nada.'); return; }
+  if(ed.rel in pkDrafts){ alert('Tienes cambios sin guardar de este mismo archivo en «Contenido del pack». Guárdalos o cancélalos primero.'); return; }
+  const now={}; [...changed.map(f=>f[0]),...txts].forEach(sel=>now[sel]=val(sel));
+  let j,e; try{ j=JSON.parse((await apiPost('/api/readfile',{path:ed.root,rel:ed.rel})).text); e=edLocate(ed,j); }catch(_){}
+  if(!e||!sameJson(e,ed.orig)){ alert('El archivo ha cambiado desde que abriste el editor, así que no se guarda nada para no pisarlo.\nVuelve a abrirlo desde «Editar mi pack».'); return; }
+  for(const f of changed){ const [sel,path,tipo,req]=f, el=card.querySelector(sel); if(req&&!now[sel].trim()){ el.classList.add('ac-err'); el.focus(); alert('⚠ Ese campo no puede quedar vacío.'); return; }
+    if(tipo==='forms') e.forms=window.CSB.list(now[sel]).map(n=>(e.forms||[]).find(x=>x&&x.displayForm===n)||{displayForm:n,unlockForms:[n]});
+    else { let x=edParse(now[sel],tipo); if(x===undefined&&Array.isArray(edGet(e,path))&&!path.includes('.')) x=[]; edPut(e,path,x); } }
+  const tex=icon?window.CSB.splitTex(e.texture):null; if(icon&&!tex){ alert('⚠ La ruta de textura de la marca no es válida: tiene que ser como cobblemon:textures/gui/mark/nombre.png'); return; }
+  if(changed.length){ const r=await apiPost('/api/writefile',{path:ed.root,rel:ed.rel,text:JSON.stringify(j,null,2)+'\n'}); if(r&&r.error){ alert('✖ No se pudo guardar: '+r.error); return; }
+    ed.orig=JSON.parse(JSON.stringify(e)); changed.forEach(f=>ed.init[f[0]]=now[f[0]]); }
+  if(txts.length||icon){ const items=txts.map(sel=>{ const t=ed.texts[sel]; return {kind:'lang',namespace:t.ns,lang:t.lang,extra:[{key:t.key,value:now[sel]}]}; });
+    const rawFiles=icon?[{rel:tex,base64:await fileB64(icon)}]:[];
+    const r=await apiPost('/api/generate',{target:{mode:'existing',path:ed.root},overwrite:true,items,rawFiles}); if(r.error){ alert('✖ No se guardaron los textos o el icono'+(changed.length?' (los demás datos sí)':'')+': '+r.error); return; }
+    txts.forEach(sel=>ed.init[sel]=now[sel]); if(icon) card._files.markicon=null; }
+  if(card._rev===rev) card._dirty=false; csNoteDirty(); refreshPackInfo();
+  asstDoneModal('¡Cambios guardados!','Se ha actualizado '+ed.rel.split('/').pop()+' sin tocar lo demás.');
+}
+function csOpenAssist(assistId, presets){ if(!lastRoot){ showLauncher(); return; } const card=asstFresh(assistId); if(card&&presets){ for(const sel in presets) csEditSet(card, sel, presets[sel]); } if(card){ card._dirty=false; csNoteDirty(); } }
 function setActiveNav(key){ document.querySelectorAll('#appside .snav-item').forEach(a=>{ const on=key!=null && a.dataset.nav===key; a.classList.toggle('on', on); if(on){ const g=a.closest('.snav-group'); if(g) g.classList.remove('collapsed'); } }); }
 // categorías plegables del menú lateral (estado persistente en localStorage)
 function navCollapsed(){ try{ return JSON.parse(localStorage.getItem('cs_nav_collapsed')||'[]'); }catch(e){ return []; } }
@@ -2448,9 +2548,9 @@ async function renderPackHome(){
   h+='<div style="margin-top:12px;display:flex;gap:8px"><button class="btn small" onclick="pkVerify()">🔍 Verificar</button><button class="btn small" onclick="apiPost(\'/api/open\',{path:lastRoot})">📂 Abrir carpeta</button><button class="btn small" onclick="navExport()">📦 Exportar .zip</button></div>';
   box.innerHTML=h;
   buildPkTree(d);
-  if(!fresh && pkTabs.length){ renderTabs(); if(pkActiveRel) activateTab(encodeURIComponent(pkActiveRel)); else pkOverview(d); }
+  if(!fresh && pkTabs.length){ renderTabs(); if(pkActiveRel) activateTab(encRel(pkActiveRel)); else pkOverview(d); }
   else pkOverview(d);
-  if(pkPendingOpen){ const rel=pkPendingOpen; pkPendingOpen=null; openTab(encodeURIComponent(rel), pkCatOfRel(rel)); }   // abre el archivo que pidió el Doctor, ya con el DOM listo
+  if(pkPendingOpen){ const rel=pkPendingOpen; pkPendingOpen=null; openTab(encRel(rel), pkCatOfRel(rel)); }   // abre el archivo que pidió el Doctor, ya con el DOM listo
 }
 function buildPkTree(d){
   let h='<input class="pk-search" id="pkSearch" placeholder="🔍 Buscar en el pack…" oninput="pkFilter(this.value)">';
@@ -2459,7 +2559,7 @@ function buildPkTree(d){
     h+='<div class="ph-dom" style="margin:12px 0 4px">'+grpLabel+'</div>';
     for(const cat of Object.keys(cats)){ const lab=d.labels[cat]||['📦',cat]; const items=cats[cat];
       h+='<div class="pk-cat" data-cat="'+cat+'"><div class="pk-cathead" onclick="this.parentElement.classList.toggle(\'collapsed\')"><span class="arrow">▼</span><span>'+lab[0]+' '+esc(lab[1])+'</span><span class="cnt">'+items.length+'</span></div><div class="pk-items">';
-      for(const it of items){ const e=encodeURIComponent(it.rel); h+='<div class="pk-item" data-rel="'+e+'" onclick="openTab(\''+e+'\',\''+cat+'\')"><span class="nm">'+esc(it.name)+'</span>'+(it.summary?'<span class="psm">'+esc(it.summary)+'</span>':'')+'</div>'; }
+      for(const it of items){ const e=encRel(it.rel); h+='<div class="pk-item" data-rel="'+e+'" onclick="openTab(\''+e+'\',\''+cat+'\')"><span class="nm">'+esc(it.name)+'</span>'+(it.summary?'<span class="psm">'+esc(it.summary)+'</span>':'')+'</div>'; }
       h+='</div></div>';
     }
   }
@@ -2468,21 +2568,21 @@ function buildPkTree(d){
 function pkFilter(q){ q=(q||'').toLowerCase().trim(); document.querySelectorAll('#pkTree .pk-cat').forEach(cat=>{ let any=false; cat.querySelectorAll('.pk-item').forEach(it=>{ const m=!q||it.textContent.toLowerCase().includes(q); it.style.display=m?'':'none'; if(m)any=true; }); cat.style.display=any?'':'none'; if(q&&any)cat.classList.remove('collapsed'); }); }
 let pkTabs=[], pkActiveRel=null, pkDrafts={}, pkCurEditRel=null, pkPendingOpen=null;
 function pkIcon(cat){ return (pkDetail&&pkDetail.labels[cat]&&pkDetail.labels[cat][0])||'📄'; }
-function captureDraft(){ if(pkEditCM&&pkCurEditRel){ try{ pkDrafts[pkCurEditRel]=pkEditCM.getValue(); }catch(e){} } if(pkEditCM){ try{ pkEditCM.toTextArea(); }catch(e){} } pkEditCM=null; pkCurEditRel=null; }
+function captureDraft(){ if(pkEditCM){ try{ pkEditCM.toTextArea(); }catch(e){} } pkEditCM=null; pkCurEditRel=null; }
 function openTab(relEnc,cat){ const rel=decodeURIComponent(relEnc); if(!pkTabs.some(t=>t.rel===rel)) pkTabs.push({rel,cat}); activateTab(relEnc); }
 function activateTab(relEnc){ const rel=decodeURIComponent(relEnc); captureDraft(); pkActiveRel=rel; const tab=pkTabs.find(t=>t.rel===rel); if(!tab)return; renderTabs();
-  document.querySelectorAll('#pkTree .pk-item').forEach(it=>it.classList.toggle('active', it.getAttribute('data-rel')===encodeURIComponent(rel)));
+  document.querySelectorAll('#pkTree .pk-item').forEach(it=>it.classList.toggle('active', it.getAttribute('data-rel')===encRel(rel)));
   const insp=$('pkInsp'); if(!insp)return;
   if(tab.cat==='models') pkModel(rel,insp); else if(tab.cat==='textures') pkImage(rel,insp); else pkJson(rel,tab.cat,insp);
 }
 function closeTab(relEnc,ev){ if(ev)ev.stopPropagation(); const rel=decodeURIComponent(relEnc); if(pkCurEditRel===rel){ if(pkEditCM){ try{ pkEditCM.toTextArea(); }catch(e){} } pkEditCM=null; pkCurEditRel=null; } delete pkDrafts[rel];
   const i=pkTabs.findIndex(t=>t.rel===rel); if(i<0)return; pkTabs.splice(i,1);
-  if(pkActiveRel===rel){ const nxt=pkTabs[i]||pkTabs[i-1]; if(nxt) activateTab(encodeURIComponent(nxt.rel)); else { pkActiveRel=null; renderTabs(); if(pkDetail)pkOverview(pkDetail); } }
+  if(pkActiveRel===rel){ const nxt=pkTabs[i]||pkTabs[i-1]; if(nxt) activateTab(encRel(nxt.rel)); else { pkActiveRel=null; renderTabs(); if(pkDetail)pkOverview(pkDetail); } }
   else renderTabs();
   csNoteDirty();
 }
 function renderTabs(){ const t=$('pkTabs'); if(!t)return;
-  t.innerHTML=pkTabs.map(tb=>{ const e=encodeURIComponent(tb.rel); const act=tb.rel===pkActiveRel?' active':''; const dirty=(tb.rel in pkDrafts)?'<span class="tdot">●</span>':'';
+  t.innerHTML=pkTabs.map(tb=>{ const e=encRel(tb.rel); const act=tb.rel===pkActiveRel?' active':''; const dirty=(tb.rel in pkDrafts)?'<span class="tdot">●</span>':'';
     return '<div class="pk-tab'+act+'" onclick="activateTab(\''+e+'\')" title="'+esc(tb.rel)+'"><span>'+pkIcon(tb.cat)+'</span><span class="tnm">'+esc(tb.rel.split('/').pop())+'</span>'+dirty+'<span class="tx" onclick="closeTab(\''+e+'\',event)">✕</span></div>'; }).join('');
 }
 function pkOverview(d){
@@ -2511,7 +2611,7 @@ async function pkVerify(){
   if(chk.length){
     h+='<div class="vbox" style="margin-top:10px"><div class="vhead"><b>📦 Lo que tienes que aportar tú ('+chk.length+')</b></div>'+
        '<div class="muted" style="font-size:11.5px;margin-bottom:6px">Estos archivos los creas tú (Blockbench / editor de imagen). Cópialos en la ruta indicada, dentro de la carpeta del pack.</div>';
-    chk.forEach(it=>{ h+='<div class="chkrow"><span class="chkkind">'+esc(it.kind)+'</span><code class="chkpath">'+esc(it.path)+'</code>'+(it.hint?'<span class="chkhint">'+esc(it.hint)+'</span>':'')+'<button class="small chkcopy" onclick="copyText(this,\''+encodeURIComponent(it.path)+'\')">📋 copiar</button></div>'; });
+    chk.forEach(it=>{ h+='<div class="chkrow"><span class="chkkind">'+esc(it.kind)+'</span><code class="chkpath">'+esc(it.path)+'</code>'+(it.hint?'<span class="chkhint">'+esc(it.hint)+'</span>':'')+'<button class="small chkcopy" onclick="copyText(this,\''+encRel(it.path)+'\')">📋 copiar</button></div>'; });
     h+='</div>';
   }
   h+='</div>'; insp.innerHTML=h;
@@ -2526,11 +2626,11 @@ function jsonHL(obj){
 let pkEditCM=null, pkEditRel=null, pkEditRaw='';
 function pkCatOf(rel){ if(!pkDetail)return ''; for(const g of ['datapack','resource']) for(const c in (pkDetail.groups[g]||{})) if((pkDetail.groups[g][c]||[]).some(it=>it.rel===rel)) return c; return ''; }
 async function pkJson(rel,cat,insp){
-  if(pkEditCM){ try{ pkEditCM.toTextArea(); }catch(e){} } pkEditCM=null;
+  if(pkEditCM){ try{ pkEditCM.toTextArea(); }catch(e){} } pkEditCM=null; pkEditRel=null;   // hasta que cargue, «Editar» no hace nada
   const nm=rel.split('/').pop(); const lab=(pkDetail&&pkDetail.labels[cat])||['📄',cat];
   insp.innerHTML='<div class="pk-insp-head"><span class="e">'+lab[0]+'</span><b>'+esc(nm)+'</b><span class="meta">'+esc(rel)+'</span><button class="btn small" id="pkEditBtn" style="margin-left:8px" onclick="pkEdit()">✏️ Editar</button></div><pre class="pk-json" id="pkJsonBody">Cargando…</pre>';
   const r=await apiPost('/api/readfile',{path:lastRoot,rel});
-  const body=$('pkJsonBody'); if(!body)return;
+  const body=$('pkJsonBody'); if(!body||pkActiveRel!==rel) return;   // llegó tarde: ya se está viendo otro archivo
   if(r.binary){ body.textContent='(archivo binario · '+(r.size||0)+' bytes)'; const eb=$('pkEditBtn'); if(eb)eb.style.display='none'; return; }
   if(r.error){ body.textContent=r.error; const eb=$('pkEditBtn'); if(eb)eb.style.display='none'; return; }
   pkEditRel=rel; pkEditRaw=r.text;
@@ -2554,18 +2654,18 @@ function pkEdit(){
 }
 function pkCancelEdit(){ const rel=pkEditRel; delete pkDrafts[rel]; if(pkEditCM){ try{ pkEditCM.toTextArea(); }catch(e){} } pkEditCM=null; pkCurEditRel=null; renderTabs(); pkJson(rel, pkCatOf(rel), $('pkInsp')); csNoteDirty(); }
 async function pkSave(){
-  if(!pkEditCM||!pkEditRel)return; const txt=pkEditCM.getValue(); const msg=$('pkEditMsg');
-  if(pkEditRel.endsWith('.json')){ try{ JSON.parse(txt); }catch(e){ if(msg){msg.style.color='var(--err)';msg.textContent='✖ JSON inválido: '+e.message;} return; } }
-  const r=await apiPost('/api/writefile',{path:lastRoot,rel:pkEditRel,text:txt});
+  if(!pkEditCM||!pkEditRel)return; const rel=pkEditRel, root=lastRoot, txt=pkEditCM.getValue(); const msg=$('pkEditMsg');   // rel fijo: se puede cambiar de archivo mientras guarda
+  if(rel.endsWith('.json')){ try{ JSON.parse(txt); }catch(e){ if(msg){msg.style.color='var(--err)';msg.textContent='✖ JSON inválido: '+e.message;} return; } }
+  const r=await apiPost('/api/writefile',{path:root,rel,text:txt});
   if(r&&r.error){ if(msg){msg.style.color='var(--err)';msg.textContent='✖ '+r.error;} return; }
-  pkEditRaw=txt; delete pkDrafts[pkEditRel]; renderTabs(); if(msg){msg.style.color='var(--ok)';msg.textContent='✓ Guardado';}
+  if(root!==lastRoot) return; if(pkEditRel===rel) pkEditRaw=txt; if(pkDrafts[rel]===txt) delete pkDrafts[rel]; renderTabs(); if(msg){msg.style.color='var(--ok)';msg.textContent='✓ Guardado';}
   csNoteDirty();
 }
 async function pkImage(rel,insp){
   const nm=rel.split('/').pop();
   insp.innerHTML='<div class="pk-insp-head"><span class="e">🖼️</span><b>'+esc(nm)+'</b><span class="meta" id="pkImgMeta">'+esc(rel)+'</span></div><div class="pk-imgwrap" id="pkImgWrap"><div class="muted">Cargando…</div></div>';
   const r=await apiPost('/api/readimage',{path:lastRoot,rel});
-  const wrap=$('pkImgWrap'); if(!wrap)return;
+  const wrap=$('pkImgWrap'); if(!wrap||pkActiveRel!==rel)return;
   if(r.error||!r.base64){ wrap.innerHTML='<div class="muted">'+esc(r.error||'no se pudo leer')+'</div>'; return; }
   const img=new Image(); img.onload=()=>{ const me=$('pkImgMeta'); if(me)me.textContent=img.naturalWidth+'×'+img.naturalHeight+' px'; }; img.src='data:image/png;base64,'+r.base64;
   wrap.innerHTML=''; wrap.appendChild(img);
@@ -2582,7 +2682,7 @@ function pkEnsure3D(){
   sc.add(new THREE.AmbientLight(0xffffff,0.85)); const dl=new THREE.DirectionalLight(0xffffff,0.85); dl.position.set(40,80,50); sc.add(dl);
   sc.add(new THREE.GridHelper(64,16,0x3a3026,0x2f261d));
   pk3d={sc,cam,rn,ct,cur:null,clip:null,animStart:0,spin:true,anim:true};
-  (function loop(){ requestAnimationFrame(loop); if(!pkCanvasEl.isConnected) return; const w=pkCanvasEl.clientWidth,h=pkCanvasEl.clientHeight; if(w&&h&&(pkCanvasEl.width!==w||pkCanvasEl.height!==h)){ rn.setSize(w,h,false); cam.aspect=w/h; cam.updateProjectionMatrix(); } if(pk3d.cur){ if(pk3d.anim&&pk3d.clip)window.applyAnimClip(pk3d.cur,pk3d.clip,(performance.now()-pk3d.animStart)/1000); if(pk3d.spin)pk3d.cur.rotation.y+=0.01; } ct.update(); rn.render(sc,cam); })();
+  (function loop(){ requestAnimationFrame(loop); if(!pkCanvasEl.isConnected) return; const w=pkCanvasEl.clientWidth,h=pkCanvasEl.clientHeight; if(w&&h&&(pkCanvasEl.width!==Math.floor(w*rn.getPixelRatio())||pkCanvasEl.height!==Math.floor(h*rn.getPixelRatio()))){ rn.setSize(w,h,false); cam.aspect=w/h; cam.updateProjectionMatrix(); } if(pk3d.cur){ if(pk3d.anim&&pk3d.clip)window.applyAnimClip(pk3d.cur,pk3d.clip,(performance.now()-pk3d.animStart)/1000); if(pk3d.spin)pk3d.cur.rotation.y+=0.01; } ct.update(); rn.render(sc,cam); })();
   return pk3d;
 }
 function pkFrame(st){ const b=new THREE.Box3().setFromObject(st.cur),c=b.getCenter(new THREE.Vector3()),s=b.getSize(new THREE.Vector3()); st.cur.position.sub(c); st.cur.position.y+=s.y/2; const r=Math.max(s.x,s.y,s.z)||16; st.cam.position.set(r*1.25,s.y*0.65+r*0.45,-r*1.7); st.ct.target.set(0,s.y*0.45,0); st.ct.update(); }
@@ -2591,17 +2691,18 @@ async function pkModel(rel,insp){
   insp.innerHTML='<div class="pk-insp-head"><span class="e">🧊</span><b>'+esc(nm)+'</b><span class="meta" id="pkModelMeta">cargando…</span><button class="btn small" style="margin-left:8px" onclick="pkJson(pkLastModelRel,\'models\',$(\'pkInsp\'))">📄 JSON</button></div><div class="pk-canvas-wrap" id="pkWrap"><div class="pk-vctl"><button class="btn small" onclick="pk3d.anim=!pk3d.anim" title="animación">▶</button><button class="btn small" onclick="pk3d.spin=!pk3d.spin" title="girar">↻</button></div></div>';
   pkEnsure3D(); $('pkWrap').appendChild(pkCanvasEl);
   const gf=await apiPost('/api/readfile',{path:lastRoot,rel});
-  const meta=$('pkModelMeta');
+  const meta=$('pkModelMeta'); const late=()=>pkActiveRel!==rel||!meta||!meta.isConnected; if(late()) return;   // otra selección mientras cargaba
   if(gf.error||!gf.text){ if(meta)meta.textContent='no se pudo leer el modelo'; return; }
   let geo; try{ geo=JSON.parse(gf.text); }catch(e){ if(meta)meta.textContent='geo.json inválido'; return; }
   const texRel=rel.replace('/bedrock/pokemon/models/','/textures/pokemon/').replace(/\.geo\.json$/,'.png');
   let texUrl=null; const ti=await apiPost('/api/readimage',{path:lastRoot,rel:texRel}); if(ti&&ti.base64) texUrl='data:image/png;base64,'+ti.base64;
   const tex=await new Promise(res=>{ if(!texUrl)return res(null); new THREE.TextureLoader().load(texUrl,t=>res(t),undefined,()=>res(null)); });
+  if(late()) return;
   try{
     if(pk3d.cur) pk3d.sc.remove(pk3d.cur);
     pk3d.cur=window.geoToThreeGroup(geo,tex); pk3d.clip=null; pk3d.animStart=performance.now();
     const animRel=rel.replace('/models/','/animations/').replace(/\.geo\.json$/,'.animation.json');
-    const af=await apiPost('/api/readfile',{path:lastRoot,rel:animRel}); if(af&&af.text){ try{ pk3d.clip=window.buildAnimClip(JSON.parse(af.text)); }catch(e){} }
+    const af=await apiPost('/api/readfile',{path:lastRoot,rel:animRel}); if(late()) return; if(af&&af.text){ try{ pk3d.clip=window.buildAnimClip(JSON.parse(af.text)); }catch(e){} }
     pk3d.sc.add(pk3d.cur); pkFrame(pk3d);
     if(meta)meta.textContent=(texUrl?'con textura':'sin textura')+(pk3d.clip?' · ▶ idle':'');
   }catch(e){ if(meta)meta.textContent='error: '+e.message; }
@@ -2609,17 +2710,20 @@ async function pkModel(rel,insp){
 // --- ASISTENTES enfocados (un formulario a la vez, sin la paleta de bloques) ---
 const ASSIST={ aspecto:{kind:'wizreskin',title:'Reskin / nuevo aspecto'}, variante:{kind:'wizregional',title:'Forma regional'}, complemento:{kind:'wizcosmetic',title:'Cosmético por objeto'}, evolucion:{kind:'wizevolution',title:'Evolución'}, aparezca:{kind:'wizspawndex',title:'Aparición en el mundo'}, montar:{kind:'mount',title:'Montura'}, pokedex:{kind:'dexentry',title:'Entrada de Pokédex'}, textos:{kind:'lang',title:'Nombres / textos'}, berry:{kind:'berry',title:'Baya'}, fossil:{kind:'fossil',title:'Fósil'}, mark:{kind:'mark',title:'Marca'}, pokerod:{kind:'pokerod',title:'Caña de pescar'}, seasoning:{kind:'seasoning',title:'Ingrediente de cocina'}, recipe:{kind:'recipe',title:'Receta'} };
 // descripción de una línea por asistente (cabecera) — qué hace cada uno
-const ASSIST_DESC={ aspecto:'Cambia la textura o el aspecto de un Pokémon que ya existe.', variante:'Crea una variante de un Pokémon (forma regional): tipos, habilidades y textura propios.', complemento:'Haz que un Pokémon cambie de aspecto al darle un objeto.', evolucion:'Define cómo y cuándo evoluciona un Pokémon.', aparezca:'Define dónde y cuándo aparece un Pokémon en el mundo.', montar:'Permite montar un Pokémon por tierra, agua o aire.', pokedex:'Añade la entrada de Pokédex (número y descripción) de un Pokémon.', textos:'Renombra o traduce cualquier cosa (nombres, idiomas).', berry:'Crea una baya cultivable con sus sabores y cosecha.', fossil:'Crea un fósil revivible en una especie.', mark:'Crea una marca (cinta) con su probabilidad e icono.', pokerod:'Crea una caña de pescar con su cebo y efectos.', seasoning:'Crea un ingrediente o material de cocina.', recipe:'Crea una receta de fabricación, con o sin forma.' };
+const ASSIST_DESC={ aspecto:'Cambia la textura o el aspecto de un Pokémon que ya existe.', variante:'Crea una variante de un Pokémon (forma regional): tipos, habilidades y textura propios.', complemento:'Haz que un Pokémon cambie de aspecto al darle un objeto.', evolucion:'Define cómo y cuándo evoluciona un Pokémon.', aparezca:'Define dónde y cuándo aparece un Pokémon en el mundo.', montar:'Permite montar un Pokémon por tierra, agua o aire.', pokedex:'Añade la entrada de Pokédex (formas visibles y descripción) de un Pokémon.', textos:'Cambia o traduce el nombre y la descripción de un Pokémon, por idioma.', berry:'Crea una baya cultivable con sus sabores y cosecha.', fossil:'Crea un fósil revivible en una especie.', mark:'Crea una marca (cinta) con su probabilidad e icono.', pokerod:'Crea una caña de pescar para una Poké Ball, con su color de línea.', seasoning:'Crea un ingrediente o material de cocina.', recipe:'Crea una receta de fabricación, con o sin forma.' };
 let assistKind=null;
 function assistant(id){ const a=ASSIST[id]; if(!a){ navGoal(id); return; } if(!lastRoot){ showLauncher(); return; }
   openAppTab('a:'+id, a.title, '✨', ()=>assistantRender(id), 'assistant'); }
 function assistantRender(id){ const a=ASSIST[id]; if(!a) return;
-  revealEditor(); document.body.classList.add('assist'); $('cards').innerHTML=''; addCard(a.kind); assistKind=a.kind;
+  revealEditor(); document.body.classList.add('assist'); assistKind=a.kind;
+  const tab=appTabs.find(t=>t.id===appActive); if(tab&&tab.nodes&&tab.nodes.length){ $('cards').replaceChildren(...tab.nodes); tab.nodes=null; } else { $('cards').innerHTML=''; addCard(a.kind); }
+  asstPickSeq++;
   $('assistTitle').textContent='✨ '+a.title; const g=$('btnGen'); if(g) g.textContent='✓ Crear y añadir al pack';
   const hint=document.querySelector('#assistBar .assist-hint'); if(hint) hint.textContent=ASSIST_DESC[id]||'Rellena y pulsa Crear abajo.';
   setActiveNav(id);
   asstCurId=id;
-  const model=!!ASST_MODEL[id]; document.body.classList.toggle('asst-model', model);
+  const ed=($('cards').querySelector('.card')||{})._edit; if(ed) editHeader(ed);
+  const model=!!ASST_MODEL[id]&&!ed; document.body.classList.toggle('asst-model', model);
   const pick=$('asstPicker');
   if(model){ if(pick) pick.innerHTML=asstPickerHTML(); const right=$('asstRight'); if(right && !right.dataset.ready){ right.innerHTML=asstStageHTML(); right.dataset.ready='1'; }
     asstEnsure3D(); asstClearModel(); asstLoadModels(); const s=$('asstSearch'); if(s) s.value=''; const hud=$('asstHud'); if(hud) hud.textContent='elige un Pokémon'; }
@@ -2627,12 +2731,18 @@ function assistantRender(id){ const a=ASSIST[id]; if(!a) return;
   window.scrollTo({top:0,behavior:'smooth'}); }
 function exitAssist(){ document.body.classList.remove('assist','asst-model'); const g=$('btnGen'); if(g) g.textContent='Generar';
   // libera el visor 3D del asistente (corta el loop y suelta WebGL para evitar fugas)
-  asst3dReady=false;   // asstLoop sale en el próximo frame; asstEnsure3D lo reconstruye al volver
+  asstPickSeq++; asst3dReady=false;   // asstLoop sale en el próximo frame; asstEnsure3D lo reconstruye al volver
   if(asstRenderer){ try{ asstRenderer.dispose(); }catch(e){} asstRenderer=null; }
   asstScene=null; asstCam=null; asstControls=null; asstCanvas=null;
   asstCurrent=null; asstClip=null; asstCurGeo=null; asstCurDefTex=null; asstUserTex=null; asstCurAnim=null;
 }
-function assistAgain(){ $('assistDone').classList.add('hide'); if(assistKind){ $('cards').innerHTML=''; addCard(assistKind); window.scrollTo({top:0,behavior:'smooth'}); } }
+function assistAgain(){ $('assistDone').classList.add('hide'); if(asstCurId) asstFresh(asstCurId); }
+// abre un asistente con el formulario vacío (si la pestaña tenía algo a medias, pregunta). Devuelve la tarjeta o null
+function asstFresh(id){ const tid='a:'+id;
+  if(tabIsDirty(tid)&&!confirm('El asistente «'+((ASSIST[id]||{}).title||id)+'» tiene datos sin guardar.\n¿Descartarlos y empezar de nuevo?')) return null;
+  const t=appTabs.find(x=>x.id===tid); if(t) t.nodes=null;
+  if(appActive===tid){ $('cards').innerHTML=''; appActive=null; }
+  assistant(id); return $('cards').querySelector('.card'); }
 
 // ===== Visor 3D del asistente (tipos que tocan un Pokémon) =====
 // id de asistente -> campo de especie del formulario (+ carpeta) y formato del valor
@@ -2651,7 +2761,7 @@ function asstPickerHTML(){
     '<input id="asstSearch" placeholder="🔍 Buscar Pokémon…" oninput="asstFilter(this.value)"><div id="asstList"><div class="mrow full">Cargando…</div></div>';
 }
 function asstSelectedHTML(m){ return '<label class="lab" style="margin:0 0 6px">Pokémon elegido</label>'+
-  '<div class="asst-picked"><span class="ap-name">'+m.name.replace(/_/g,' ')+'</span>'+(m.gen?'<span class="ap-gen">'+m.gen+'</span>':'')+'<button class="btn small" onclick="asstChangePick()">Cambiar</button></div>'; }
+  '<div class="asst-picked"><span class="ap-name">'+esc(m.name.replace(/_/g,' '))+'</span>'+(m.gen?'<span class="ap-gen">'+m.gen+'</span>':'')+(window.CSB.speciesFromModel(m)!==m.name?'<span class="ap-gen">especie: '+esc(window.CSB.speciesFromModel(m))+'</span>':'')+'<button class="btn small" onclick="asstChangePick()">Cambiar</button></div>'; }
 function asstChangePick(){ const pick=$('asstPicker'); if(!pick) return; pick.innerHTML=asstPickerHTML(); asstRenderList(asstModels); const s=$('asstSearch'); if(s){ s.value=''; setTimeout(()=>{ try{ s.focus(); }catch(e){} },0); } }
 function asstStageHTML(){
   return '<div class="asst3d-stage"><canvas id="asstCanvas"></canvas><div class="viewer-toolbar"><button class="btn small" id="asstAnimBtn" onclick="asstToggleAnim()" title="animación">▶</button><button class="btn small" onclick="asstSpin=!asstSpin" title="girar">↻</button></div><div id="asstHud" class="hud">elige un Pokémon</div></div>';
@@ -2668,36 +2778,38 @@ function asstEnsure3D(){
 }
 function asstLoop(){ if(!asst3dReady) return; requestAnimationFrame(asstLoop);
   if(!document.body.classList.contains('asst-model')) return;   // pausa cuando el visor no se ve
-  const w=asstCanvas.clientWidth,h=asstCanvas.clientHeight; if(w&&h&&(asstCanvas.width!==w||asstCanvas.height!==h)){ asstRenderer.setSize(w,h,false); asstCam.aspect=w/h; asstCam.updateProjectionMatrix(); }
+  const w=asstCanvas.clientWidth,h=asstCanvas.clientHeight; if(w&&h&&(asstCanvas.width!==Math.floor(w*asstRenderer.getPixelRatio())||asstCanvas.height!==Math.floor(h*asstRenderer.getPixelRatio()))){ asstRenderer.setSize(w,h,false); asstCam.aspect=w/h; asstCam.updateProjectionMatrix(); }
   if(asstCurrent){ if(asstAnimOn&&asstClip) window.applyAnimClip(asstCurrent,asstClip,(performance.now()-asstAnimStart)/1000); if(asstSpin) asstCurrent.rotation.y+=0.01; }
   asstControls.update(); asstRenderer.render(asstScene,asstCam);
 }
 async function asstLoadModels(){ if(asstModels.length){ asstRenderList(asstModels); return; }
-  const r=await fetch('/api/preview/models').then(r=>r.json()).catch(()=>({models:[]})); asstModels=r.models||[]; asstRenderList(asstModels); }
+  const r=await fetch('/api/preview/models').then(r=>r.json()).catch(()=>({models:[]})); const sp=LISTSET.species; asstModels=(r.models||[]).filter(m=>!sp||!sp.size||sp.has(window.CSB.speciesFromModel(m))); asstRenderList(asstModels); }
 function asstRenderList(ms){ const el=$('asstList'); if(!el) return; if(!ms.length){ el.innerHTML='<div class="mrow full">sin resultados</div>'; return; }
   el.innerHTML=''; for(const m of ms.slice(0,1000)){ const d=document.createElement('div'); d.className='mrow'; d.title=m.name;
-    d.innerHTML='<span>'+m.name.replace(/_/g,' ')+'</span>'+(m.gen?'<span class="tag">'+m.gen+'</span>':'');
+    d.innerHTML='<span>'+esc(m.name.replace(/_/g,' '))+'</span>'+(m.gen?'<span class="tag">'+m.gen+'</span>':'');
     d.onclick=()=>{ document.querySelectorAll('#asstList .mrow.active').forEach(x=>x.classList.remove('active')); d.classList.add('active'); asstPick(m); }; el.appendChild(d); } }
 function asstFilter(q){ q=(q||'').toLowerCase(); asstRenderList(asstModels.filter(m=>m.name.toLowerCase().includes(q))); }
 function asstFolderOf(m){ const p=String(m.geo||'').split('/'); return p.length>=2?p[p.length-2]:''; }
 function asstFillTarget(m){ const cfg=ASST_MODEL[asstCurId]; if(!cfg) return; const card=$('cards').querySelector('.card'); if(!card) return;
-  const t=card.querySelector(cfg.targetSel); if(t){ t.value=(cfg.fmt==='ns'?'cobblemon:':'')+m.name; t.dispatchEvent(new Event('input',{bubbles:true})); }
-  if(cfg.folderSel){ const f=card.querySelector(cfg.folderSel); if(f && !f.value){ f.value=asstFolderOf(m); } } }
+  const t=card.querySelector(cfg.targetSel); if(t){ t.value=(cfg.fmt==='ns'?'cobblemon:':'')+window.CSB.speciesFromModel(m); t.dispatchEvent(new Event('input',{bubbles:true})); }
+  if(cfg.folderSel){ const f=card.querySelector(cfg.folderSel); if(f && (!f.value||f.value===f._auto)){ f.value=f._auto=asstFolderOf(m); } } }
 let asstCurGeo=null, asstCurDefTex=null, asstUserTex=null, asstCurAnim=null;
 function asstLoadTex(url){ return new Promise(res=>{ if(!url) return res(null); new THREE.TextureLoader().load(url,t=>res(t),undefined,()=>res(null)); }); }
-async function asstRenderModel(){ if(!asst3dReady||!asstCurGeo) return; const tex=await asstLoadTex(asstUserTex||asstCurDefTex);
+async function asstRenderModel(){ if(!asst3dReady||!asstCurGeo) return; const geo=asstCurGeo; const tex=await asstLoadTex(asstUserTex||asstCurDefTex); if(!asst3dReady||geo!==asstCurGeo) return;
   if(asstCurrent) asstScene.remove(asstCurrent);
   try{ asstCurrent=window.geoToThreeGroup(asstCurGeo,tex); asstClip=asstCurAnim?window.buildAnimClip(asstCurAnim):null; asstAnimStart=performance.now(); asstScene.add(asstCurrent);
     const b=new THREE.Box3().setFromObject(asstCurrent),c=b.getCenter(new THREE.Vector3()),s=b.getSize(new THREE.Vector3());
     asstCurrent.position.sub(c); asstCurrent.position.y+=s.y/2; const rad=Math.max(s.x,s.y,s.z)||16;
     asstCam.position.set(rad*1.25,s.y*0.65+rad*0.45,-rad*1.7); asstControls.target.set(0,s.y*0.45,0); asstControls.update();
   }catch(e){ const hud=$('asstHud'); if(hud) hud.textContent='error: '+e.message; } }
-async function asstPick(m){ const hud=$('asstHud'); if(hud) hud.textContent='cargando '+m.name+'…';
+let asstPickSeq=0;   // clics rápidos: solo cuenta el último
+async function asstPick(m){ const seq=++asstPickSeq; const hud=$('asstHud'); if(hud) hud.textContent='cargando '+m.name+'…';
   const r=await fetch('/api/preview/model?geo='+encodeURIComponent(m.geo)).then(r=>r.json()).catch(()=>({error:'no se pudo cargar el modelo'}));
+  if(seq!==asstPickSeq) return;
   if(r.error){ if(hud) hud.textContent=r.error; return; }
   asstEnsure3D(); if(!asst3dReady) return;
   asstCurGeo=r.geo; asstCurDefTex=r.texture||null; asstCurAnim=r.animation||null;
-  await asstRenderModel(); if(hud) hud.textContent=m.name+(asstUserTex?' · tu textura':'');
+  await asstRenderModel(); if(seq!==asstPickSeq) return; if(hud) hud.textContent=m.name+(asstUserTex?' · tu textura':'');
   asstFillTarget(m);
   const pick=$('asstPicker'); if(pick) pick.innerHTML=asstSelectedHTML(m);   // colapsa la rejilla → chip compacto, deja sitio al formulario
 }
@@ -2771,13 +2883,15 @@ async function writeAspectAssets(c, ns, sp, suffix, folder){ const f=c._files||{
   return files;
 }
 async function regionalAssets(c){ const target=(v(c,'.g-target')||'').toLowerCase(); const ns=target.includes(':')?target.split(':')[0]:'cobblemon';
-  const sp=((target.split(':').pop())||'').replace(/[^a-z0-9_]/g,''); const suffix=window.CSB.slug(v(c,'.g-aspect'))||'regional'; const folder=window.CSB.slug(v(c,'.g-folder'))||sp;
+  const sp=window.CSB.splitTarget(target).sp; const suffix=window.CSB.slug(v(c,'.g-aspect'))||'regional'; const folder=window.CSB.slug(v(c,'.g-folder'))||sp;
   return writeAspectAssets(c, ns, sp, suffix, folder); }
 async function cosmeticAssets(c){ const target=(v(c,'.wc-target')||'').toLowerCase(); const ns=target.includes(':')?target.split(':')[0]:'cobblemon';
-  const sp=((target.split(':').pop())||'').replace(/[^a-z0-9_]/g,''); const itemRaw=(v(c,'.wc-item')||''); const itemName=(itemRaw.includes(':')?itemRaw.split(':').pop():itemRaw).toLowerCase();
+  const sp=window.CSB.splitTarget(target).sp; const itemRaw=(v(c,'.wc-item')||''); const itemName=(itemRaw.includes(':')?itemRaw.split(':').pop():itemRaw).trim().toLowerCase().replace(/\s+/g,'_');
   const aspect=window.CSB.slug(v(c,'.wc-aspect'))||('cosmetic_item-'+itemName); const suffix=window.CSB.slug(aspect); const folder=window.CSB.slug(v(c,'.wc-folder'))||sp;
   return writeAspectAssets(c, ns, sp, suffix, folder); }
-function assistDone(r){ const n=(s)=>(r.results||[]).filter(x=>x.status===s).length; const ok=n('written')+n('merged'); $('assistDoneMsg').textContent=ok+' archivo(s) creados/actualizados en tu pack.'; $('assistDone').classList.remove('hide'); }
+function assistDone(r){ const n=(s)=>(r.results||[]).filter(x=>x.status===s).length; const ok=n('written')+n('merged'), sk=n('skipped');
+  asstDoneModal(ok?'¡Añadido a tu pack!':'No había nada que cambiar', ok?(ok+' archivo(s) creados/actualizados en tu pack.'+(sk?' Otros '+sk+' ya estaban igual.':'')):'Todo esto ya estaba en tu pack, igual que aquí.'); }
+function asstDoneModal(title,msg){ document.querySelector('#assistDone h2').textContent=title; $('assistDoneMsg').textContent=msg; $('assistDone').classList.remove('hide'); }
 function navExport(){ openFrameTab('export'); }
 function navGuide(){ openAppTab('guia','Guía','📖',()=>{ openGuide(); setActiveNav('guia'); }); }
 function toggleSide(){ const s=$('appside'); if(!s) return; s.classList.toggle('collapsed'); try{localStorage.setItem('gd_side', s.classList.contains('collapsed')?'1':'0');}catch(e){} }
@@ -2796,15 +2910,17 @@ function showLauncher(){ $('launcher').classList.remove('hide'); $('lcNewBox').c
 function lcNew(){ $('lcNewBox').classList.remove('hide'); lcErr(''); setTimeout(()=>$('lcName').focus(),30); }
 function lcCancel(){ $('lcNewBox').classList.add('hide'); }
 async function lcPick(){ const p=await apiPost('/api/pick-folder',{start:$('lcParent').value||''}); if(p&&p.path) $('lcParent').value=p.path; }
-async function lcCreate(){ const name=($('lcName').value||'').trim(); if(!name) return lcErr('Ponle un nombre al pack'); lcErr('Creando…'); const r=await apiPost('/api/project/create',{name, parent:($('lcParent').value||'').trim()||undefined}); if(r.error) return lcErr(r.error); openProject(r.root, r.name); }
-async function lcOpen(){ const p=await apiPost('/api/pick-folder',{start:''}); if(!p||!p.path) return; lcErr('Abriendo…'); const r=await apiPost('/api/project/open',{path:p.path}); if(r.error) return lcErr(r.error); openProject(r.root, r.name); }
+// cambiar de pack cierra todas las pestañas: si hay algo a medias, pregunta (y si cancela, vuelve al pack abierto)
+function csLeaveOk(){ if(!csComputeUnsaved()||confirm('Hay cambios sin guardar en el pack abierto.\n¿Cambiar de pack y perderlos?')) return true; lcErr(''); if(lastRoot) $('launcher').classList.add('hide'); return false; }
+async function lcCreate(){ const name=($('lcName').value||'').trim(); if(!name) return lcErr('Ponle un nombre al pack'); if(!csLeaveOk()) return; lcErr('Creando…'); const r=await apiPost('/api/project/create',{name, parent:($('lcParent').value||'').trim()||undefined}); if(r.error) return lcErr(r.error); openProject(r.root, r.name); }
+async function lcOpen(){ const p=await apiPost('/api/pick-folder',{start:''}); if(!p||!p.path) return; if(!csLeaveOk()) return; lcErr('Abriendo…'); const r=await apiPost('/api/project/open',{path:p.path}); if(r.error) return lcErr(r.error); openProject(r.root, r.name); }
 function csRecents(){ try{ return JSON.parse(localStorage.getItem('cs_recents')||'[]'); }catch(e){ return []; } }
 function pushRecent(root,name){ let r=csRecents().filter(x=>x.root!==root); r.unshift({root,name:name||root}); try{localStorage.setItem('cs_recents',JSON.stringify(r.slice(0,6)));}catch(e){} }
 function renderRecents(){ const box=$('lcRecents'); const r=csRecents();
   if(!r.length){ box.innerHTML=''; return; }
   box.innerHTML='<div class="lrec-title">Recientes</div>'+r.map(()=>'<div class="lrec"><b></b><span></span></div>').join('');
   [...box.querySelectorAll('.lrec')].forEach((el,i)=>{ el.querySelector('b').textContent=r[i].name||r[i].root; el.querySelector('span').textContent=r[i].root; el.onclick=()=>reopenRecent(r[i].root); }); }
-async function reopenRecent(root){ lcErr('Abriendo…'); const r=await apiPost('/api/project/open',{path:root}); if(r.error) return lcErr(r.error); openProject(r.root, r.name); }
+async function reopenRecent(root){ if(!csLeaveOk()) return; lcErr('Abriendo…'); const r=await apiPost('/api/project/open',{path:root}); if(r.error) return lcErr(r.error); openProject(r.root, r.name); }
 function openProject(root, name){
   $('mEx').checked=true; if($('mNew')) $('mNew').checked=false; $('exPath').value=root;   // destino global = este pack
   $('boxEx')&&$('boxEx').classList.remove('hide'); $('boxNew')&&$('boxNew').classList.add('hide');
@@ -2821,7 +2937,8 @@ function openProject(root, name){
   document.body.classList.remove('assist','asst-model');
   document.querySelectorAll('#frameScreen iframe').forEach(f=>{ try{ f.src='about:blank'; }catch(e){} f.remove(); });   // libera WebGL/recursos de iframes del pack anterior (PROJECT stale)
   ['cs_evos_focus','cs_ficha_focus','cs_mypack_modal','cs_paint_open'].forEach(k=>{ try{ localStorage.removeItem(k); }catch(e){} });   // sin foco/modal fantasma del pack anterior
-  navHome(); refreshPackInfo();
+  $('cards').innerHTML=''; $('overwrite').checked=false; $('resPanel').classList.add('hide'); $('assistDone').classList.add('hide');
+  navHome(); refreshPackInfo(); csNoteDirty();
 }
 // restaura el pack abierto (cs_current) entre páginas; solo pide elegir si no hay ninguno o ya no existe
 async function restoreOrLaunch(){
@@ -2837,12 +2954,13 @@ async function restoreOrLaunch(){
 setupTabs();
 restoreNavCats();
 restoreSidebar();
-// auto-actualización: comprueba GitHub Releases al arrancar; si instala algo, ofrece reiniciar
+// auto-actualización: comprueba GitHub Releases al arrancar; si hay versión nueva, pregunta antes de instalarla
 async function csInvoke(cmd,args){ const T=window.__TAURI__; const inv=T&&((T.core&&T.core.invoke)||T.invoke); return inv?inv(cmd,args||{}):Promise.reject('no-tauri'); }
 // ===== anti-pérdida de datos: avisar al cerrar la app si hay trabajo sin guardar =====
 function csComputeUnsaved(){
-  for(const key of ['paint','paintpng','creator','reskin']){ const fr=document.querySelector('#frameScreen iframe[data-frame="'+key+'"]'); try{ if(fr&&fr.contentWindow&&fr.contentWindow.csFrameDirty&&fr.contentWindow.csFrameDirty()) return true; }catch(e){} }
+  for(const fr of document.querySelectorAll('#frameScreen iframe[data-frame]')){ try{ if(fr.contentWindow&&fr.contentWindow.csFrameDirty&&fr.contentWindow.csFrameDirty()) return true; }catch(e){} }   // TODAS las páginas abiertas (con lista fija, el Modo animar se quedaba fuera)
   try{ if(Object.keys(pkDrafts||{}).length) return true; }catch(e){}
+  try{ if(appTabs.some(t=>t.kind==='assistant'&&tabIsDirty(t.id))) return true; }catch(e){}
   return false;
 }
 let _lastUnsaved=null;
@@ -2850,33 +2968,43 @@ function csNoteDirty(){ const d=csComputeUnsaved(); if(d!==_lastUnsaved){ _lastU
 window.csNoteDirty=csNoteDirty;   // los iframes lo llaman cuando cambia su estado
 function updDismiss(){ const b=$('updBanner'); if(b) b.classList.add('hide'); }
 function updShow(msg, actionsHtml){ const b=$('updBanner'); if(!b) return; $('updMsg').textContent=msg; $('updActions').innerHTML=actionsHtml; b.classList.remove('hide'); }
+const UPD_VALE='<button class="btn small" onclick="updDismiss()">Vale</button>';
+// comprobar NO instala nada: al instalar, la app se cierra de golpe, así que lo decide el usuario
 async function checkForUpdates(manual){
+  if(_updBusy) return;
   const btn=$('btnCheckUpd'); const prevLbl=btn&&btn.textContent;
   if(manual&&btn){ btn.disabled=true; btn.textContent='⏳'; }
-  try{
-    const r=await csInvoke('check_and_update');
-    if(typeof r!=='string'){ if(manual) updShow('⚠️ No se pudo comprobar (respuesta inesperada).', '<button class="btn small" onclick="updDismiss()">Vale</button>'); return; }
-    if(r.indexOf('updated:')===0){
-      const ver=r.slice('updated:'.length);
-      updShow('✓ Actualización '+(ver?('v'+ver+' '):'')+'lista. Reiniciar para aplicar.', '<button class="btn small primary" onclick="updRestart()">Reiniciar</button><button class="btn small" onclick="updDismiss()">Luego</button>');
-    } else if(r==='none'){
-      if(manual) updShow('✓ Ya tienes la última versión.', '<button class="btn small" onclick="updDismiss()">Vale</button>');
-    } else {   // 'error:...' o 'disabled:...' — al arrancar (sin red, etc.) se queda silencioso; a mano SÍ se avisa
-      console.warn('[cobblemon-studio] comprobación de actualización:', r);
-      if(manual) updShow('⚠️ No se pudo comprobar la actualización (revisa tu conexión e inténtalo de nuevo).', '<button class="btn small" onclick="updDismiss()">Vale</button>');
-    }
-  }catch(e){
-    console.warn('[cobblemon-studio] comprobación de actualización:', e);
-    if(manual) updShow('⚠️ No se pudo comprobar la actualización (revisa tu conexión e inténtalo de nuevo).', '<button class="btn small" onclick="updDismiss()">Vale</button>');
-  }finally{ if(manual&&btn){ btn.disabled=false; btn.textContent=prevLbl; } }
+  let r; try{ r=String(await csInvoke('check_update')); }catch(e){ r='error:'+e; }
+  if(manual&&btn){ btn.disabled=false; btn.textContent=prevLbl; }
+  if(_updBusy) return;   // aceptó la actualización mientras se comprobaba
+  if(r.indexOf('available:')===0) updShow('Hay una versión nueva: v'+r.slice('available:'.length)+'. La app se cerrará y volverá a abrirse sola.', '<button class="btn small primary" onclick="updInstall()">Actualizar</button><button class="btn small" onclick="updDismiss()">Luego</button>');
+  else if(r==='none'){ if(manual) updShow('✓ Ya tienes la última versión.', UPD_VALE); }
+  else {   // 'error:…' o 'disabled:…' — al arrancar (sin red, etc.) se queda silencioso; a mano SÍ se avisa
+    console.warn('[cobblemon-studio] comprobación de actualización:', r);
+    if(manual) updShow('⚠️ No se pudo comprobar la actualización (revisa tu conexión e inténtalo de nuevo).', UPD_VALE);
+  }
 }
-function updRestart(){ csInvoke('restart_app').catch(()=>{}); }
+let _updBusy=false;
+async function updInstall(force){
+  if(_updBusy) return; _updBusy=true;
+  let r;
+  if(!force&&csComputeUnsaved()) r='unsaved';
+  else { updShow('Descargando la actualización… La app se cerrará y volverá a abrirse sola.', '');
+    try{ r=String(await csInvoke('install_update',{force:!!force})); }catch(e){ r='error:'+e; } }
+  _updBusy=false;
+  if(r==='installed') updShow('✓ Actualización instalada. Cierra y vuelve a abrir la app.', UPD_VALE);
+  else if(r==='none') updShow('✓ Ya tienes la última versión.', UPD_VALE);
+  else if(r==='unsaved') updShow('⚠️ Hay cambios sin guardar. Si actualizas ahora se perderán.', '<button class="btn small" onclick="updInstall(true)">Actualizar igualmente</button><button class="btn small primary" onclick="updDismiss()">Cancelar</button>');
+  else { console.warn('[cobblemon-studio] actualización:', r); updShow('⚠️ No se pudo instalar la actualización. No se ha cambiado nada: inténtalo de nuevo.', '<button class="btn small primary" onclick="updInstall()">Reintentar</button><button class="btn small" onclick="updDismiss()">Luego</button>'); }
+}
 checkForUpdates();
 try{ if(localStorage.getItem('gd_side')==='1') $('appside').classList.add('collapsed'); }catch(e){}
 goHome();
 checkResume();
 setActiveNav('inicio');
 restoreOrLaunch();   // restaura el pack abierto o pide elegir (modelo IDE)
+$('cards').addEventListener('input',e=>markCardDirty(e.target));
+$('cards').addEventListener('change',e=>markCardDirty(e.target));
 $('cards').addEventListener('input',autosaveProject);
 $('cards').addEventListener('change',autosaveProject);
 // botones de subir archivo: tono verde cuando ya hay archivo (en vez de un tick aparte). Delegado → cubre asistentes/filas creados dinámicamente
@@ -2900,6 +3028,8 @@ if(window.ctxMenu){
   });
   // bloques de contenido (tarjetas)
   ctxMenu.register('.card', el=>{ const click=rx=>{ const b=[...el.querySelectorAll('.head .actions button')].find(x=>rx.test(x.textContent)); if(b) b.click(); };
+    if(el._edit) return null;
+    if(document.body.classList.contains('assist')) return [{icon:'{}',label:'Ver / ocultar JSON',action:()=>click(/json/i)},{icon:'?',label:'Ayuda del bloque',action:()=>click(/ayuda/i)}];
     return [
       {icon:'⧉',label:'Duplicar bloque',action:()=>click(/duplic/i)},
       {icon:'{}',label:'Ver / ocultar JSON',action:()=>click(/json/i)},

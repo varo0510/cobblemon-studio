@@ -66,15 +66,16 @@ async function doExport(mode){
   btns.forEach(b=>b&&(b.disabled=false));
   if(!r){ toast('No se pudo exportar','err'); return; }
   if(r.cancelled){ return; }   // el usuario cerró el diálogo
-  if(r.error){ toast('No se pudo exportar: '+esc(r.error),'err'); return; }
+  if(r.error){ toast('No se pudo exportar: '+r.error,'err'); return; }
   const zips = r.zips || (r.file?[{kind:'pack',file:r.file,files:r.files,sizeKB:r.sizeKB}]:[]);
   let h='<h3 style="font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:var(--faint);margin:0 0 8px">✅ Exportado</h3>';
   zips.forEach(z=>{ const fname=(z.file.split(/[\\/]/).pop())||z.file;
-    h+='<div class="row"><span style="font-size:18px">📦</span><span class="nm"><b>'+esc(fname)+'</b> <span class="sub" style="font-size:11px">· '+(z.sizeKB||0)+' KB · '+(z.files||0)+' archivos</span><span class="pth">'+esc(z.file)+'</span></span><button class="btn small" onclick="openFolderOf(\''+esc(encodeURIComponent(z.file))+'\')">📂 Abrir carpeta</button></div>'; });
+    h+='<div class="row"><span style="font-size:18px">📦</span><span class="nm"><b>'+esc(fname)+'</b> <span class="sub" style="font-size:11px">· '+(z.sizeKB||0)+' KB · '+(z.files||0)+' archivos</span><span class="pth">'+esc(z.file)+'</span></span><button class="btn small" data-file="'+esc(z.file)+'">📂 Abrir carpeta</button></div>'; });
   $('res').innerHTML=h;
   toast('✅ Exportado','ok');
 }
-function openFolderOf(enc){ const f=decodeURIComponent(enc); const dir=f.replace(/[\\/][^\\/]*$/,''); csInvoke('open_folder',{path:dir}).catch(()=>{}); }
+document.addEventListener('click',e=>{ const b=e.target.closest&&e.target.closest('[data-file]'); if(b) openFolderOf(b.dataset.file); });
+function openFolderOf(f){ const dir=f.replace(/[\\/][^\\/]*$/,'').replace(/^([A-Za-z]:)$/,'$1\\'); csInvoke('open_folder',{path:dir}).catch(e=>toast('No se pudo abrir la carpeta: '+((e&&e.message)||e),'err')); }
 
 render();
 </script>

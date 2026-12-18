@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use base64::Engine;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tauri::Manager;
 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 
@@ -16,6 +16,16 @@ struct UnsavedFlag(AtomicBool);
 const ASSETS_REPO: &str = "D:/Kyobble2/herramientas/cobblemon-assets"; // clon dev opcional
 const GITLAB_BASE: &str = "https://gitlab.com/cable-mc/cobblemon-assets/-/raw/master/";
 static INDEX_JSON: &str = include_str!("../../src/assets-index.json");
+static DATA_JSON: &str = include_str!("../../src/data.json");
+
+// los comandos ya no corren en el hilo principal (podrían solaparse): las escrituras en el pack van de una en una
+static PACK_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+fn pack_lock() -> std::sync::MutexGuard<'static, ()> { PACK_LOCK.lock().unwrap_or_else(|e| e.into_inner()) }
+
+// trabajo lento (red, disco, diálogos) fuera del hilo de la ventana
+async fn en_hilo<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())
+}
 
 fn home_dir() -> PathBuf { PathBuf::from(std::env::var("USERPROFILE").unwrap_or_else(|_| ".".into())) }
 fn cache_dir() -> PathBuf { home_dir().join(".cobblemon-studio").join("assets") }
@@ -31,13 +41,15 @@ fn slugify(s: &str) -> String {
     out.trim_matches('_').to_string()
 }
 
+static TMP_N: AtomicU32 = AtomicU32::new(0);
 fn write_atomic(full: &Path, data: &[u8]) -> std::io::Result<()> {
     if let Some(p) = full.parent() { fs::create_dir_all(p)?; }
     let mut tmp_os = full.as_os_str().to_owned();   // append (no with_extension): único aunque el destino ya acabe en .cs_tmp
-    tmp_os.push(".cs_tmp");
+    tmp_os.push(format!(".{}.cs_tmp", TMP_N.fetch_add(1, Ordering::Relaxed)));
     let tmp = PathBuf::from(tmp_os);
-    fs::write(&tmp, data)?;
-    fs::rename(&tmp, full)
+    let r = fs::write(&tmp, data).and_then(|_| fs::rename(&tmp, full));
+    if r.is_err() { let _ = fs::remove_file(&tmp); }   // no dejar temporales en el pack
+    r
 }
 
 fn pack_mcmeta(format: i64, desc: &str) -> String {
@@ -45,12 +57,13 @@ fn pack_mcmeta(format: i64, desc: &str) -> String {
 }
 
 fn urlencode(s: &str) -> String {
-    s.chars().map(|c| if c.is_ascii_alphanumeric() || "-_.~".contains(c) { c.to_string() } else { format!("%{:02X}", c as u32) }).collect()
+    s.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{:02X}", b) }).collect()
 }
 
 // asset: clon local -> caché -> GitLab (con timeout)
 fn get_asset(rel: &str) -> Result<Vec<u8>, String> {
     let rel = rel.trim_start_matches('/');
+    if rel.contains("..") || rel.contains(':') { return Err("ruta inválida".into()); }
     let local = Path::new(ASSETS_REPO).join(rel);
     if local.exists() { return fs::read(&local).map_err(|e| e.to_string()); }
     let cached = cache_dir().join(rel);
@@ -59,8 +72,7 @@ fn get_asset(rel: &str) -> Result<Vec<u8>, String> {
     let resp = ureq::get(&url).timeout(std::time::Duration::from_secs(15)).call().map_err(|e| format!("GitLab: {}", e))?;
     let mut buf = Vec::new();
     resp.into_reader().read_to_end(&mut buf).map_err(|e| e.to_string())?;
-    if let Some(p) = cached.parent() { let _ = fs::create_dir_all(p); }
-    let _ = fs::write(&cached, &buf);
+    let _ = write_atomic(&cached, &buf);   // atómico: una descarga a medias no se queda en la caché
     Ok(buf)
 }
 
@@ -68,25 +80,29 @@ fn get_asset(rel: &str) -> Result<Vec<u8>, String> {
 #[derive(Serialize)]
 struct ProjectInfo { root: String, name: String }
 #[derive(Deserialize)]
-struct FileSpec { rel: String, obj: Value, #[serde(default)] merge: bool }
+struct FileSpec { rel: String, obj: Value, #[serde(default)] merge: bool, #[serde(default, rename = "mergeLists")] merge_lists: Vec<String> }
 #[derive(Deserialize)]
 struct RawFile { rel: String, #[serde(default)] text: Option<String>, #[serde(default)] base64: Option<String> }
+#[derive(Deserialize)]
+struct SaveFile { name: String, base64: String }
 #[derive(Serialize)]
 struct WriteItem { rel: String, status: String, #[serde(skip_serializing_if = "Option::is_none")] error: Option<String> }
 
 // ---------- comandos ----------
 #[tauri::command]
-fn pick_folder(app: tauri::AppHandle, start: Option<String>) -> Option<String> {
-    let mut d = app.dialog().file();
-    if let Some(s) = start { if !s.is_empty() && Path::new(&s).exists() { d = d.set_directory(PathBuf::from(s)); } }
-    d.blocking_pick_folder().map(|p| p.to_string())
+async fn pick_folder(app: tauri::AppHandle, start: Option<String>) -> Result<Option<String>, String> {
+    en_hilo(move || {
+        let mut d = app.dialog().file();
+        if let Some(s) = start { if !s.is_empty() && Path::new(&s).exists() { d = d.set_directory(PathBuf::from(s)); } }
+        d.blocking_pick_folder().map(|p| p.to_string())
+    }).await
 }
 
-#[tauri::command]
-fn project_create(parent: Option<String>, name: String, desc: Option<String>, pack_format: Option<i64>) -> Result<ProjectInfo, String> {
+#[tauri::command(async)]
+fn project_create(app: tauri::AppHandle, parent: Option<String>, name: String, desc: Option<String>, pack_format: Option<i64>) -> Result<ProjectInfo, String> {
     let slug = slugify(&name);
     if slug.is_empty() { return Err("Ponle un nombre al pack".into()); }
-    let parent = parent.filter(|s| !s.is_empty()).unwrap_or_else(|| home_dir().join("Desktop").join("Cobblemon_Packs").to_string_lossy().to_string());
+    let parent = parent.filter(|s| !s.is_empty()).unwrap_or_else(|| app.path().desktop_dir().unwrap_or_else(|_| home_dir().join("Desktop")).join("Cobblemon_Packs").to_string_lossy().to_string());
     let root = Path::new(&parent).join(&slug);
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let mcmeta = root.join("pack.mcmeta");
@@ -96,10 +112,10 @@ fn project_create(parent: Option<String>, name: String, desc: Option<String>, pa
     Ok(ProjectInfo { root: root.to_string_lossy().to_string(), name: slug })
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn project_open(path: String) -> Result<ProjectInfo, String> {
     let p = Path::new(&path);
-    if !p.exists() { return Err(format!("La carpeta del pack no existe: {}", path)); }
+    if !p.is_dir() { return Err(format!("La carpeta del pack no existe: {}", path)); }
     let name = p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
     Ok(ProjectInfo { root: p.to_string_lossy().to_string(), name })
 }
@@ -139,7 +155,7 @@ fn classify(rel: &str) -> Option<String> {
     None
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn pack_info(path: String) -> Value {
     let abs = Path::new(&path);
     if path.is_empty() || !abs.exists() { return json!({"exists": false}); }
@@ -212,7 +228,7 @@ fn summarize_file(cat: &str, path: &Path) -> String {
     }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn pack_detail(path: String) -> Value {
     let abs = Path::new(&path);
     if path.is_empty() || !abs.exists() { return json!({"exists": false}); }
@@ -242,7 +258,7 @@ fn pack_detail(path: String) -> Value {
 
 // todos los ficheros bajo <path>/<sub> (rutas relativas a sub, con /): el panel Presentación del modo foto lo usa para
 // encontrar resolvers, posers, modelos, animaciones y PARTÍCULAS (pack_detail no lista las partículas)
-#[tauri::command]
+#[tauri::command(async)]
 fn list_pack_files(path: String, sub: String) -> Value {
     if sub.contains("..") { return json!([]); }
     let base = Path::new(&path).join(sub.replace('\\', "/"));
@@ -256,7 +272,7 @@ fn list_pack_files(path: String, sub: String) -> Value {
     json!(out)
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_pack_file(path: String, rel: String) -> Value {
     if rel.contains("..") { return json!({"error": "ruta inválida"}); }
     let full = Path::new(&path).join(rel.replace('\\', "/"));
@@ -269,7 +285,7 @@ fn read_pack_file(path: String, rel: String) -> Value {
     match fs::read_to_string(&full) { Ok(t) => json!({"text": t}), Err(e) => json!({"error": e.to_string()}) }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn read_pack_image(path: String, rel: String) -> Value {
     if rel.contains("..") { return json!({"error": "ruta inválida"}); }
     let full = Path::new(&path).join(rel.replace('\\', "/"));
@@ -279,20 +295,22 @@ fn read_pack_image(path: String, rel: String) -> Value {
     match fs::read(&full) { Ok(b) => json!({"base64": b64(&b)}), Err(e) => json!({"error": e.to_string()}) }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn delete_file(path: String, rel: String) -> Value {
     if rel.contains("..") { return json!({"error": "ruta inválida"}); }
     let full = Path::new(&path).join(rel.replace('\\', "/"));
     if !full.starts_with(Path::new(&path)) { return json!({"error": "fuera del pack"}); }
+    let _g = pack_lock();
     if !full.exists() { return json!({"ok": true}); }
     match fs::remove_file(&full) { Ok(_) => json!({"ok": true}), Err(e) => json!({"error": e.to_string()}) }
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn write_file(path: String, rel: String, text: String) -> Value {
     if rel.contains("..") { return json!({"error": "ruta inválida"}); }
     let full = Path::new(&path).join(rel.replace('\\', "/"));
     if !full.starts_with(Path::new(&path)) { return json!({"error": "fuera del pack"}); }
+    let _g = pack_lock();
     match write_atomic(&full, text.as_bytes()) { Ok(_) => json!({"ok": true}), Err(e) => json!({"error": e.to_string()}) }
 }
 
@@ -304,6 +322,10 @@ fn vfy_need(checklist: &mut Vec<Value>, seen: &mut std::collections::HashSet<Str
     if p.is_empty() || seen.contains(&p) { return; }
     seen.insert(p.clone());
     checklist.push(json!({"kind": kind, "path": p, "hint": hint}));
+}
+// id con el que Cobblemon enlaza una especie: "Tapu Koko" -> "tapukoko" (igual que spId en builders.js)
+fn species_id(s: &str) -> String {
+    s.to_lowercase().chars().filter(|c| c.is_ascii_alphanumeric() || *c == '_').collect()
 }
 fn vfy_asset_path(r: &str) -> Option<String> {
     if !r.contains(':') { return None; }
@@ -344,7 +366,7 @@ fn vfy_poser_path(rel: &str) -> (String, String) {
     ("cobblemon".into(), String::new())
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn pack_verify(path: String) -> Value {
     use std::collections::{HashMap, HashSet};
     let abs = Path::new(&path);
@@ -480,10 +502,11 @@ fn pack_verify(path: String) -> Value {
 
     // species sin apariencia / sin nombre
     for (name, file) in &species {
-        if !resolver_sp.iter().any(|r| r.rsplit(':').next().unwrap_or(r) == name) {
+        let id = species_id(name);
+        if !resolver_sp.iter().map(|r| r.rsplit(':').next().unwrap_or(r)).any(|r| r == name || r == id) {
             vfy_add(&mut issues, "warn", format!("El Pokémon \"{}\" no tiene apariencia (resolver): saldrá como sustituto/invisible", name), file);
         }
-        if !lang_keys.contains(&format!("cobblemon.species.{}.name", name)) {
+        if !lang_keys.contains(&format!("cobblemon.species.{}.name", name)) && !lang_keys.contains(&format!("cobblemon.species.{}.name", id)) {
             vfy_add(&mut issues, "warn", format!("El Pokémon \"{}\" no tiene nombre en el juego (falta lang)", name), file);
         }
     }
@@ -747,6 +770,7 @@ fn pack_doctor_impl(path: String) -> Value {
     }
 
     // ---- resolvers: campos, texturas/modelos/posers, case-mismatch ----
+    let mut renombrar: HashSet<String> = HashSet::new();   // un archivo mal escrito se ofrece renombrar una sola vez
     let mut resolver_sp: HashSet<String> = HashSet::new();
     for (rel, o) in &resolvers {
         match o["species"].as_str() {
@@ -760,11 +784,21 @@ fn pack_doctor_impl(path: String) -> Value {
                 if vfy_own(t) { if let Some(p) = vfy_asset_path(t) {
                     if !has_exact(&p) {
                         if let Some(real) = lower_map.get(&p.to_lowercase()) {
-                            // existe con otro casing -> rompe en Linux
-                            let new_ref = real.strip_prefix("assets/").map(|x| x.replacen('/', ":", 1)).unwrap_or_else(|| t.to_string());
-                            dfind(&mut out, "texture-case", "referencias", "error", "Textura con mayúsculas/minúsculas que no coinciden",
-                                format!("El resolver pide «{}» pero el archivo real es «{}». Funciona en Windows pero ROMPE en servidores Linux.", t, new_ref), rel, "auto",
-                                json!({"kind":"replace-text","rel":rel,"find":format!("\"{}\"", t),"replace":format!("\"{}\"", new_ref),"label":"Corregir mayúsculas de la ruta","needsBackup":true,"preview":{"before":t,"after":new_ref}}), "");
+                            // existe con otro casing -> rompe en Linux. Minecraft SOLO admite rutas en minúsculas:
+                            // si las mayúsculas están en el archivo se renombra el archivo; la referencia se toca solo si el archivo está bien.
+                            let low = real.to_lowercase();
+                            if *real != low {
+                                if renombrar.insert(real.clone()) {
+                                    dfind(&mut out, "texture-case", "referencias", "error", "Archivo de textura con mayúsculas",
+                                        format!("El resolver pide «{}» pero el archivo se llama «{}». Minecraft no admite mayúsculas en las rutas: hay que renombrarlo.", t, real), rel, "auto",
+                                        json!({"kind":"move","rel":real,"from":real,"to":low,"label":"Renombrar la textura a minúsculas","needsBackup":true,"preview":{"before":real,"after":low}}), "");
+                                }
+                            } else {
+                                let new_ref = real.strip_prefix("assets/").map(|x| x.replacen('/', ":", 1)).unwrap_or_else(|| t.to_string());
+                                dfind(&mut out, "texture-case", "referencias", "error", "Textura con mayúsculas/minúsculas que no coinciden",
+                                    format!("El resolver pide «{}» pero el archivo real es «{}». Minecraft no admite mayúsculas en las rutas.", t, new_ref), rel, "auto",
+                                    json!({"kind":"replace-text","rel":rel,"find":format!("\"{}\"", t),"replace":format!("\"{}\"", new_ref),"label":"Corregir mayúsculas de la ruta","needsBackup":true,"preview":{"before":t,"after":new_ref}}), "");
+                            }
                         } else {
                             dfind(&mut out, "resolver-texture-missing", "referencias", "error", "Apariencia con textura que no existe",
                                 format!("Falta la textura: {} → el Pokémon se vería sin textura.", t), rel, "manual", Value::Null, "Aporta el .png en esa ruta dentro del pack.");
@@ -801,7 +835,16 @@ fn pack_doctor_impl(path: String) -> Value {
     // ---- species: campos, tipos, nombre, duplicados, dex, ids ----
     let mut name_files: HashMap<String, Vec<String>> = HashMap::new();
     let mut dex_nums: HashMap<i64, Vec<String>> = HashMap::new();
-    let species_set: HashSet<String> = species.iter().map(|(n, _, _)| n.clone()).collect();
+    // una especie se puede citar por su name, por su id limpio o por el nombre de su archivo
+    let mut species_set: HashSet<String> = HashSet::new();
+    for (n, rel, _) in &species {
+        species_set.insert(n.clone());
+        species_set.insert(species_id(n));
+        species_set.insert(rel.rsplit('/').next().unwrap_or("").trim_end_matches(".json").to_lowercase());
+    }
+    let base_species: HashSet<String> = serde_json::from_str::<Value>(DATA_JSON).ok()
+        .and_then(|d| d["species"].as_array().map(|a| a.iter().filter_map(|x| x.as_str()).map(species_id).collect()))
+        .unwrap_or_default();
     for (name, rel, o) in &species {
         name_files.entry(name.clone()).or_default().push(rel.clone());
         if let Some(n) = o["nationalPokedexNumber"].as_i64() { dex_nums.entry(n).or_default().push(rel.clone()); }
@@ -829,32 +872,34 @@ fn pack_doctor_impl(path: String) -> Value {
                 }
             } }
         }
-        // id inválido
-        if !valid_resource_id(name) {
-            dfind(&mut out, "species-bad-id", "nombres", "error", "Nombre de Pokémon con caracteres inválidos",
-                format!("«{}» tiene mayúsculas, espacios o símbolos. Los ids de Minecraft deben ser minúsculas a-z, 0-9, _-.", name), rel, "manual", Value::Null, &slugify(name));
+        // id inválido: lo que debe ser un id de Minecraft es el ARCHIVO ("name" puede llevar espacios: "Mr. Mime")
+        let id = species_id(name);
+        let stem = rel.rsplit('/').next().unwrap_or("").strip_suffix(".json").unwrap_or("");
+        if !valid_resource_id(stem) {
+            dfind(&mut out, "species-bad-id", "nombres", "error", "Archivo de Pokémon con caracteres inválidos",
+                format!("«{}» tiene mayúsculas, espacios o símbolos. Los ids de Minecraft deben ser minúsculas a-z, 0-9, _-.", stem), rel, "manual", Value::Null, &slugify(stem));
         }
         // filename vs name
-        let fname = rel.rsplit('/').next().unwrap_or("").strip_suffix(".json").unwrap_or("").to_lowercase();
+        let fname = stem.to_lowercase();
         let real_name = o["name"].as_str().unwrap_or("");
         if real_name.is_empty() && !fname.is_empty() {
             dfind(&mut out, "species-name-from-file", "nombres", "warn", "El Pokémon no tiene 'name'",
                 format!("Le falta el campo name; se usaría el del archivo: «{}».", fname), rel, "confirmar",
                 json!({"kind":"merge-json","rel":rel,"key":"name","value":fname,"label":format!("Poner name = «{}»", fname),"needsBackup":true,"preview":{"before":Value::Null,"after":format!("name: \"{}\"", fname)}}), "");
-        } else if !real_name.is_empty() && real_name.to_lowercase() != fname && !fname.is_empty() {
+        } else if !real_name.is_empty() && species_id(real_name) != species_id(&fname) && !fname.is_empty() {
             dfind(&mut out, "species-filename-mismatch", "nombres", "warn", "El nombre del archivo no coincide con el id del Pokémon",
                 format!("Archivo «{}» pero name «{}». Los resolvers/spawns ligan por name.", fname, real_name), rel, "manual", Value::Null, "");
         }
         // sin resolver
-        if !resolver_sp.iter().any(|r| r == name) {
+        if !resolver_sp.iter().any(|r| r == name || *r == id) {
             dfind(&mut out, "species-no-resolver", "referencias", "warn", "Pokémon sin apariencia (resolver)",
                 format!("«{}» no tiene resolver: saldrá como sustituto/invisible.", name), rel, "manual", Value::Null, "Crea su archivo de apariencia (resolver).");
         }
         // sin lang name
-        if !lang_keys.contains(&format!("cobblemon.species.{}.name", name)) {
+        if !lang_keys.contains(&format!("cobblemon.species.{}.name", name)) && !lang_keys.contains(&format!("cobblemon.species.{}.name", id)) {
             let ns = ns_of(rel);
             let lang_rel = lang_files.get(&ns).cloned().unwrap_or_else(|| format!("assets/{}/lang/en_us.json", ns));
-            let key = format!("cobblemon.species.{}.name", name);
+            let key = format!("cobblemon.species.{}.name", id);
             let val = title_case(name);
             let prev = format!("{} = \"{}\"", key, val);
             dfind(&mut out, "species-no-lang", "lang", "warn", "Pokémon sin nombre en el juego (falta texto)",
@@ -864,10 +909,11 @@ fn pack_doctor_impl(path: String) -> Value {
         // evoluciones
         for ev in o["evolutions"].as_array().unwrap_or(&empty) {
             if let Some(res) = ev["result"].as_str() {
-                let base = res.split(|c| c == ' ' || c == ':').filter(|s| !s.is_empty()).next().unwrap_or("");
+                // "mypack:foo aspecto=x" -> especie = primera palabra; "foo" sin prefijo vale si es de Cobblemon base
+                let base = res.split_whitespace().next().unwrap_or("");
                 let token = base.rsplit(':').next().unwrap_or(base).to_lowercase();
-                let own = res.contains(':') && vfy_own(res);
-                if !token.is_empty() && (own || !res.contains(':')) && !species_set.contains(&token) {
+                let propio = if base.contains(':') { vfy_own(base) } else { !base_species.contains(&species_id(&token)) };
+                if !token.is_empty() && propio && !species_set.contains(&token) {
                     dfind(&mut out, "evo-result-missing", "referencias", "warn", "Una evolución lleva a un Pokémon que no existe en el pack",
                         format!("La evolución apunta a «{}», que no está definido aquí.", res), rel, "manual", Value::Null, "Si es de Cobblemon base, usa el prefijo cobblemon:.");
                 }
@@ -995,26 +1041,74 @@ fn doctor_ts() -> String {
     use std::time::{SystemTime, UNIX_EPOCH};
     format!("{}", SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0))
 }
-// copia el original a _backup_doctor/<ts>/<rel> antes de tocarlo; devuelve si respaldó (false = el archivo no existía)
-fn doctor_backup(abs: &Path, bdir: &Path, rel: &str) -> Result<bool, String> {
-    let src = doctor_safe_path(abs, rel).ok_or_else(|| "ruta".to_string())?;
-    if !src.is_file() { return Ok(false); }
+// "a/Foo.png" y "a/foo.png" son EL MISMO archivo en Windows: copiar+borrar lo destruiría, hay que renombrar
+fn solo_mayusculas(a: &str, b: &str) -> bool { a != b && a.to_lowercase() == b.to_lowercase() }
+// renombra cambiando solo mayúsculas/minúsculas, carpeta a carpeta (rename solo cambia el último tramo)
+fn rename_case(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    let (a, b): (Vec<&str>, Vec<&str>) = (from.split('/').collect(), to.split('/').collect());
+    if a.len() != b.len() { return Err("ruta".into()); }
+    let mut cur = root.to_path_buf();
+    for (x, y) in a.iter().zip(b.iter()) {
+        if x != y { fs::rename(cur.join(x), cur.join(y)).map_err(|e| e.to_string())?; }
+        cur = cur.join(y);
+    }
+    Ok(())
+}
+// mueve un archivo dentro del pack (también si solo cambian las mayúsculas)
+fn mover(root: &Path, from: &str, to: &str) -> Result<(), String> {
+    let src = doctor_safe_path(root, from).ok_or_else(|| "ruta".to_string())?;
+    let dst = doctor_safe_path(root, to).ok_or_else(|| "ruta".to_string())?;
+    if !src.is_file() { return Err(format!("no encontrado: {}", from)); }
+    if solo_mayusculas(from, to) { return rename_case(root, from, to); }
+    if dst.exists() { return Err(format!("el destino ya existe: {}", to)); }
     let data = fs::read(&src).map_err(|e| e.to_string())?;
-    write_atomic(&bdir.join(rel.replace('\\', "/")), &data).map_err(|e| e.to_string())?;
-    Ok(true)
+    write_atomic(&dst, &data).map_err(|e| e.to_string())?;
+    fs::remove_file(&src).map_err(|e| e.to_string())
+}
+// carpeta de backup ÚNICA: create_dir (no create_dir_all) falla con AlreadyExists → nunca pisa un manifest previo
+fn doctor_new_backup_dir(abs: &Path) -> Result<(String, PathBuf), String> {
+    let parent = abs.join("_backup_doctor");
+    fs::create_dir_all(&parent).map_err(|e| format!("no se pudo crear backup: {}", e))?;
+    let base = doctor_ts();
+    for n in 0..=9999u32 {
+        let cand = if n == 0 { base.clone() } else { format!("{}_{}", base, n) };
+        let dir = parent.join(&cand);
+        match fs::create_dir(&dir) {
+            Ok(_) => return Ok((cand, dir)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
+            Err(e) => return Err(format!("no se pudo crear backup: {}", e)),
+        }
+    }
+    Err("no se pudo crear carpeta de backup única".into())
+}
+type Tocados = std::collections::HashMap<String, bool>;   // rel (en minúsculas) -> ¿existía antes del lote?
+// copia el original a _backup_doctor/<ts>/<rel> antes de tocarlo; devuelve si respaldó (false = el archivo no existía).
+// Solo cuenta la PRIMERA vez de cada archivo en el lote: las siguientes ya verían la versión modificada y pisarían el original.
+fn doctor_backup(abs: &Path, bdir: &Path, rel: &str, tocados: &mut Tocados) -> Result<bool, String> {
+    let rel = rel.replace('\\', "/");
+    let key = rel.to_lowercase();
+    if let Some(b) = tocados.get(&key) { return Ok(*b); }
+    let src = doctor_safe_path(abs, &rel).ok_or_else(|| "ruta".to_string())?;
+    let existia = src.is_file();
+    if existia {
+        let data = fs::read(&src).map_err(|e| e.to_string())?;
+        write_atomic(&bdir.join(&rel), &data).map_err(|e| format!("no se pudo guardar la copia: {}", e))?;
+    }
+    tocados.insert(key, existia);
+    Ok(existia)
 }
 // aplica UN arreglo como transformación sobre el estado ACTUAL del disco (a prueba de colisiones en lote) y devuelve su entrada de manifest
-fn doctor_apply_one(abs: &Path, bdir: &Path, fx: &DoctorFix) -> Result<Value, String> {
+fn doctor_apply_one(abs: &Path, bdir: &Path, fx: &DoctorFix, tocados: &mut Tocados) -> Result<Value, String> {
     match fx.kind.as_str() {
         "create" | "write" => {
             let full = doctor_safe_path(abs, &fx.rel).ok_or_else(|| "ruta".to_string())?;
-            let backed = doctor_backup(abs, bdir, &fx.rel)?;   // respalda aunque sea "create" si el destino ya existía
+            let backed = doctor_backup(abs, bdir, &fx.rel, tocados)?;   // respalda aunque sea "create" si el destino ya existía
             write_atomic(&full, fx.content.as_bytes()).map_err(|e| e.to_string())?;
             Ok(json!({"id": fx.id, "rel": fx.rel, "backed": backed}))
         }
         "strip-bom" => {
             let full = doctor_safe_path(abs, &fx.rel).ok_or_else(|| "ruta".to_string())?;
-            let backed = doctor_backup(abs, bdir, &fx.rel)?;
+            let backed = doctor_backup(abs, bdir, &fx.rel, tocados)?;
             let bytes = fs::read(&full).map_err(|e| e.to_string())?;
             let body = if bytes.starts_with(&[0xEF, 0xBB, 0xBF]) { &bytes[3..] } else { &bytes[..] };
             write_atomic(&full, body).map_err(|e| e.to_string())?;
@@ -1022,19 +1116,18 @@ fn doctor_apply_one(abs: &Path, bdir: &Path, fx: &DoctorFix) -> Result<Value, St
         }
         "replace-text" => {
             let full = doctor_safe_path(abs, &fx.rel).ok_or_else(|| "ruta".to_string())?;
-            let backed = doctor_backup(abs, bdir, &fx.rel)?;
+            let backed = doctor_backup(abs, bdir, &fx.rel, tocados)?;
             let s = fs::read_to_string(&full).map_err(|e| e.to_string())?;
+            if fx.find.is_empty() || !s.contains(&fx.find) { return Err(format!("no encontré {} en el archivo", fx.find)); }
             let n = s.replacen(&fx.find, &fx.replace, 1);   // re-leído del disco actual: si otro fix ya tocó el fichero, se aplica encima
             write_atomic(&full, n.as_bytes()).map_err(|e| e.to_string())?;
             Ok(json!({"id": fx.id, "rel": fx.rel, "backed": backed}))
         }
         "merge-json" => {
             let full = doctor_safe_path(abs, &fx.rel).ok_or_else(|| "ruta".to_string())?;
-            let backed = doctor_backup(abs, bdir, &fx.rel)?;
-            let mut o = fs::read_to_string(&full).ok()
-                .and_then(|s| parse_lenient(s.strip_prefix('\u{feff}').unwrap_or(&s)).ok())
-                .unwrap_or_else(|| json!({}));   // lee el estado ACTUAL tolerando comentarios (acumula claves entre fixes del mismo lang)
-            if !o.is_object() { o = json!({}); }
+            let backed = doctor_backup(abs, bdir, &fx.rel, tocados)?;
+            // lee el estado ACTUAL (acumula claves entre fixes del mismo lang); si existe pero no se entiende, NO se toca
+            let mut o = Value::Object(read_json_object(&full)?);
             if let Some(m) = o.as_object_mut() { m.insert(fx.key.clone(), json!(fx.value)); }
             let txt = serde_json::to_string_pretty(&o).map_err(|e| e.to_string())? + "\n";
             write_atomic(&full, txt.as_bytes()).map_err(|e| e.to_string())?;
@@ -1042,21 +1135,22 @@ fn doctor_apply_one(abs: &Path, bdir: &Path, fx: &DoctorFix) -> Result<Value, St
         }
         "delete" => {
             let full = doctor_safe_path(abs, &fx.rel).ok_or_else(|| "ruta".to_string())?;
-            let backed = doctor_backup(abs, bdir, &fx.rel)?;
+            let backed = doctor_backup(abs, bdir, &fx.rel, tocados)?;
             if full.exists() { fs::remove_file(&full).map_err(|e| e.to_string())?; }
             Ok(json!({"id": fx.id, "rel": fx.rel, "backed": backed}))
         }
         "move" => {
-            let src = doctor_safe_path(abs, &fx.from).ok_or_else(|| "ruta".to_string())?;
-            let dst = doctor_safe_path(abs, &fx.to).ok_or_else(|| "ruta".to_string())?;
-            let backed = doctor_backup(abs, bdir, &fx.from)?;
-            let data = fs::read(&src).map_err(|e| e.to_string())?;
-            write_atomic(&dst, &data).map_err(|e| e.to_string())?;
-            fs::remove_file(&src).map_err(|e| e.to_string())?;
+            let backed = doctor_backup(abs, bdir, &fx.from, tocados)?;
+            mover(abs, &fx.from, &fx.to)?;
             Ok(json!({"id": fx.id, "action": "move", "from": fx.from, "to": fx.to, "backed": backed}))
         }
         other => Err(format!("acción desconocida: {}", other)),
     }
+}
+
+fn doctor_write_manifest(bdir: &Path, ts: &str, kind: &str, fixes: &[Value]) -> Result<(), String> {
+    let txt = serde_json::to_string_pretty(&json!({"timestamp": ts, "kind": kind, "fixes": fixes})).map_err(|e| e.to_string())?;
+    write_atomic(&bdir.join("manifest.json"), txt.as_bytes()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -1073,39 +1167,31 @@ fn doctor_apply_fixes_impl(path: String, fixes: Vec<DoctorFix>) -> Value {
                 if doctor_safe_path(abs, &fx.rel).is_none() { return json!({"ok": false, "error": format!("ruta inválida: {}", fx.rel)}); },
             "move" => {
                 if doctor_safe_path(abs, &fx.from).is_none() || doctor_safe_path(abs, &fx.to).is_none() { return json!({"ok": false, "error": "ruta inválida"}); }
-                if doctor_safe_path(abs, &fx.to).map(|p| p.exists()).unwrap_or(true) { return json!({"ok": false, "error": format!("el destino ya existe: {}", fx.to)}); }
+                if !solo_mayusculas(&fx.from, &fx.to) && doctor_safe_path(abs, &fx.to).map(|p| p.exists()).unwrap_or(true) { return json!({"ok": false, "error": format!("el destino ya existe: {}", fx.to)}); }
             }
             other => return json!({"ok": false, "error": format!("acción desconocida: {}", other)}),
         }
     }
-    // carpeta de backup ÚNICA: create_dir (no create_dir_all) falla con AlreadyExists → nunca pisa un manifest previo
-    let parent = abs.join("_backup_doctor");
-    if let Err(e) = fs::create_dir_all(&parent) { return json!({"ok": false, "error": format!("no se pudo crear backup: {}", e)}); }
-    let base = doctor_ts();
-    let mut n = 0u32;
-    let (ts, bdir) = loop {
-        let cand = if n == 0 { base.clone() } else { format!("{}_{}", base, n) };
-        let dir = parent.join(&cand);
-        match fs::create_dir(&dir) {
-            Ok(_) => break (cand, dir),
-            Err(ref e) if e.kind() == std::io::ErrorKind::AlreadyExists => { n += 1; if n > 9999 { return json!({"ok": false, "error": "no se pudo crear carpeta de backup única"}); } }
-            Err(e) => return json!({"ok": false, "error": format!("no se pudo crear backup: {}", e)}),
-        }
-    };
+    let _g = pack_lock();
+    let (ts, bdir) = match doctor_new_backup_dir(abs) { Ok(x) => x, Err(e) => return json!({"ok": false, "error": e}) };
+    let mut tocados: Tocados = Default::default();
     let mut manifest: Vec<Value> = Vec::new();
     let mut failed: Vec<Value> = Vec::new();
     let mut applied = 0;
     for fx in &fixes {
-        match doctor_apply_one(abs, &bdir, fx) {
+        match doctor_apply_one(abs, &bdir, fx, &mut tocados) {
             Ok(entry) => { manifest.push(entry); applied += 1; }
             Err(e) => failed.push(json!({"id": fx.id, "error": e})),
         }
     }
-    let _ = write_atomic(&bdir.join("manifest.json"), serde_json::to_string_pretty(&json!({"timestamp": ts, "fixes": manifest})).unwrap_or_default().as_bytes());
+    if manifest.is_empty() { let _ = fs::remove_dir_all(&bdir); }   // no se cambió nada: sin copia vacía en la lista
+    else if let Err(e) = doctor_write_manifest(&bdir, &ts, "fix", &manifest) {
+        failed.push(json!({"id": "manifest", "error": format!("no se pudo guardar el registro para deshacer: {}", e)}));
+    }
     json!({"ok": failed.is_empty(), "timestamp": ts, "applied": applied, "failed": failed, "backupDir": format!("_backup_doctor/{}", ts)})
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn doctor_list_backups(path: String) -> Value {
     let abs = Path::new(&path);
     let dir = abs.join("_backup_doctor");
@@ -1113,11 +1199,14 @@ fn doctor_list_backups(path: String) -> Value {
     if dir.exists() { for e in fs::read_dir(&dir).into_iter().flatten().filter_map(|x| x.ok()) {
         if !e.path().is_dir() { continue; }
         let man = e.path().join("manifest.json");
-        let (ts, count) = match fs::read_to_string(&man).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
-            Some(m) => (m["timestamp"].as_str().unwrap_or("").to_string(), m["fixes"].as_array().map(|a| a.len()).unwrap_or(0)),
-            None => (e.file_name().to_string_lossy().to_string(), 0),
-        };
-        list.push(json!({"timestamp": ts, "count": count, "dir": e.file_name().to_string_lossy()}));
+        // el id es el nombre de la carpeta (lo que usa restaurar), no lo que diga el manifest
+        let m = match fs::read_to_string(&man).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) { Some(m) => m, None => continue };
+        let mut files: Vec<String> = Vec::new();
+        for fx in m["fixes"].as_array().into_iter().flatten() {
+            if let Some(r) = fx["rel"].as_str().or_else(|| fx["to"].as_str()) { if !files.iter().any(|x| x == r) { files.push(r.to_string()); } }
+        }
+        let count = m["fixes"].as_array().map(|a| a.len()).unwrap_or(0);
+        list.push(json!({"timestamp": e.file_name().to_string_lossy(), "count": count, "files": files, "kind": m["kind"].as_str().unwrap_or("fix")}));
     } }
     list.sort_by(|a, b| b["timestamp"].as_str().unwrap_or("").cmp(a["timestamp"].as_str().unwrap_or("")));
     json!({"backups": list})
@@ -1134,31 +1223,48 @@ fn doctor_restore_backup_impl(path: String, timestamp: String) -> Value {
     let man = match fs::read_to_string(bdir.join("manifest.json")).ok().and_then(|s| serde_json::from_str::<Value>(&s).ok()) {
         Some(m) => m, None => return json!({"ok": false, "error": "copia no encontrada"}),
     };
-    let mut restored = 0;
-    for fx in man["fixes"].as_array().cloned().unwrap_or_default() {
-        let ok: Option<()> = (|| {
-            if fx["action"].as_str() == Some("move") {
-                let from = doctor_safe_path(abs, fx["from"].as_str()?)?;
-                let to = doctor_safe_path(abs, fx["to"].as_str()?)?;
-                if to.exists() { let d = fs::read(&to).ok()?; write_atomic(&from, &d).ok()?; fs::remove_file(&to).ok()?; }
-            } else {
-                let rel = fx["rel"].as_str()?;
-                let dst = doctor_safe_path(abs, rel)?;
-                if fx["backed"].as_bool().unwrap_or(false) {
-                    let backup = bdir.join(rel.replace('\\', "/"));   // había original: lo reponemos
-                    if backup.is_file() { let d = fs::read(&backup).ok()?; write_atomic(&dst, &d).ok()?; }
-                } else if dst.exists() {
-                    fs::remove_file(&dst).ok()?;   // lo habíamos creado de cero: lo quitamos
-                }
+    // antes de restaurar se guarda el estado ACTUAL en otra copia: deshacer también se puede deshacer
+    let _g = pack_lock();
+    let (ts, nueva) = match doctor_new_backup_dir(abs) { Ok(x) => x, Err(e) => return json!({"ok": false, "error": e}) };
+    let mut tocados: Tocados = Default::default();
+    let mut manifest: Vec<Value> = Vec::new();
+    let mut failed: Vec<Value> = Vec::new();
+    let mut vistos: std::collections::HashSet<String> = Default::default();
+    let fixes = man["fixes"].as_array().cloned().unwrap_or_default();
+    let es_move = |fx: &Value| fx["action"].as_str() == Some("move");
+    for fx in fixes.iter().filter(|fx| !es_move(fx)) {
+        let rel = match fx["rel"].as_str() { Some(r) => r.replace('\\', "/"), None => continue };
+        if !vistos.insert(rel.to_lowercase()) { continue; }   // manda el primer registro: es el que vio el archivo original
+        let r = (|| -> Result<bool, String> {
+            let dst = doctor_safe_path(abs, &rel).ok_or_else(|| "ruta inválida".to_string())?;
+            let habia = fx["backed"].as_bool().unwrap_or(false);
+            let original = if habia { Some(fs::read(bdir.join(&rel)).map_err(|e| format!("no se pudo leer la copia: {}", e))?) } else { None };
+            let backed = doctor_backup(abs, &nueva, &rel, &mut tocados)?;
+            match original {
+                Some(d) => write_atomic(&dst, &d).map_err(|e| e.to_string())?,   // había original: lo reponemos
+                None => if dst.exists() { fs::remove_file(&dst).map_err(|e| e.to_string())? },   // lo habíamos creado de cero: lo quitamos
             }
-            Some(())
+            Ok(backed)
         })();
-        if ok.is_some() { restored += 1; }
+        match r {
+            Ok(backed) => manifest.push(json!({"id": "restore", "rel": rel, "backed": backed})),
+            Err(e) => failed.push(json!({"rel": rel, "error": e})),
+        }
     }
-    json!({"ok": true, "restored": restored})
+    for fx in fixes.iter().rev().filter(|fx| es_move(fx)) {   // los movimientos, en orden inverso
+        let (from, to) = (fx["from"].as_str().unwrap_or(""), fx["to"].as_str().unwrap_or(""));
+        match mover(abs, to, from) {
+            Ok(_) => manifest.push(json!({"id": "restore", "action": "move", "from": to, "to": from, "backed": false})),
+            Err(e) => failed.push(json!({"rel": to, "error": e})),
+        }
+    }
+    let restored = manifest.len();
+    if manifest.is_empty() { let _ = fs::remove_dir_all(&nueva); }
+    else if let Err(e) = doctor_write_manifest(&nueva, &ts, "restore", &manifest) { failed.push(json!({"rel": "_backup_doctor", "error": e})); }
+    json!({"ok": failed.is_empty(), "restored": restored, "failed": failed})
 }
 
-#[tauri::command]
+#[tauri::command(async)]
 fn list_models() -> Value {
     let idx = index();
     let empty = vec![];
@@ -1171,7 +1277,8 @@ fn list_models() -> Value {
 }
 
 #[tauri::command]
-fn get_model(geo: String) -> Result<Value, String> {
+async fn get_model(geo: String) -> Result<Value, String> { en_hilo(move || get_model_impl(geo)).await? }
+fn get_model_impl(geo: String) -> Result<Value, String> {
     let geo_bytes = get_asset(&geo)?;
     let geo_json: Value = serde_json::from_slice(&geo_bytes).map_err(|e| e.to_string())?;
     let idx = index();
@@ -1198,20 +1305,87 @@ fn get_model(geo: String) -> Result<Value, String> {
         "name": name, "variants": variants, "animation": animation, "geoRel": geo}))
 }
 
+// objeto JSON de un archivo del pack (tolera BOM, comentarios y comas finales). No existe o está vacío -> {}.
+// Si existe y no se entiende -> error, para que nadie lo sustituya por uno casi vacío.
+fn read_json_object(p: &Path) -> Result<serde_json::Map<String, Value>, String> {
+    if !p.exists() { return Ok(Default::default()); }
+    let bytes = fs::read(p).map_err(|e| e.to_string())?;
+    let s = std::str::from_utf8(&bytes).map_err(|_| "el archivo que ya existe no está en UTF-8; no lo he tocado".to_string())?;
+    let s = s.strip_prefix('\u{feff}').unwrap_or(s);
+    if s.trim().is_empty() { return Ok(Default::default()); }
+    match parse_lenient(s) {
+        Ok(Value::Object(m)) => Ok(m),
+        Ok(_) => Err("el archivo que ya existe no es un objeto JSON; no lo he tocado".into()),
+        Err(e) => Err(format!("el archivo que ya existe tiene errores de JSON y no lo he tocado: {}", e)),
+    }
+}
+// igualdad de contenido (5 y 5.0 son el mismo número: JS no los distingue al guardar)
+fn json_igual(a: &Value, b: &Value) -> bool {
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => x == y || x.as_f64() == y.as_f64(),
+        (Value::Array(x), Value::Array(y)) => x.len() == y.len() && x.iter().zip(y.iter()).all(|(i, j)| json_igual(i, j)),
+        (Value::Object(x), Value::Object(y)) => x.len() == y.len() && x.iter().all(|(k, v)| y.get(k).map_or(false, |w| json_igual(v, w))),
+        _ => a == b,
+    }
+}
+// añade a la lista lo que no esté ya; si el "id" lo usa OTRO elemento distinto, pasa a id-2, id-3...
+fn merge_list(prev: &mut Vec<Value>, nuevos: &[Value]) {
+    for item in nuevos {
+        if prev.iter().any(|p| json_igual(p, item)) { continue; }
+        let mut it = item.clone();
+        let base = it.get("id").and_then(|v| v.as_str()).map(|x| x.to_string());
+        let mut repetido = false;
+        if let Some(base) = base {
+            let mut id = base.clone();
+            let mut n = 1u32;
+            while let Some(otro) = prev.iter().find(|p| p.get("id").and_then(|v| v.as_str()) == Some(id.as_str())) {
+                if json_igual(otro, &it) { repetido = true; break; }   // ya se añadió antes con id-N
+                n += 1;
+                id = format!("{}-{}", base, n);
+                if let Some(o) = it.as_object_mut() { o.insert("id".into(), json!(id)); }
+            }
+        }
+        if !repetido { prev.push(it); }
+    }
+}
+fn merge_into(prev: &mut serde_json::Map<String, Value>, nuevo: &Value, listas: &[String]) -> Result<(), String> {
+    let o = nuevo.as_object().ok_or_else(|| "el contenido a fusionar no es un objeto".to_string())?;
+    for (k, v) in o {
+        if let (true, Value::Array(add)) = (listas.contains(k), v) {
+            match prev.entry(k.clone()).or_insert_with(|| json!([])) {
+                Value::Array(a) => merge_list(a, add),
+                _ => return Err(format!("«{}» del archivo que ya existe no es una lista; no lo he tocado", k)),
+            }
+        } else { prev.insert(k.clone(), v.clone()); }
+    }
+    Ok(())
+}
+
+// cuáles de estos archivos ya existen en el pack (para avisar antes de sobrescribir)
+#[tauri::command(async)]
+fn paths_exist(root: String, rels: Vec<String>) -> Vec<String> {
+    let root_p = Path::new(&root);
+    rels.into_iter().filter(|r| doctor_safe_path(root_p, r).map_or(false, |p| p.exists())).collect()
+}
+
 #[tauri::command]
-fn write_pack(root: String, files: Vec<FileSpec>, raw_files: Vec<RawFile>, overwrite: bool) -> Result<Value, String> {
+async fn write_pack(root: String, files: Vec<FileSpec>, raw_files: Vec<RawFile>, overwrite: bool) -> Result<Value, String> {
+    en_hilo(move || write_pack_impl(root, files, raw_files, overwrite)).await?
+}
+fn write_pack_impl(root: String, files: Vec<FileSpec>, raw_files: Vec<RawFile>, overwrite: bool) -> Result<Value, String> {
+    let _g = pack_lock();
     let root_p = Path::new(&root);
     fs::create_dir_all(root_p).map_err(|e| e.to_string())?;
     let mut results: Vec<WriteItem> = Vec::new();
     for f in files {
-        if f.rel.contains("..") { results.push(WriteItem { rel: f.rel, status: "error".into(), error: Some("ruta inválida".into()) }); continue; }
-        let full = root_p.join(f.rel.replace('\\', "/"));
+        let full = match doctor_safe_path(root_p, &f.rel) {
+            Some(p) => p,
+            None => { results.push(WriteItem { rel: f.rel, status: "error".into(), error: Some("ruta inválida".into()) }); continue; }
+        };
         let r = (|| -> Result<String, String> {
-            if let Some(p) = full.parent() { fs::create_dir_all(p).map_err(|e| e.to_string())?; }
             if f.merge && full.exists() {
-                let prev: Value = fs::read_to_string(&full).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_else(|| json!({}));
-                let mut merged = prev.as_object().cloned().unwrap_or_default();
-                if let Some(o) = f.obj.as_object() { for (k, v) in o { merged.insert(k.clone(), v.clone()); } }
+                let mut merged = read_json_object(&full)?;
+                merge_into(&mut merged, &f.obj, &f.merge_lists)?;
                 let data = serde_json::to_string_pretty(&Value::Object(merged)).map_err(|e| e.to_string())? + "\n";
                 write_atomic(&full, data.as_bytes()).map_err(|e| e.to_string())?;
                 return Ok("merged".into());
@@ -1232,7 +1406,6 @@ fn write_pack(root: String, files: Vec<FileSpec>, raw_files: Vec<RawFile>, overw
         }
         let full = root_p.join(rf.rel.replace('\\', "/"));
         let r = (|| -> Result<String, String> {
-            if let Some(p) = full.parent() { fs::create_dir_all(p).map_err(|e| e.to_string())?; }
             if full.exists() && !overwrite { return Ok("skipped".into()); }
             if let Some(b) = &rf.base64 {
                 let raw = b.rsplit(',').next().unwrap_or(b);
@@ -1252,7 +1425,10 @@ fn write_pack(root: String, files: Vec<FileSpec>, raw_files: Vec<RawFile>, overw
 }
 
 #[tauri::command]
-fn build_zips(root: String, name: Option<String>, datapack_format: Option<i64>, resource_format: Option<i64>, desc: Option<String>) -> Result<Value, String> {
+async fn build_zips(root: String, name: Option<String>, datapack_format: Option<i64>, resource_format: Option<i64>, desc: Option<String>) -> Result<Value, String> {
+    en_hilo(move || build_zips_impl(root, name, datapack_format, resource_format, desc)).await?
+}
+fn build_zips_impl(root: String, name: Option<String>, datapack_format: Option<i64>, resource_format: Option<i64>, desc: Option<String>) -> Result<Value, String> {
     let root_p = Path::new(&root);
     if !root_p.exists() { return Err(format!("No existe la carpeta del pack: {}", root)); }
     let name = name.filter(|s| !s.is_empty()).unwrap_or_else(|| root_p.file_name().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| "pack".into()));
@@ -1260,26 +1436,11 @@ fn build_zips(root: String, name: Option<String>, datapack_format: Option<i64>, 
     let mut out = Vec::new();
     let specs = [("data", "_datapack.zip", datapack_format.unwrap_or(48), "datapack"), ("assets", "_resourcepack.zip", resource_format.unwrap_or(34), "resourcepack")];
     for (sub, suffix, fmt, kind) in specs {
-        let dir = root_p.join(sub);
-        if !dir.exists() { continue; }
+        if !root_p.join(sub).exists() { continue; }
         let zip_path = parent.join(format!("{}{}", name, suffix));
-        let file = fs::File::create(&zip_path).map_err(|e| e.to_string())?;
-        let mut zw = zip::ZipWriter::new(file);
-        let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        let mut count = 0u32;
-        for entry in walkdir::WalkDir::new(&dir).into_iter().filter_map(|e| e.ok()) {
-            if !entry.file_type().is_file() { continue; }
-            let rel = entry.path().strip_prefix(root_p).unwrap_or(entry.path()).to_string_lossy().replace('\\', "/");
-            zw.start_file(rel, opts).map_err(|e| e.to_string())?;
-            let data = fs::read(entry.path()).map_err(|e| e.to_string())?;
-            zw.write_all(&data).map_err(|e| e.to_string())?;
-            count += 1;
-        }
-        zw.start_file("pack.mcmeta", opts).map_err(|e| e.to_string())?;
-        zw.write_all(pack_mcmeta(fmt, desc.as_deref().unwrap_or("Cobblemon pack")).as_bytes()).map_err(|e| e.to_string())?;
-        zw.finish().map_err(|e| e.to_string())?;
-        let size_kb = fs::metadata(&zip_path).map(|m| m.len()).unwrap_or(0) / 1024;
-        out.push(json!({"kind": kind, "file": zip_path.to_string_lossy(), "sizeKB": size_kb, "files": count}));
+        let files = collect_pack_files(root_p, Some(sub));
+        let (_, size) = zip_to(&zip_path, &files, Some(pack_mcmeta(fmt, desc.as_deref().unwrap_or("Cobblemon pack")).into_bytes()))?;
+        out.push(json!({"kind": kind, "file": zip_path.to_string_lossy(), "sizeKB": size / 1024, "files": files.len()}));
     }
     Ok(json!(out))
 }
@@ -1294,22 +1455,38 @@ fn collect_pack_files(root: &Path, sub: Option<&str>) -> Vec<(String, PathBuf)> 
         if let Ok(r) = e.path().strip_prefix(root) {
             let rel = r.to_string_lossy().replace('\\', "/");
             if rel.starts_with("_backup_doctor/") || rel.contains("/_backup_doctor/") || rel.ends_with(".cs_tmp") { continue; }   // no incluir backups del Doctor ni temporales
+            if !rel.contains('/') && rel.to_lowercase().ends_with(".zip") { continue; }   // ni exportaciones anteriores guardadas en la raíz del pack
             v.push((rel, e.path().to_path_buf()));
         }
     }
     v
 }
-// escribe los archivos en un .zip; si no hay pack.mcmeta entre ellos, usa el de respaldo (real o generado)
+// escribe los archivos en un .zip; si no hay pack.mcmeta entre ellos, usa el de respaldo (real o generado).
+// Se escribe en un temporal y se renombra al acabar: si algo falla, el .zip anterior sigue intacto.
 fn zip_to(zip_path: &Path, files: &[(String, PathBuf)], mcmeta_fallback: Option<Vec<u8>>) -> Result<(u32, u64), String> {
-    let file = fs::File::create(zip_path).map_err(|e| e.to_string())?;
+    let mut tmp_os = zip_path.as_os_str().to_owned();
+    tmp_os.push(".cs_tmp");
+    let tmp = PathBuf::from(tmp_os);
+    let r = zip_write(&tmp, zip_path, files, mcmeta_fallback)
+        .and_then(|count| fs::rename(&tmp, zip_path).map(|_| count).map_err(|e| format!("no se pudo reemplazar {} (¿está abierto en otro programa?): {}", zip_path.display(), e)));
+    match r {
+        Ok(count) => Ok((count, fs::metadata(zip_path).map(|m| m.len()).unwrap_or(0))),
+        Err(e) => { let _ = fs::remove_file(&tmp); Err(e) }
+    }
+}
+fn zip_write(tmp: &Path, destino: &Path, files: &[(String, PathBuf)], mcmeta_fallback: Option<Vec<u8>>) -> Result<u32, String> {
+    let destino = fs::canonicalize(destino).ok();   // el .zip anterior puede estar DENTRO del pack: no se mete en el nuevo
+    let file = fs::File::create(tmp).map_err(|e| e.to_string())?;
     let mut zw = zip::ZipWriter::new(file);
     let opts = zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
     let mut count = 0u32;
     let mut has_meta = false;
     for (rel, abs) in files {
+        if destino.is_some() && rel.to_lowercase().ends_with(".zip") && fs::canonicalize(abs).ok() == destino { continue; }
         if rel == "pack.mcmeta" { has_meta = true; }
+        let data = fs::read(abs).map_err(|e| format!("{}: {}", rel, e))?;
         zw.start_file(rel.clone(), opts).map_err(|e| e.to_string())?;
-        zw.write_all(&fs::read(abs).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+        zw.write_all(&data).map_err(|e| e.to_string())?;
         count += 1;
     }
     if !has_meta { if let Some(b) = mcmeta_fallback {
@@ -1317,7 +1494,22 @@ fn zip_to(zip_path: &Path, files: &[(String, PathBuf)], mcmeta_fallback: Option<
         zw.write_all(&b).map_err(|e| e.to_string())?; count += 1;
     } }
     zw.finish().map_err(|e| e.to_string())?;
-    Ok((count, fs::metadata(zip_path).map(|m| m.len()).unwrap_or(0)))
+    Ok(count)
+}
+// pack.mcmeta real para un .zip separado: datapack (48) y resource pack (34) llevan formatos distintos en 1.21.1.
+// Solo cambia el uno por el otro; otros formatos o un supported_formats propio se respetan.
+fn mcmeta_para(real: &[u8], fmt: i64) -> Vec<u8> {
+    let parsed = std::str::from_utf8(real).ok().and_then(|s| parse_lenient(s.strip_prefix('\u{feff}').unwrap_or(s)).ok());
+    if let Some(mut o) = parsed {
+        if let Some(p) = o.get_mut("pack").and_then(|p| p.as_object_mut()) {
+            let actual = p.get("pack_format").and_then(|v| v.as_i64());
+            if matches!(actual, Some(34) | Some(48)) && actual != Some(fmt) && !p.contains_key("supported_formats") {
+                p.insert("pack_format".into(), json!(fmt));
+                if let Ok(t) = serde_json::to_string_pretty(&o) { return (t + "\n").into_bytes(); }
+            }
+        }
+    }
+    real.to_vec()
 }
 
 #[tauri::command]
@@ -1350,7 +1542,7 @@ async fn export_pack_split(app: tauri::AppHandle, path: String) -> Result<Value,
         for (sub, suffix, fmt, kind) in [("data", "_datapack.zip", 48i64, "datapack"), ("assets", "_resourcepack.zip", 34i64, "resourcepack")] {
             if !root.join(sub).exists() { continue; }
             let files = collect_pack_files(&root, Some(sub));
-            let meta = real_meta.clone().unwrap_or_else(|| pack_mcmeta(fmt, &name).into_bytes());
+            let meta = real_meta.as_deref().map(|m| mcmeta_para(m, fmt)).unwrap_or_else(|| pack_mcmeta(fmt, &name).into_bytes());
             let zip_path = dest_dir.join(format!("{}{}", name, suffix));
             let (count, size) = zip_to(&zip_path, &files, Some(meta))?;
             zips.push(json!({"kind": kind, "file": zip_path.to_string_lossy(), "files": count, "sizeKB": size / 1024}));
@@ -1360,13 +1552,15 @@ async fn export_pack_split(app: tauri::AppHandle, path: String) -> Result<Value,
     }).await.map_err(|e| e.to_string())?
 }
 
-#[tauri::command]
-fn open_folder(path: String) {
-    let _ = std::process::Command::new("explorer").arg(path).spawn();
+#[tauri::command(async)]
+fn open_folder(path: String) -> Result<(), String> {
+    if !Path::new(&path).is_dir() { return Err(format!("La carpeta no existe: {}", path)); }   // solo carpetas: explorer ejecutaría un archivo
+    std::process::Command::new("explorer").arg(path.replace('/', "\\")).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn update_assets() -> Value {
+async fn update_assets() -> Result<Value, String> { en_hilo(update_assets_impl).await }
+fn update_assets_impl() -> Value {
     if Path::new(ASSETS_REPO).join(".git").exists() {
         match std::process::Command::new("git").args(["-C", ASSETS_REPO, "pull"]).output() {
             Ok(o) => json!({"ok": o.status.success(), "msg": String::from_utf8_lossy(&o.stdout).to_string() + &String::from_utf8_lossy(&o.stderr)}),
@@ -1378,31 +1572,49 @@ fn update_assets() -> Value {
 }
 
 // ===== AUTO-UPDATE (Tauri updater) =====
-// Comprueba GitHub Releases; si hay versión nueva la descarga e instala (NSIS, sin UAC en
-// instalación por-usuario). Errores (sin red / aún sin release) se devuelven como texto, NO rompen el arranque.
+// Dos pasos: check_update solo MIRA si hay versión nueva; install_update la descarga e instala cuando el usuario acepta.
+// ⚠️ En Windows el plugin lanza el instalador NSIS y termina el proceso (process::exit), SIN pasar por CloseRequested:
+// el aviso de "cambios sin guardar" de la ventana no salta, por eso se comprueba aquí justo antes de instalar.
+// Errores (sin red / aún sin release) se devuelven como texto, NO rompen el arranque.
 #[tauri::command]
-async fn check_and_update(app: tauri::AppHandle) -> Result<String, String> {
+async fn check_update(app: tauri::AppHandle) -> Result<String, String> {
     use tauri_plugin_updater::UpdaterExt;
     let updater = match app.updater() {
         Ok(u) => u,
         Err(e) => return Ok(format!("disabled:{e}")),
     };
     match updater.check().await {
-        Ok(Some(update)) => {
-            let ver = update.version.clone();
-            match update.download_and_install(|_chunk, _total| {}, || {}).await {
-                Ok(_) => Ok(format!("updated:{ver}")),
-                Err(e) => Ok(format!("error:{e}")),
-            }
-        }
+        Ok(Some(update)) => Ok(format!("available:{}", update.version)),
         Ok(None) => Ok("none".into()),
         Err(e) => Ok(format!("error:{e}")),
     }
 }
 
+fn has_unsaved(app: &tauri::AppHandle) -> bool { app.state::<UnsavedFlag>().0.load(Ordering::Relaxed) }
+
+// force: el usuario ya ha aceptado perder lo que no esté guardado
 #[tauri::command]
-fn restart_app(app: tauri::AppHandle) {
-    app.restart();
+async fn install_update(app: tauri::AppHandle, force: bool) -> Result<String, String> {
+    use tauri_plugin_updater::UpdaterExt;
+    if !force && has_unsaved(&app) { return Ok("unsaved".into()); }
+    let updater = match app.updater() {
+        Ok(u) => u,
+        Err(e) => return Ok(format!("disabled:{e}")),
+    };
+    let update = match updater.check().await {
+        Ok(Some(u)) => u,
+        Ok(None) => return Ok("none".into()),
+        Err(e) => return Ok(format!("error:{e}")),
+    };
+    let bytes = match update.download(|_chunk, _total| {}, || {}).await {
+        Ok(b) => b,
+        Err(e) => return Ok(format!("error:{e}")),
+    };
+    if !force && has_unsaved(&app) { return Ok("unsaved".into()); }   // ha podido editar algo durante la descarga
+    match update.install(bytes) {
+        Ok(_) => Ok("installed".into()),   // en Windows no llega: el proceso ya ha terminado y el instalador reabre la app
+        Err(e) => Ok(format!("error:{e}")),
+    }
 }
 
 // el frontend avisa si hay trabajo sin guardar (pintura, ediciones del pack, asistentes…)
@@ -1413,7 +1625,10 @@ fn set_unsaved(state: tauri::State<UnsavedFlag>, flag: bool) {
 
 // "Guardar como…": abre un diálogo nativo y escribe los bytes (base64) en la ruta elegida. Devuelve la ruta o None si se cancela.
 #[tauri::command]
-fn save_export(app: tauri::AppHandle, name: String, b64: String) -> Result<Option<String>, String> {
+async fn save_export(app: tauri::AppHandle, name: String, b64: String) -> Result<Option<String>, String> {
+    en_hilo(move || save_export_impl(app, name, b64)).await?
+}
+fn save_export_impl(app: tauri::AppHandle, name: String, b64: String) -> Result<Option<String>, String> {
     let ext = Path::new(&name).extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
     let mut dlg = app.dialog().file().set_file_name(name.clone());
     if !ext.is_empty() { dlg = dlg.add_filter(ext.to_uppercase(), &[ext.as_str()]); }
@@ -1428,6 +1643,27 @@ fn save_export(app: tauri::AppHandle, name: String, b64: String) -> Result<Optio
         }
         None => Ok(None),
     }
+}
+
+// guarda fotos/GIF en una carpeta que el usuario ha elegido (no tiene que ver con los packs): solo nombres sueltos, sin rutas
+#[tauri::command]
+async fn save_files(dir: String, files: Vec<SaveFile>) -> Result<Value, String> {
+    en_hilo(move || save_files_impl(dir, files)).await?
+}
+fn save_files_impl(dir: String, files: Vec<SaveFile>) -> Result<Value, String> {
+    let d = Path::new(&dir);
+    if !d.is_dir() { return Err(format!("La carpeta no existe: {}", dir)); }
+    let malo = |n: &str| n.trim_matches(|c: char| c == '.' || c == ' ').is_empty() || n.contains(|c: char| c.is_control() || "/\\:*?\"<>|".contains(c));
+    if let Some(f) = files.iter().find(|f| malo(&f.name)) { return Err(format!("nombre de archivo inválido: {}", f.name)); }
+    let mut saved = 0;
+    for f in &files {
+        let raw = f.base64.rsplit(',').next().unwrap_or("").trim();
+        let r = base64::engine::general_purpose::STANDARD.decode(raw).map_err(|e| e.to_string())
+            .and_then(|b| if b.is_empty() { Err("no hay datos que guardar".to_string()) } else { write_atomic(&d.join(&f.name), &b).map_err(|e| e.to_string()) });
+        if let Err(e) = r { return Err(format!("No se pudo guardar {} ({} de {} guardados): {}", f.name, saved, files.len(), e)); }
+        saved += 1;
+    }
+    Ok(json!({"saved": saved}))
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1457,10 +1693,182 @@ pub fn run() {
             pick_folder, project_create, project_open, pack_info, list_models,
             get_model, write_pack, build_zips, open_folder, update_assets,
             pack_detail, list_pack_files, read_pack_file, read_pack_image, delete_file, pack_verify, write_file,
-            check_and_update, restart_app, set_unsaved, save_export,
+            check_update, install_update, set_unsaved, save_export, save_files, paths_exist,
             pack_doctor, doctor_apply_fixes, doctor_list_backups, doctor_restore_backup,
             export_pack_combined, export_pack_split
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // pack temporal que se borra solo
+    struct Pack(PathBuf);
+    impl Drop for Pack { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+    impl Pack {
+        fn new() -> Pack {
+            let d = std::env::temp_dir().join(format!("cs_test_{}_{}", std::process::id(), TMP_N.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir_all(&d).unwrap();
+            Pack(d)
+        }
+        fn root(&self) -> String { self.0.to_string_lossy().to_string() }
+        fn put(&self, rel: &str, t: &str) { write_atomic(&self.0.join(rel), t.as_bytes()).unwrap(); }
+        fn get(&self, rel: &str) -> Option<String> { fs::read_to_string(self.0.join(rel)).ok() }
+        fn write(&self, f: Value, overwrite: bool) -> Value {
+            let files: Vec<FileSpec> = serde_json::from_value(f).unwrap();
+            write_pack_impl(self.root(), files, vec![], overwrite).unwrap()["results"].clone()
+        }
+        fn fix(&self, f: Value) -> Value { doctor_apply_fixes_impl(self.root(), serde_json::from_value(f).unwrap()) }
+        fn undo(&self, ts: &str) -> Value { doctor_restore_backup_impl(self.root(), ts.into()) }
+        fn doctor(&self, id: &str) -> Vec<Value> {
+            pack_doctor_impl(self.root())["findings"].as_array().unwrap().iter().filter(|f| f["id"] == id).cloned().collect()
+        }
+    }
+    const LANG: &str = "assets/cobblemon/lang/en_us.json";
+    fn clave(k: &str) -> Value { json!({"id": k, "kind": "merge-json", "rel": LANG, "key": k, "value": k}) }
+
+    #[test]
+    fn deshacer_recupera_el_original_y_se_puede_deshacer() {
+        let p = Pack::new();
+        let orig = "{\n  \"z\": \"1\",\n  \"a\": \"2\"\n}";
+        p.put(LANG, orig);
+        let r = p.fix(json!([clave("k1"), clave("k2"), clave("k3")]));
+        assert_eq!(r["applied"], 3, "{}", r);
+        p.put(LANG, "{\"trabajo\": \"posterior\"}");
+        let u = p.undo(r["timestamp"].as_str().unwrap());
+        assert_eq!(u["ok"], true, "{}", u);
+        assert_eq!(p.get(LANG).unwrap(), orig);
+        let b = doctor_list_backups(p.root());
+        let copia = b["backups"].as_array().unwrap().iter().find(|x| x["kind"] == "restore").unwrap().clone();
+        assert_eq!(p.undo(copia["timestamp"].as_str().unwrap())["ok"], true);
+        assert!(p.get(LANG).unwrap().contains("posterior"));
+    }
+    #[test]
+    fn deshacer_quita_lo_creado_de_cero() {
+        let p = Pack::new();
+        let r = p.fix(json!([clave("k1"), clave("k2")]));
+        assert!(p.get(LANG).unwrap().contains("k2"));
+        assert_eq!(p.undo(r["timestamp"].as_str().unwrap())["ok"], true);
+        assert_eq!(p.get(LANG), None);
+    }
+    #[test]
+    fn deshacer_informa_si_falla() {
+        let p = Pack::new();
+        p.put(LANG, "{}");
+        let r = p.fix(json!([clave("k1")]));
+        let ts = r["timestamp"].as_str().unwrap();
+        fs::remove_file(p.0.join("_backup_doctor").join(ts).join(LANG)).unwrap();
+        let u = p.undo(ts);
+        assert_eq!(u["ok"], false);
+        assert_eq!(u["failed"].as_array().unwrap().len(), 1);
+        assert!(p.get(LANG).unwrap().contains("k1"));
+    }
+    #[test]
+    fn fusionar_no_borra_un_lang_roto() {
+        let p = Pack::new();
+        let f = json!([{"rel": LANG, "obj": {"n": "x"}, "merge": true}]);
+        let roto = "{\"a\": \"1\" \"b\": \"2\"}";
+        p.put(LANG, roto);
+        assert_eq!(p.write(f.clone(), true)[0]["status"], "error");
+        assert_eq!(p.get(LANG).unwrap(), roto);
+        assert_eq!(p.fix(json!([clave("k1")]))["applied"], 0);
+        assert_eq!(p.get(LANG).unwrap(), roto);
+        p.put(LANG, "\u{feff}{\"z\": \"1\", // nota\n \"a\": \"2\",}");
+        assert_eq!(p.write(f, false)[0]["status"], "merged");
+        let v: Value = serde_json::from_str(&p.get(LANG).unwrap()).unwrap();
+        assert_eq!(v.as_object().unwrap().keys().collect::<Vec<_>>(), ["z", "a", "n"]);   // conserva el orden
+    }
+    #[test]
+    fn fusionar_listas() {
+        let p = Pack::new();
+        let rel = "data/cobblemon/spawn_pool_world/x.json";
+        p.put(rel, "{\"enabled\": true, \"spawns\": [{\"id\": \"s\", \"w\": 5.0}]}");
+        let f = |w: i64| json!([{"rel": rel, "obj": {"enabled": false, "spawns": [{"id": "s", "w": w}]}, "merge": true, "mergeLists": ["spawns"]}]);
+        for w in [5, 7, 7, 9] { assert_eq!(p.write(f(w), false)[0]["status"], "merged"); }
+        let v: Value = serde_json::from_str(&p.get(rel).unwrap()).unwrap();
+        let ids: Vec<&str> = v["spawns"].as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["s", "s-2", "s-3"]);
+        assert_eq!(v["enabled"], false);
+    }
+    #[test]
+    fn errores_de_escritura_y_rutas() {
+        let p = Pack::new();
+        p.put("data/a", "soy un archivo");
+        let r = p.write(json!([{"rel": "data/a/b.json", "obj": {}}, {"rel": "C:/fuera.json", "obj": {}}, {"rel": "../x.json", "obj": {}}, {"rel": "data/ok.json", "obj": {}}]), true);
+        let st: Vec<&str> = r.as_array().unwrap().iter().map(|x| x["status"].as_str().unwrap()).collect();
+        assert_eq!(st, ["error", "error", "error", "written"]);
+        assert_eq!(p.write(json!([{"rel": "data/ok.json", "obj": {"n": 1}}]), false)[0]["status"], "skipped");
+        assert_eq!(paths_exist(p.root(), vec!["data/ok.json".into(), "data/no.json".into(), "C:/Windows".into()]), ["data/ok.json"]);
+        assert!(open_folder(p.0.join("data/ok.json").to_string_lossy().to_string()).is_err());
+    }
+    #[test]
+    fn mayusculas_renombra_el_archivo_no_la_referencia() {
+        let p = Pack::new();
+        let res = "assets/mypack/bedrock/pokemon/resolvers/foo/0_foo.json";
+        let txt = "{\"species\": \"mypack:foo\", \"variations\": [{\"texture\": \"mypack:textures/pokemon/foo/foo.png\"}]}";
+        p.put(res, txt);
+        p.put("assets/mypack/textures/pokemon/Foo/Foo.png", "png");
+        let h = p.doctor("texture-case");
+        assert_eq!(h.len(), 1);
+        let x = &h[0]["fix"];
+        let r = p.fix(json!([{"id": "t", "kind": x["kind"], "rel": x["rel"], "from": x["from"], "to": x["to"]}]));
+        assert_eq!(r["applied"], 1, "{}", r);
+        assert_eq!(p.get(res).unwrap(), txt);
+        assert!(p.doctor("texture-case").is_empty() && p.doctor("resolver-texture-missing").is_empty());
+        assert_eq!(p.undo(r["timestamp"].as_str().unwrap())["ok"], true);
+        assert_eq!(p.doctor("texture-case").len(), 1);
+        assert_eq!(p.get("assets/mypack/textures/pokemon/Foo/Foo.png").unwrap(), "png");
+    }
+    #[test]
+    fn evoluciones_validas_no_se_marcan() {
+        let p = Pack::new();
+        let sp = |n: &str, ev: Value| json!({"name": n, "primaryType": "fire", "baseStats": {}, "evolutions": ev}).to_string();
+        p.put("data/mypack/species/custom/foo.json", &sp("Foo", json!([{"result": "mypack:bar forma=x"}, {"result": "charizard"}, {"result": "cobblemon:abra"}, {"result": "bar"}, {"result": "mypack:nada"}, {"result": "inventado"}])));
+        p.put("data/mypack/species/custom/bar.json", &sp("Bar", json!([])));
+        let m: Vec<String> = p.doctor("evo-result-missing").iter().map(|f| f["msg"].as_str().unwrap().to_string()).collect();
+        assert_eq!(m.len(), 2, "{:?}", m);
+        assert!(m[0].contains("mypack:nada") && m[1].contains("inventado"));
+    }
+    fn nombres(z: &Path) -> Vec<String> {
+        let a = zip::ZipArchive::new(fs::File::open(z).unwrap()).unwrap();
+        let mut v: Vec<String> = a.file_names().map(|s| s.to_string()).collect();
+        v.sort();
+        v
+    }
+    #[test]
+    fn zip_no_se_incluye_a_si_mismo_y_conserva_el_anterior() {
+        let p = Pack::new();
+        p.put("pack.mcmeta", "{\"pack\": {\"pack_format\": 48, \"description\": \"x\"}}");
+        p.put("data/a.json", "{}");
+        for z in ["p.zip", "assets/p.zip"] {
+            let dest = p.0.join(z);
+            fs::create_dir_all(dest.parent().unwrap()).unwrap();
+            for _ in 0..2 { zip_to(&dest, &collect_pack_files(&p.0, None), None).unwrap(); }
+            assert_eq!(nombres(&dest), ["data/a.json", "pack.mcmeta"]);
+            let mut malos = collect_pack_files(&p.0, None);
+            malos.push(("data/no.json".into(), p.0.join("data/no.json")));
+            assert!(zip_to(&dest, &malos, None).is_err());
+            assert_eq!(nombres(&dest), ["data/a.json", "pack.mcmeta"]);
+            fs::remove_file(&dest).unwrap();
+        }
+    }
+    #[test]
+    fn formato_de_cada_zip() {
+        let f = |t: &str, n: i64| serde_json::from_slice::<Value>(&mcmeta_para(t.as_bytes(), n)).unwrap()["pack"]["pack_format"].as_i64().unwrap();
+        assert_eq!(f("{\"pack\": {\"pack_format\": 48}}", 34), 34);
+        assert_eq!(f("{\"pack\": {\"pack_format\": 48}}", 48), 48);
+        assert_eq!(f("{\"pack\": {\"pack_format\": 15}}", 34), 15);
+        assert_eq!(f("{\"pack\": {\"pack_format\": 48, \"supported_formats\": [34, 48]}}", 34), 48);
+    }
+    #[test]
+    fn guardar_fotos() {
+        let p = Pack::new();
+        let s = |n: &str| save_files_impl(p.root(), vec![SaveFile { name: n.into(), base64: "data:image/png;base64,QUJD".into() }]);
+        assert_eq!(s("foto 1.png").unwrap()["saved"], 1);
+        assert_eq!(p.get("foto 1.png").unwrap(), "ABC");
+        for n in ["../a.png", "a/b.png", "C:a.png", "..", ""] { assert!(s(n).is_err(), "{}", n); }
+    }
 }
