@@ -134,6 +134,10 @@
       let D = d.anim && a.clips[d.anim] && !gesto ? deltas(a, [[d.anim, t, !a.corre]]) : deltas(a, clips.map(n => [n, t + 1000]).concat(gesto ? [[d.anim, t]] : []));
       if (d.base && a.clips[d.base]) D = Object.assign(deltas(a, [[d.base, d.baseT || 0, true]]), D);   // la base, congelada y por debajo: se nota en lo que la otra no mueve
       if (d.cara && a.clips[d.cara]) D = Object.assign({}, D, deltas(a, [[d.cara, (a.clips[d.cara].length || 0) * 0.5, true]]));   // la expresión manda en los huesos de la cara
+      const pt = Estudio.Skin.partes(a.skin, P, d.anim && !gesto ? d.anim : null); for (const [bn, r] of pt.giros) if (a.huesos[bn]) { const x = D[bn] || (D[bn] = [0, 0, 0, 0, 0, 0, 1, 1, 1]); x[0] -= r[0] * DEG; x[1] -= r[1] * DEG; x[2] += r[2] * DEG; }
+      // lo que esta postura esconde; y lo que «sobra» (las lianas recogidas de Bulbasaur), mientras nada lo mueva
+      const mueve = h => [...Object.keys(D), ...Object.keys(d.pose || {})].some(b => a.huesos[b] && bajo(a.huesos[b], a.huesos[h]));
+      for (const h of a.ocultos || []) a.huesos[h].visible = true; a.ocultos = [...pt.ocultos, ...pt.sobran.filter(h => a.huesos[h] && !mueve(h))].filter(h => a.huesos[h]); for (const h of a.ocultos) a.huesos[h].visible = false;
       window.resetToRest(a.modelo);
       for (const bn in D) { const g = a.huesos[bn], r = g.userData.rest, x = D[bn]; g.rotation.set(r.rx + x[0], r.ry + x[1], r.rz + x[2]); g.position.set(r.px + x[3], r.py + x[4], r.pz + x[5]); g.scale.set(x[6], x[7], x[8]); }
       for (const bn in d.pose || {}) { const g = a.huesos[bn], p = d.pose[bn]; if (g) { g.rotation.x += p[0] * DEG; g.rotation.y += p[1] * DEG; g.rotation.z += p[2] * DEG; } }
@@ -196,8 +200,9 @@
     // ---------------------------------------------------------------- cámara
     const ochoDe = b => { const v = []; for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) v.push(V(x, y, z)); return v; };
     const cabezaDe = a => Object.keys(a.huesos).find(n => n === 'head') || Object.keys(a.huesos).find(n => /^head(_ai)?\d*$/.test(n));
+    const aLaVista = m => { for (let o = m; o; o = o.parent) if (!o.visible) return false; return true; };
     const bajo = (m, g) => { for (let o = m; o; o = o.parent) if (o === g) return true; return false; };
-    const esquinas = (solo, hueso) => { const ps = []; for (const a of actores.values()) { if (solo && a !== solo) continue; for (const m of a.mallas) { if (hueso && !bajo(m, a.huesos[hueso])) continue; const v = ochoDe(m.geometry.boundingBox).map(p => p.applyMatrix4(m.matrixWorld)); if (v[0].distanceToSquared(v[7]) > 1e-6) ps.push(...v); } } return ps; };   // (lo que la animación esconde con escala 0 no cuenta)
+    const esquinas = (solo, hueso) => { const ps = []; for (const a of actores.values()) { if (solo && a !== solo) continue; for (const m of a.mallas) { if ((hueso && !bajo(m, a.huesos[hueso])) || !aLaVista(m)) continue; const v = ochoDe(m.geometry.boundingBox).map(p => p.applyMatrix4(m.matrixWorld)); if (v[0].distanceToSquared(v[7]) > 1e-6) ps.push(...v); } } return ps; };   // (lo que la animación esconde con escala 0 no cuenta)
     const caja = () => { const b = new THREE.Box3().setFromPoints(esquinas()); return b.isEmpty() ? new THREE.Box3(V(-8, 0, -8), V(8, 16, 8)) : b; };
     const mide = () => { const b = caja(); R = Math.max(1e-3, b.getSize(V()).length() / 2); b.getCenter(centro); piso = Math.min(0, b.min.y); };   // (quien baja del suelo, como Gyarados, lo lleva consigo: la sombra cae a sus pies)
     const ejes = (giro, elev) => { const az = giro * DEG, el = elev * DEG, atras = V(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)), ad = atras.clone().negate(), der = V().crossVectors(ad, V(0, 1, 0)).normalize(); return { atras, der, arr: V().crossVectors(der, ad).normalize() }; };
@@ -219,6 +224,19 @@
         c[0] += (x0 + x1) / 2 * d; c[1] += (y0 + y1) / 2 * d; if (Math.abs(x0 + x1) + Math.abs(y0 + y1) < 1e-4) break;
       }
       const o = V(0, 0, 0).addScaledVector(der, c[0]).addScaledVector(arr, c[1]).addScaledVector(atras, c[2]); return { giro, elev, dist: Math.max(1e-3, d), centro: o.toArray(), fov };
+    }
+    // ICONOS: todos igual de grandes a la vista. Se mira la silueta pintada, no la caja: lo muy fino (una antena, una liana) no manda,
+    // y lo alargado llena el cuadro mientras que lo macizo deja más aire
+    async function centraMasa() {
+      const N = 96, FINO = 0.1, ALA = 0.18, LLENO = 0.9, MACIZO = 0.74;
+      for (let it = 0; it < 4; it++) {
+        const d = (await foto({ ancho: N, alto: N, muestras: 1, transparente: true, sinPausas: true })).data, col = new Uint16Array(N), fil = new Uint16Array(N);
+        for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) if (d[(y * N + x) * 4 + 3] > 150) { col[x]++; fil[y]++; }
+        const tramo = v => { const tope = Math.max(...v), en = min => { let a = 0, b = N - 1; while (a < N && v[a] < min) a++; while (b > a && v[b] < min) b--; return [a, b + 1]; }; if (!tope) return null; const [a, b] = en(1), [c, e] = en(Math.max(1, tope * FINO)), m = (e - c) * ALA; return [Math.max(a, c - m) / N, Math.min(b, e + m) / N]; };
+        const X = tramo(col), Y = tramo(fil); if (!X || !Y) return; const w = X[1] - X[0], h = Y[1] - Y[0], s = Math.max(w / LLENO, h / LLENO, Math.sqrt(w * h) / MACIZO), dx = X[0] + X[1] - 1, dy = 1 - Y[0] - Y[1];
+        const c = estado.camara, { der, arr } = ejes(c.giro, c.elev), medio = c.dist * Math.tan(c.fov * DEG / 2), o = V(...c.centro).addScaledVector(der, dx * medio).addScaledVector(arr, dy * medio); estado.camara = Object.assign({}, c, { centro: o.toArray(), dist: c.dist * s });
+        if (Math.abs(s - 1) < 0.03 && Math.abs(dx) < 0.03 && Math.abs(dy) < 0.03) return;
+      }
     }
     // para dar la vuelta: gire como gire, cabe, y el eje queda quieto
     function encuadreVuelta({ giro = -32, elev = 8, frac = 0.84, fov = 32, forma } = {}) {
@@ -402,7 +420,7 @@
         finally { estado.camara = cam; aplicaCamara(cam); for (const [a, t] of ts) lleva(a, t); }
       }),
       toca(x, y) {
-        const ms = []; for (const a of actores.values()) ms.push(...a.mallas); const h = apunta(x, y).intersectObjects(ms, false).find(opaco); if (!h) return null;
+        const ms = []; for (const a of actores.values()) ms.push(...a.mallas.filter(aLaVista)); const h = apunta(x, y).intersectObjects(ms, false).find(opaco); if (!h) return null;
         let o = h.object; while (o && !(o.userData.rest && o.name)) o = o.parent; let g = h.object; while (g.parent && g.parent !== escena) g = g.parent;
         return { actor: [...actores.values()].find(q => q.grupo === g).def.id, hueso: o ? o.name : null, punto: h.point };
       },
@@ -423,7 +441,7 @@
         for (const [i, a] of aparte) { actores.delete(i); escena.remove(a.grupo); if (a.ps) a.ps.visible(false); }
         try {
           const x = Object.assign({}, e, { actores: e.actores.map(d => Object.assign({}, d, { animado: false })), camara: e.camara || { giro: 0, elev: 0, dist: 1, centro: [0, 0, 0], fov: 32 } }); aplica(x, c);
-          if (!e.camara) estado.camara = calculaEncuadre(Object.assign({ forma: 1, frac: 0.84 }, o.encuadre)); im = await foto({ ancho: lado, alto: lado, muestras: o.muestras || 4, sinPausas: true });
+          if (!e.camara) estado.camara = calculaEncuadre(Object.assign({ forma: 1, frac: 0.84 }, o.encuadre)); if (!e.camara && o.encuadre && o.encuadre.masa) await centraMasa(); im = await foto({ ancho: lado, alto: lado, muestras: o.muestras || 4, sinPausas: true });
         } finally { for (const [i, a] of aparte) { actores.set(i, a); escena.add(a.grupo); if (a.ps) a.ps.visible(true); } for (const i of orden) { const a = actores.get(i); if (a) { actores.delete(i); actores.set(i, a); } } if (antes) { aplica(antes, await prepara(antes)); for (const [i, t] of ts) { const a = actores.get(i); if (a && a.t !== t) { a.t = t; lleva(a, t); } } } camara.aspect = asp; }
         const k = document.createElement('canvas'); k.width = k.height = lado; k.getContext('2d').putImageData(im, 0, 0); return k.toDataURL();
       }),

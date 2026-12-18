@@ -1319,7 +1319,8 @@ fn get_model_impl(geo: String) -> Result<Value, String> {
     let has_shiny = !shiny.is_null();
     let capas = entry.map(|e| capas_de(e, &|r| get_asset(r))).unwrap_or_else(|| json!([]));
     Ok(json!({"geo": geo_json, "texture": texture, "shiny": shiny, "capas": capas, "hasShiny": has_shiny,
-        "name": name, "variants": variants, "animation": animation, "geoRel": geo}))
+        "name": name, "variants": variants, "animation": animation, "geoRel": geo,
+        "poses": entry.map_or(Value::Null, |e| e["poses"].clone())}))
 }
 
 // objeto JSON de un archivo del pack (tolera BOM, comentarios y comas finales). No existe o está vacío -> {}.
@@ -1888,6 +1889,8 @@ mod tests {
         // en el índice de verdad, casi todos los modelos con sexo tienen que apuntar a la suya
         let i = index(); let ms = i["models"].as_array().unwrap();
         assert!(ms.iter().find(|m| m["name"] == "bulbasaur_male").unwrap()["anim"].as_str().unwrap().ends_with("bulbasaur.animation.json"));
+        // y la postura del juego, con las alas abiertas escondidas al estar posado
+        assert_eq!(ms.iter().find(|m| m["name"] == "pidgey").unwrap()["poses"]["standing"]["ocultos"][0], "wing_open_left");
     }
     #[test]
     fn capas_que_brillan() {

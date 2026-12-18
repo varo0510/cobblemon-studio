@@ -164,7 +164,7 @@
     }));
     tandaRetratos.cancelada = true; const t = tandaRetratos = { cancelada: false };
     (async () => { for (const a of e.actores) { const k = JSON.stringify(a.fuente) + a.shiny; if (retratos.has(k)) continue;
-      try { const x = Estudio.copia(H.estado); x.actores = x.actores.filter(y => y.id === a.id); x.elegido = a.id; x.camara = null; x.luz = { estilo: 'suave' }; x.fondo = { tipo: 'auto' }; retratos.set(k, await M.miniatura(x, 96, { señal: t })); for (const s of document.querySelectorAll('.sinfoto')) if (s.dataset.k === k) s.replaceWith(el('img', { src: retratos.get(k), alt: '' })); } catch (err) { if (t.cancelada) return; } } })();
+      try { const x = Estudio.copia(H.estado); x.actores = x.actores.filter(y => y.id === a.id); x.elegido = a.id; x.camara = null; x.luz = { estilo: 'suave' }; x.fondo = { tipo: 'auto' }; retratos.set(k, await M.miniatura(x, 96, { señal: t, encuadre: { masa: true } })); for (const s of document.querySelectorAll('.sinfoto')) if (s.dataset.k === k) s.replaceWith(el('img', { src: retratos.get(k), alt: '' })); } catch (err) { if (t.cancelada) return; } } })();
   }
 
   // ---------------------------------------------------------------- tiras de miniaturas (con TU escena)
