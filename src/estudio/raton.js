@@ -39,8 +39,8 @@
   const escribiendo = () => { const a = document.activeElement; return a && (a.tagName === 'SELECT' || a.tagName === 'INPUT' && !/^(range|checkbox|color)$/.test(a.type)); };
   addEventListener('keydown', ev => {
     if (H.cerrado || ev.ctrlKey || ev.metaKey || ev.altKey || escribiendo()) return; const k = ev.key, c = H.estado.camara, en = document.activeElement && document.activeElement.tagName, enBoton = en === 'BUTTON' || en === 'INPUT';
-    if (k === 'Escape') { if (!document.getElementById('salida').hidden || !document.getElementById('ajustes').hidden) ui.alLado(null); else if (ui.abierto()) ui.abre(ui.abierto()); return; }
-    if (k === 'Delete' && H.estado.actores.length) { const id = H.estado.elegido; H.cambia(e => { e.actores = e.actores.filter(a => a.id !== id); e.elegido = e.actores.length ? e.actores[0].id : null; ui.reencuadra(e); }, 'quitar'); return; }
+    if (k === 'Escape') { if (['salida', 'ajustes', 'escenas'].some(i => !document.getElementById(i).hidden)) ui.alLado(null); else if (ui.abierto()) ui.abre(ui.abierto()); return; }
+    if (k === 'Delete' && H.estado.actores.length && !(document.activeElement && document.activeElement.closest('#escenas'))) { const id = H.estado.elegido; H.cambia(e => { e.actores = e.actores.filter(a => a.id !== id); e.elegido = e.actores.length ? e.actores[0].id : null; ui.reencuadra(e); }, 'quitar'); return; }
     if (k === ' ' && !enBoton) { ev.preventDefault(); ui.reproduce(); return; } if (!c || en === 'INPUT') return;   // (con un botón pulsado, las flechas siguen girando; en un deslizador, lo mueven a él)
     if (k.toLowerCase() === 'f') { ui.encuadra(); return; }
     const p = { ArrowLeft: ['giro', 5], ArrowRight: ['giro', -5], ArrowUp: ['elev', 4], ArrowDown: ['elev', -4] }[k], z = { '+': 0.92, '-': 1.08 }[k];

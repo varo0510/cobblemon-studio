@@ -12,7 +12,7 @@
   function rotula(p) {
     $('pieza').hidden = ui.abierto() !== 'pose' || !H.estado.actores.length; if ($('pieza').hidden) return; const q = vale(p) ? p : vale(pieza) ? pieza : null, sube = q && M.padre(q.id, q.hueso);
     const f = JSON.stringify([q, q === pieza, sube, q && (actorDe(q.id).pose || {})[q.hueso]]); if ($('pieza')._firma === f) return; $('pieza')._firma = f;   // (sin rehacerlo si no cambia: al ir a pulsar un botón, se escaparía)
-    $('pieza').replaceChildren(el('span', {}, q ? ui.bonitoHueso(q.hueso) : 'Arrastra una parte del cuerpo para girarla'), ...(q && q === pieza ? [
+    $('pieza').replaceChildren(el('span', {}, q ? ui.bonitoHueso(q.hueso) : 'Arrastra una parte del cuerpo para girarla. Para mover al Pokémon entero, abre otro apartado'), ...(q && q === pieza ? [
       el('button', { 'data-hace': 'mayor', disabled: !sube, onclick: () => { elige({ id: q.id, hueso: sube }); fija = true; } }, 'Parte mayor'),
       el('button', { 'data-hace': 'comoEstaba', disabled: !(actorDe(q.id).pose || {})[q.hueso], onclick: () => H.cambia(e => { delete e.actores.find(a => a.id === q.id).pose[q.hueso]; }, 'dejar ' + ui.bonitoHueso(q.hueso).toLowerCase() + ' como estaba') }, 'Como estaba')] : []));
   }
