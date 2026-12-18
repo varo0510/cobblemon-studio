@@ -417,11 +417,13 @@
       }),
       miniatura: (e, lado = 160, o = {}) => enCola(async () => {
         const señal = o.señal || {}; if (señal.cancelada) throw new Error('cancelado'); const c = await prepara(e); if (señal.cancelada) { c.tira(); throw new Error('cancelado'); }
-        const antes = estado, ts = new Map([...actores].map(([i, a]) => [i, a.t])), asp = camara.aspect; let im;
+        // los que no salen en la miniatura se apartan un momento, sin soltarlos: recargarlos dejaba la escena sin ellos medio segundo
+        const antes = estado, ts = new Map([...actores].map(([i, a]) => [i, a.t])), asp = camara.aspect, orden = [...actores.keys()], aparte = orden.filter(i => !e.actores.some(d => d.id === i)).map(i => [i, actores.get(i)]); let im;
+        for (const [i, a] of aparte) { actores.delete(i); escena.remove(a.grupo); if (a.ps) a.ps.visible(false); }
         try {
           const x = Object.assign({}, e, { actores: e.actores.map(d => Object.assign({}, d, { animado: false })), camara: e.camara || { giro: 0, elev: 0, dist: 1, centro: [0, 0, 0], fov: 32 } }); aplica(x, c);
           if (!e.camara) estado.camara = calculaEncuadre(Object.assign({ forma: 1, frac: 0.84 }, o.encuadre)); im = await foto({ ancho: lado, alto: lado, muestras: o.muestras || 4, sinPausas: true });
-        } finally { if (antes) { aplica(antes, await prepara(antes)); for (const [i, t] of ts) { const a = actores.get(i); if (a && a.t !== t) { a.t = t; lleva(a, t); } } } camara.aspect = asp; }
+        } finally { for (const [i, a] of aparte) { actores.set(i, a); escena.add(a.grupo); if (a.ps) a.ps.visible(true); } for (const i of orden) { const a = actores.get(i); if (a) { actores.delete(i); actores.set(i, a); } } if (antes) { aplica(antes, await prepara(antes)); for (const [i, t] of ts) { const a = actores.get(i); if (a && a.t !== t) { a.t = t; lleva(a, t); } } } camara.aspect = asp; }
         const k = document.createElement('canvas'); k.width = k.height = lado; k.getContext('2d').putImageData(im, 0, 0); return k.toDataURL();
       }),
       memoria: () => ({ geometries: renderer.info.memory.geometries, textures: renderer.info.memory.textures }),

@@ -77,6 +77,7 @@
     let m = 4; for (const b of skin.geo['minecraft:geometry'][0].bones) for (const c of b.cubes || []) if (c.origin && c.size) m = Math.max(m, Math.abs(c.origin[0]), Math.abs(c.origin[0] + c.size[0])); return Math.min(m, 60);
   }
   const actor = (fuente, mas) => Object.assign({ id: (nuevoId = Math.max(nuevoId, ...H.estado.actores.map(a => a.id + 1))), fuente, shiny: false, x: 0, y: 0, z: 0, giro: 0, escala: 1, postura: 'standing', anim: null, t: 0.6, animado: true, cara: null, base: null, baseT: 0, pose: {} }, mas);
+  const olvidaPeticion = () => { peticion++; espera(''); };   // lo que se estuviera trayendo ya no es para esta escena
   async function ponPokemon(fuente, { junto, callado } = {}) {   // primero se carga; si falla, la escena ni se entera. Gana el último clic
     if (H.cerrado) return false; if (fuente.raiz) Estudio.Skin.olvida(fuente);
     const yo = ++peticion, nombre = enteroDe(fuente), tarda = setTimeout(() => { if (yo === peticion) espera('Trayendo a ' + nombre); }, 180);
@@ -236,7 +237,7 @@
   $('deshacer').onclick = () => H.deshaz(); $('rehacer').onclick = () => H.rehaz(); $('taller').onclick = () => { try { parent.irTaller(); } catch (e) {} };
   let tecleo = 0; $('busca').oninput = () => { clearTimeout(tecleo); pintaFichas(); };
   $('busca').onkeydown = e => { if (e.key === 'Enter') { const f = document.querySelector('.ficha'); if (f && $('busca').value.trim()) f.click(); } };
-  addEventListener('keydown', e => { if (!(e.ctrlKey || e.metaKey) || e.altKey) return; const k = e.key.toLowerCase(); if (k === 'z' || k === 'y') { e.preventDefault(); if (k === 'y' || e.shiftKey) H.rehaz(); else H.deshaz(); } });
+  addEventListener('keydown', e => { if (!(e.ctrlKey || e.metaKey) || e.altKey) return; const k = e.key.toLowerCase(); if (k === 'z' || k === 'y') { if (document.activeElement && document.activeElement.matches('#escenas input')) return; e.preventDefault(); if (k === 'y' || e.shiftKey) H.rehaz(); else H.deshaz(); } });
 
   // una pokéball de cubos, propia: lo que se ve si la primera vez no hay conexión
   function bola() {
@@ -245,7 +246,7 @@
     return { nombre: 'bola', geo: { 'minecraft:geometry': [{ description: { texture_width: 16, texture_height: 16 }, bones: [{ name: 'body', pivot: [0, n, 0], cubes: cubos }] }] }, textura: k.toDataURL() };
   }
 
-  Estudio.ui = { bloquea, abre, ponPokemon, avisa, espera, el, icono, tira, controles, apartado, caja, botonAjustar, alLado, coloca, rotula, reencuadra, reproduce, enteroDe, abierto: () => abierto, refresca, refrescaAjustes: pintaAjustes, refrescaApartado(id) { if (abierto === id) APARTADOS[id].refresca(); }, pon(id, d) { Object.assign(APARTADOS[id], d); }, alDia: () => pintando, rotulos: () => Estudio.rotulo.mide($('rotulo').width, $('rotulo').height, H.estado), motor: M, historial: H, lista: false, alRefrescar, alColocar, primero };
+  Estudio.ui = { bloquea, abre, ponPokemon, avisa, espera, el, icono, tira, controles, apartado, caja, botonAjustar, alLado, coloca, rotula, reencuadra, reproduce, enteroDe, abierto: () => abierto, refresca, refrescaAjustes: pintaAjustes, refrescaApartado(id) { if (abierto === id) APARTADOS[id].refresca(); }, pon(id, d) { Object.assign(APARTADOS[id], d); }, alDia: () => pintando, rotulos: () => Estudio.rotulo.mide($('rotulo').width, $('rotulo').height, H.estado), motor: M, historial: H, lista: false, alRefrescar, alColocar, primero, olvidaPeticion };
   Estudio.ui.arranca = async () => {
     document.querySelector('.escena').append(botonAjustar());
     const ORDEN = ['pokemon', 'pose', 'luz', 'fondo', 'camara', 'texto'];
