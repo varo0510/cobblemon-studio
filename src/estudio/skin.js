@@ -86,7 +86,7 @@
     // texturas (fijas o animadas) y capas emisivas
     const tex = t => t == null ? null : (typeof t === 'string' ? { fps: 0, frames: [quitaNs(t)] } : { fps: t.fps || 8, frames: (t.frames || []).map(quitaNs) });
     // las que no brillan (un cristal translúcido, una prenda) también se pintan, con la luz de la escena; si su archivo no está, se dejan fuera
-    const capas = ls => (ls || []).filter(l => l.texture && l.enabled !== false).map((l, i) => Object.assign(tex(l.texture), { nombre: l.name || 'capa' + i, translucida: !!l.translucent, brilla: !!l.emissive })).filter(c => c.frames.length && (c.brilla || todos.includes(c.frames[0])));
+    const capas = ls => (ls || []).filter(l => l.texture && l.enabled !== false).map((l, i) => Object.assign(tex(l.texture), { nombre: l.name || 'capa' + i, translucida: !!l.translucent, brilla: String(l.emissive) === 'true', soloDelante: !!l.translucent_cull })).filter(c => c.frames.length && (c.brilla || todos.includes(c.frames[0])));
     const alinea = (de, con) => de.map(c => con.find(x => x.nombre === c.nombre) || c);   // (las shiny, en el mismo orden que las normales)
     skin.textura = tex(N.texture); skin.capas = capas(N.layers);
     if (conS.texture && conS.texture !== N.texture) { skin.texturaShiny = tex(conS.texture); skin.capasShiny = alinea(skin.capas, capas(conS.layers || N.layers)); }
@@ -177,18 +177,20 @@
   // la textura gris que se pone cuando falta la buena
   S.relleno = geo => { const d = geo['minecraft:geometry'][0].description || {}, c = document.createElement('canvas'); c.width = Math.min(1024, d.texture_width || 64); c.height = Math.min(1024, d.texture_height || 64); const x = c.getContext('2d');
       x.fillStyle = '#b9bdc6'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#a5aab5'; for (let i = 0; i < c.width; i += 4) for (let j = (i / 4 % 2) * 4; j < c.height; j += 8) x.fillRect(i, j, 4, 4); return c.toDataURL(); };
-  S.deModelo = async function ({ geo, textura, shiny, capas, animacion, nombre, poses }) {
+  S.deModelo = async function ({ geo, textura, shiny, capas, animacion, nombre, poses, fps, corte }) {
     const g = geo && geo['minecraft:geometry']; if (!Array.isArray(g) || !g[0] || !Array.isArray(g[0].bones)) throw new Error('El archivo no es un modelo de Cobblemon (.geo.json)');
     const avisos = [], imgs = {}, pon = u => { const k = 'i' + Object.keys(imgs).length; imgs[k] = u; return k; };
     const vale = async u => { try { (await S.cargaTex(u)).dispose(); return true; } catch (e) { return false; } };
     const relleno = () => S.relleno(geo);
-    if (!textura) { avisos.push('sin-textura'); textura = relleno(); } else if (!await vale(textura)) { avisos.push('textura-rota'); textura = relleno(); }
-    if (shiny && !await vale(shiny)) shiny = null;
-    const serie = (fs, tr) => ({ fps: fs.length > 1 ? 8 : 0, frames: fs.map(pon), translucida: !!tr }), buenas = [];
-    for (const c of capas || []) { if (!(await Promise.all(c.frames.map(vale))).every(Boolean)) continue; buenas.push(Object.assign({}, c, { shiny: c.shiny && (await Promise.all(c.shiny.map(vale))).every(Boolean) ? c.shiny : null })); }
+    const valen = async fs => (await Promise.all(fs.map(vale))).every(Boolean); textura = textura ? [].concat(textura) : null; shiny = shiny ? [].concat(shiny) : null;   // (una imagen, o la serie de una animada)
+    if (!textura) { avisos.push('sin-textura'); textura = [relleno()]; } else if (!await valen(textura)) { avisos.push('textura-rota'); textura = [relleno()]; }
+    if (shiny && !await valen(shiny)) shiny = null;
+    // una capa que no dice cómo es (un archivo _emissive suelto) brilla y deja ver lo de debajo
+    const serie = (fs, n, c) => ({ fps: fs.length > 1 ? n || 8 : 0, frames: fs.map(pon), translucida: !c || c.translucida !== false, brilla: !c || c.brilla !== false, soloDelante: !!(c && c.soloDelante) }), buenas = [];
+    for (const c of capas || []) { if (!await valen(c.frames)) continue; buenas.push(Object.assign({}, c, { shiny: c.shiny && await valen(c.shiny) ? c.shiny : null })); }
     const skin = { especie: nombre || 'modelo', aspecto: '', extras: [], avisos, geo, particulas: {}, poser: null, anim: { animations: (animacion && animacion.animations) || {} },
-      fuente: { imagen: async k => imgs[k] }, textura: serie([textura]), capas: buenas.map(c => Object.assign(serie(c.frames, true), { brilla: true })) };
-    if (shiny) { skin.texturaShiny = serie([shiny]); skin.capasShiny = buenas.map((c, i) => c.shiny ? serie(c.shiny, true) : skin.capas[i]); }
+      fuente: { imagen: async k => imgs[k] }, corte, textura: serie(textura, fps), capas: buenas.map(c => serie(c.frames, c.fps, c)) };
+    if (shiny) { skin.texturaShiny = serie(shiny, fps); skin.capasShiny = buenas.map((c, i) => c.shiny ? serie(c.shiny, c.fps, c) : skin.capas[i]); }
     const ns = Object.keys(skin.anim.animations).filter(n => n.split('.').length > 2);
     if (!ns.length) avisos.push('sin-animacion'); S.poserDeSerie(skin, ns, poses);
     return skin;
@@ -215,7 +217,7 @@
     const p = (async () => {
       if (f.tipo === 'pack') { const fu = S.fuenteCarpeta(f.raiz), o = { especie: f.especie, aspecto: f.aspecto }, s = await S.lee(fu, o); return shiny && s.shinyAparte ? S.lee(fu, Object.assign({ shiny: true }, o)) : s; }
       if (f.tipo === 'suelto') return leeSuelto(S.fuenteCarpeta(f.raiz), f.rel);
-      if (f.tipo === 'cobblemon') { const r = await Estudio.invoca('get_model', { geo: f.geo }); if (r && r.error) throw new Error(r.error); return S.deModelo({ geo: r.geo, textura: r.texture, shiny: r.shiny, capas: r.capas, animacion: r.animation, poses: r.poses, nombre: f.nombre || r.name }); }
+      if (f.tipo === 'cobblemon') { const r = await Estudio.invoca('get_model', { geo: f.geo }); if (r && r.error) throw new Error(r.error); return S.deModelo({ geo: r.geo, textura: r.textures || r.texture, fps: r.fps, corte: r.corte, shiny: r.shinies || r.shiny, capas: r.capas, animacion: r.animation, poses: r.poses, nombre: f.nombre || r.name }); }
       const d = await Estudio.archivos[f.clave]; if (!d) throw new Error('El modelo ya no está: vuelve a añadirlo'); return S.deModelo(d);
     })();
     abiertas.set(k, p); p.catch(() => abiertas.delete(k));   // (un fallo no se recuerda: «Reintentar» vuelve a pedirlo)

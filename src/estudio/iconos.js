@@ -5,7 +5,7 @@
 // ============================================================================
 'use strict';
 (function () {
-  const Estudio = window.Estudio, ui = Estudio.ui, VER = 'v2|', LADO = 96, hechos = new Map(), quieren = new Set(), clave = f => VER + JSON.stringify(f), $ = id => document.getElementById(id);
+  const Estudio = window.Estudio, ui = Estudio.ui, VER = 'v3|', LADO = 96, hechos = new Map(), quieren = new Set(), clave = f => VER + JSON.stringify(f), $ = id => document.getElementById(id);
   let motor = null, va = false, fallos = 0, descanso = 0, bd = null;
   const abreBD = () => bd || (bd = new Promise((r, j) => { const q = indexedDB.open('cs-iconos', 1); q.onupgradeneeded = () => q.result.createObjectStore('i'); q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); }));
   const lee = async k => { try { const q = (await abreBD()).transaction('i').objectStore('i').get(k); return await new Promise(r => { q.onsuccess = () => r(q.result); q.onerror = () => r(null); }); } catch (e) { return null; } };

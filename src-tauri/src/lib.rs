@@ -1282,16 +1282,18 @@ async fn get_model(geo: String) -> Result<Value, String> { en_hilo(move || get_m
 fn anim_de(entry: Option<&Value>, geo: &str) -> String {
     entry.and_then(|e| e["anim"].as_str()).map(|s| s.to_string()).unwrap_or_else(|| geo.replace(".geo.json", ".animation.json"))
 }
-// capas que brillan de un modelo (ojos, llamas): [{frames, shiny}] en data URL. Las rutas vienen en el índice
+// una serie de imágenes del repositorio en data URL; None si falta alguna
+fn serie_de(v: &Value, leer: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Option<Value> {
+    let fs = v.as_array().filter(|a| !a.is_empty())?;
+    fs.iter().map(|f| leer(f.as_str()?).ok().map(|b| json!(format!("data:image/png;base64,{}", b64(&b))))).collect::<Option<Vec<_>>>().map(Value::Array)
+}
+// lo que va encima de un modelo (alas, cristales, ojos, llamas) y cómo se pinta. Las rutas vienen en el índice
 // (tools/capas-indice.py). Una capa a la que le falte un fotograma se deja fuera entera: a medias parpadearía.
 fn capas_de(entry: &Value, leer: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Value {
-    let serie = |v: &Value| -> Option<Value> {
-        let fs = v.as_array().filter(|a| !a.is_empty())?;
-        fs.iter().map(|f| leer(f.as_str()?).ok().map(|b| json!(format!("data:image/png;base64,{}", b64(&b))))).collect::<Option<Vec<_>>>().map(Value::Array)
-    };
     let vacio = vec![];
-    let capas = entry["capas"].as_array().unwrap_or(&vacio).iter().enumerate()
-        .filter_map(|(i, c)| serie(c).map(|f| json!({"frames": f, "shiny": serie(&entry["capasShiny"][i])}))).collect();
+    let capas = entry["capas"].as_array().unwrap_or(&vacio).iter()
+        .filter_map(|c| serie_de(&c["t"], leer).map(|f| json!({"frames": f, "shiny": serie_de(&c["s"], leer), "fps": c["fps"].as_f64().unwrap_or(0.0),
+            "brilla": c["e"] == 1, "translucida": c["tr"] == 1, "soloDelante": c["c"] == 1}))).collect();
     Value::Array(capas)
 }
 fn get_model_impl(geo: String) -> Result<Value, String> {
@@ -1316,9 +1318,15 @@ fn get_model_impl(geo: String) -> Result<Value, String> {
         .filter(|m| m.get("geo").and_then(|g| g.as_str()).map_or(false, |g| g.rsplit_once('/').map(|(d, _)| d).unwrap_or("") == dir))
         .map(|m| json!({"name": m.get("name"), "geo": m.get("geo")})).collect();
     let name = geo.rsplit('/').next().unwrap_or("").trim_end_matches(".geo.json").to_string();
+    // la serie de una textura animada, y la shiny si no se llama como las demás
+    let leer = |r: &str| get_asset(r);
+    let textures = entry.and_then(|e| serie_de(&e["texs"], &leer));
+    let shinies = entry.and_then(|e| serie_de(&e["texShiny"], &leer));
+    if shiny.is_null() { if let Some(s) = &shinies { shiny = s[0].clone(); } }
     let has_shiny = !shiny.is_null();
-    let capas = entry.map(|e| capas_de(e, &|r| get_asset(r))).unwrap_or_else(|| json!([]));
-    Ok(json!({"geo": geo_json, "texture": texture, "shiny": shiny, "capas": capas, "hasShiny": has_shiny,
+    let capas = entry.map(|e| capas_de(e, &leer)).unwrap_or_else(|| json!([]));
+    Ok(json!({"geo": geo_json, "texture": texture, "shiny": shiny, "textures": textures, "shinies": shinies,
+        "fps": entry.map_or(Value::Null, |e| e["fps"].clone()), "corte": entry.map_or(Value::Null, |e| e["corte"].clone()), "capas": capas, "hasShiny": has_shiny,
         "name": name, "variants": variants, "animation": animation, "geoRel": geo,
         "poses": entry.map_or(Value::Null, |e| e["poses"].clone())}))
 }
@@ -1895,10 +1903,11 @@ mod tests {
     #[test]
     fn capas_que_brillan() {
         let leer = |r: &str| if r.contains("falta") { Err("no".to_string()) } else { Ok(b"ABC".to_vec()) };
-        let v = capas_de(&json!({"capas": [["a.png"], ["f1.png", "f2.png"], ["x.png", "falta.png"]], "capasShiny": [null, ["s1.png", "s2.png"], null]}), &leer);
+        let v = capas_de(&json!({"capas": [{"t": ["a.png"], "tr": 1}, {"t": ["f1.png", "f2.png"], "s": ["s1.png", "s2.png"], "fps": 8, "e": 1}, {"t": ["x.png", "falta.png"]}]}), &leer);
         assert_eq!(v.as_array().unwrap().len(), 2, "{}", v);
         assert_eq!(v[0]["frames"][0], "data:image/png;base64,QUJD");
         assert!(v[0]["shiny"].is_null());
+        assert_eq!((&v[0]["brilla"], &v[0]["translucida"], &v[1]["brilla"], &v[1]["fps"]), (&json!(false), &json!(true), &json!(true), &json!(8.0)));
         assert_eq!((v[1]["frames"].as_array().unwrap().len(), v[1]["shiny"].as_array().unwrap().len()), (2, 2));
         assert_eq!(capas_de(&json!({"name": "x"}), &leer), json!([]));
     }
