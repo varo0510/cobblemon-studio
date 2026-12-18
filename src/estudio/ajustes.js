@@ -39,7 +39,7 @@
   const POSES = [['physical', 'Ataque'], ['special', 'Ataque especial'], ['status', 'Estado'], ['cry', 'Grito'], ['battle_cry', 'Grito de combate'], ['pose', 'Posando'], ['render', 'Retrato'], ['ground_walk', 'Andando'], ['ground_run', 'Corriendo'], ['sleep', 'Dormido'], ['water_idle', 'En el agua'], ['water_swim', 'Nadando'], ['surfacewater_idle', 'A flote'],
     ['air_idle', 'En el aire'], ['air_fly', 'Volando'], ['air_glide', 'Planeando'], ['dance', 'Bailando'], ['recoil', 'Golpeado'], ['faint', 'Debilitado'], ['look_quirk', 'Mirando'], ['hold_item', 'Con un objeto']];
   const CARAS = [['happy', 'Contento'], ['angry', 'Enfadado'], ['sad', 'Triste'], ['hurt', 'Dolorido'], ['shocked', 'Asustado'], ['surprised', 'Sorprendido'], ['unamused', 'Hastiado'], ['determined', 'Decidido'], ['disinterested', 'Pasota'], ['cheeks_active', 'Mofletes']];
-  const TECNICAS = /test|^scale|^new$|^ride_|^shoulder_|_base$|^blink|speed$|^ditto|^expressions$|^shock$|^(ground_idle|idle|battle_idle)$/i;
+  const TECNICAS = /test|size|^scale|^new$|^ride_|^shoulder_|_base$|^blink|speed$|^ditto|^expressions$|^shock$|^(ground_idle|idle|battle_idle)$/i;
   const legible = s => { const t = String(s).replace(/[_.-]+/g, ' ').trim(); return t.charAt(0).toUpperCase() + t.slice(1); };
   Estudio.legible = legible;
   Estudio.poses = function (skin, todas) {

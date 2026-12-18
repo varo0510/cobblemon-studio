@@ -214,7 +214,7 @@
   // ---------------------------------------------------------------- la foto en su sitio, con la forma elegida
   function coloca() {
     const z = $('escenario'), W = z.clientWidth - 28, A = z.clientHeight, f = H.estado.forma; let w = W, h = A; if (f) { w = Math.min(W, A * f); h = w / f; }
-    for (const c of [$('lienzo'), $('rotulo')]) Object.assign(c.style, { left: 14 + (W - w) / 2 + 'px', top: (A - h) / 2 + 'px', width: w + 'px', height: h + 'px' }); rotula();
+    for (const c of [$('lienzo'), $('rotulo')]) Object.assign(c.style, { left: 14 + (W - w) / 2 + 'px', top: (A - h) / 2 + 'px', width: w + 'px', height: h + 'px' }); Object.assign($('reproduce').style, { left: 28 + (W - w) / 2 + 'px', bottom: (A - h) / 2 + 14 + 'px' }); rotula();
   }
   function rotula() { const c = $('rotulo'), k = Math.min(devicePixelRatio || 1, 2), w = Math.round(c.clientWidth * k), h = Math.round(c.clientHeight * k); if (!w || !h) return; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } const g = c.getContext('2d'); g.clearRect(0, 0, w, h); Estudio.rotulo.pinta(g, w, h, H.estado, rotula); }
   new ResizeObserver(coloca).observe($('escenario'));

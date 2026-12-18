@@ -1,7 +1,8 @@
 # Cobblemon Studio
 
-Herramienta de escritorio **no-code** para crear y previsualizar contenido de [Cobblemon](https://cobblemon.com/): datapacks + resource packs (Pokémon nuevos, reskins/aspectos, formas regionales, cosméticos, evoluciones, apariciones, Pokédex, monturas, objetos, recetas…).
+Estudio de fotos de [Cobblemon](https://cobblemon.com/) para escritorio: eliges un Pokémon (o tu skin), su pose, la luz y el fondo mirando miniaturas, y guardas la foto, el GIF o el vídeo. Y en el **Taller**, herramientas no-code para crear datapacks y resource packs.
 
+- 📷 **Estudio de fotos:** los 1.207 modelos de Cobblemon, las skins de tus packs o un modelo suelto; varios a la vez, expresiones, luces, fondos, texto y logo. Lo que ves es lo que guardas.
 - 🧩 **Asistentes guiados** para cada tipo de contenido (modo Fácil) y editor por bloques (modo Experto).
 - 🧊 **Visor 3D integrado** (modelos Bedrock `.geo.json` + texturas + animación idle).
 - 📦 **Inspector del pack** estilo IDE: explora, previsualiza y edita los archivos de tu pack.
@@ -29,13 +30,10 @@ El aviso se irá reduciendo a medida que más gente la descargue. Más adelante 
 
 ## Fotos y GIF de presentación
 
-En el modo foto, la pestaña **Pro** hace la presentación de una skin del pack abierto con calidad de Sketchfab: luz de
-estudio, oclusión ambiental, sombra blanda, las **partículas** y las capas que brillan, texturas animadas, antialias,
-desenfoque de movimiento y GIF que caben en los 4 MB de Ko-fi. Lee la skin como Cobblemon (resolver → modelo y
-texturas; poser → posturas, ataques y transiciones) y prepara las tomas solo: portada, combate, en plena acción,
-espalda, cabeza, shiny, vuelta, entrada en combate, ataques y grito (solo las que la skin tiene).
+En el estudio, **Guardar → Sesión completa** hace la presentación entera de una skin: portada, combate, ataque, espalda,
+cabeza, shiny, vuelta, ataques y grito, en fotos y GIF que caben en los 4 MB de Ko-fi (solo las tomas que la skin tiene).
 
-Lo mismo desde la consola (abre Chrome o Edge sin ventana; no hace falta abrir la app):
+También desde la consola, con más control (recetas, grupos, transiciones). Usa su propio motor, `src/foto-pro.js`, dentro de `src/photo.html` (abre Chrome o Edge sin ventana; no hace falta abrir la app):
 
 ```bash
 npm run foto -- <pack> [aspecto]                    # todas las tomas, en <carpeta de la skin>/fotos
@@ -84,6 +82,14 @@ npm run foto -- --receta tools/receta-grupo-ejemplo.json --salida fotos
 npm install
 npm run tauri dev      # desarrollo
 npm run tauri build    # instalador (NSIS)
+```
+
+El estudio es `src/estudio.html` y sus módulos en `src/estudio/` (motor de imagen, estado con historial, interfaz y guardado).
+
+```bash
+npm run prueba                 # todas las pruebas, en Chrome o Edge sin ventana
+npm run prueba -- motor camara # solo esas
+python tools/capas-indice.py <clon de cobblemon-assets>   # rehace los brillos y animaciones del índice de modelos
 ```
 
 ## Licencia
