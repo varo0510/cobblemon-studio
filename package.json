@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "tauri": "tauri",
-    "foto": "node tools/foto.mjs"
+    "foto": "node tools/foto.mjs",
+    "prueba": "node --experimental-websocket --no-warnings tools/pruebas/arnes.mjs"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2"
