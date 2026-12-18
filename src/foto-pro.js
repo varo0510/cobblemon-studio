@@ -46,10 +46,10 @@
       const tr = a.fp.tex.normal.translucidas[ci];
       // (desplazamiento de profundidad MÍNIMO, sin el término de pendiente: Cobblemon esconde párpados y ojos de Ditto 0,1 px
       // DETRÁS del ojo, y con factor -2 su capa emisiva saltaba por delante en ángulos rasantes: el ojo parpadeaba)
-      const mat = new THREE.MeshBasicMaterial({ map: texs[0], transparent: true, blending: THREE.NormalBlending, depthWrite: false, side: THREE.FrontSide, alphaTest: tr ? 0.02 : 0.5, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -2 });
+      const brilla = skin.capas[ci].brilla !== false, mat = new (brilla ? THREE.MeshBasicMaterial : THREE.MeshLambertMaterial)({ map: texs[0], transparent: true, blending: THREE.NormalBlending, depthWrite: false, side: THREE.FrontSide, alphaTest: tr ? 0.02 : 0.5, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -2 });
       if (window.uvCentroid) uvCentroid(mat);
       const mallas = []; a.model.traverse(o => { if (o.isMesh && !o.userData.emisiva) mallas.push(o); });
-      for (const o of mallas) { const e = new THREE.Mesh(o.geometry, mat); e.userData.emisiva = true; e.renderOrder = 2; o.add(e); }
+      for (const o of mallas) { const e = new THREE.Mesh(o.geometry, mat); e.userData.emisiva = true; e.userData.velo = !brilla; e.renderOrder = brilla ? 2 : 3; o.add(e); }
       return mat;
     });
     a.model.traverse(o => { if (o.isMesh && !o.userData.emisiva) { o.castShadow = true; o.receiveShadow = false; } });
@@ -249,13 +249,14 @@
   // ---------------------------------------------------------------- CAPTURA
   const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
   let matNegro = null, matProf = null;
+  const sinVelos = (a, on) => a.model.traverse(o => { if (o.userData.velo) o.visible = !on; });   // (un cristal no suelta resplandor)
   function pasadaBrillo(a) {   // todo negro (tapando lo de detrás) menos lo emisivo y las partículas que brillan
     if (!matNegro) matNegro = new THREE.MeshBasicMaterial({ color: 0x000000, alphaTest: 0.5, side: THREE.FrontSide });
     matNegro.map = a.mat.map; matNegro.needsUpdate = true;
     const cambios = []; a.model.traverse(o => { if (o.isMesh && !o.userData.emisiva) { cambios.push([o, o.material]); o.material = matNegro; } });
-    const sc = shadowCatcher.visible; shadowCatcher.visible = false; PS.soloBrillo(true);
+    const sc = shadowCatcher.visible; shadowCatcher.visible = false; PS.soloBrillo(true); sinVelos(a, true);
     renderer.setClearColor(0x000000, 1); renderer.render(scene, camera); renderer.setClearColor(0x000000, 0);
-    shadowCatcher.visible = sc; PS.soloBrillo(false); for (const [o, m] of cambios) o.material = m;
+    shadowCatcher.visible = sc; PS.soloBrillo(false); sinVelos(a, false); for (const [o, m] of cambios) o.material = m;
   }
   function pasadaProfundidad(a, lado) {   // la distancia de cada píxel del modelo (para la oclusión ambiental)
     if (!matProf) matProf = new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, alphaTest: 0.5, side: THREE.FrontSide });
@@ -494,10 +495,10 @@
   function pasadaBrilloGrupo(as) {   // como `pasadaBrillo`, con todas: negro (con el recorte de cada textura) menos lo que brilla
     const cambios = [], mats = [];
     for (const a of as) { const mn = new THREE.MeshBasicMaterial({ color: 0x000000, alphaTest: 0.5, side: THREE.FrontSide, map: a.mat.map }); mats.push(mn);
-      a.model.traverse(o => { if (o.isMesh && !o.userData.emisiva) { cambios.push([o, o.material]); o.material = mn; } }); }
+      a.model.traverse(o => { if (o.isMesh && !o.userData.emisiva) { cambios.push([o, o.material]); o.material = mn; } }); sinVelos(a, true); }
     const sc = shadowCatcher.visible; shadowCatcher.visible = false;
     renderer.setClearColor(0x000000, 1); renderer.render(scene, camera); renderer.setClearColor(0x000000, 0);
-    shadowCatcher.visible = sc; for (const [o, m] of cambios) o.material = m; for (const m of mats) m.dispose();
+    shadowCatcher.visible = sc; for (const a of as) sinVelos(a, false); for (const [o, m] of cambios) o.material = m; for (const m of mats) m.dispose();
   }
   // un GIF del GRUPO: todas a la vez, cada una con su postura animada (desde su `t`), con la misma cámara, el mismo suelo y
   // las luces quietas. toma = { tipo: 'gif', nombre, segundos, vaiven (grados: el grupo entero se mece alrededor de su

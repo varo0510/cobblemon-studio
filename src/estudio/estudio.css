@@ -71,11 +71,14 @@ h1{margin:0}
 .origen [aria-pressed=true]{background:var(--hueco2);color:var(--papel)}
 #fichas{flex:1;min-width:0;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(172px,1fr));grid-auto-rows:54px;align-content:start;gap:6px;scrollbar-gutter:stable}
 .fichaw{position:relative;min-width:0}
-.ficha{display:grid;grid-template-columns:auto 1fr;column-gap:11px;align-items:center;width:100%;height:100%;padding:0 12px;background:var(--hueco);text-align:left}
-.ficha i{grid-row:1/3;font:300 24px/1 var(--rotulo);font-style:normal;color:var(--apagado);min-width:1.55em;font-variant-numeric:tabular-nums}
+.ficha{display:grid;grid-template-columns:44px minmax(0,1fr);grid-template-rows:1fr 1fr;column-gap:11px;align-items:center;width:100%;height:100%;padding:0 10px 0 5px;background:var(--hueco);text-align:left}
+.retrato{grid-row:1/3;width:44px;height:44px;border-radius:6px;overflow:hidden;display:grid;place-items:center;color:var(--apagado)}
+.retrato img{display:block;width:44px;height:44px;animation:aparece .2s}
+@keyframes aparece{from{opacity:0}}
+.ficha i{font:300 21px/1 var(--rotulo);font-style:normal;color:var(--apagado);font-variant-numeric:tabular-nums}
 .ficha b{font:600 14.5px/1.15 var(--rotulo);align-self:end;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.ficha b:only-of-type:last-child{grid-row:1/3;align-self:center}
-.ficha small{align-self:start;color:var(--tenue);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ficha b:last-child{grid-row:1/3;align-self:center}
+.ficha small{align-self:start;color:var(--tenue);font-size:12px;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 .ficha:hover{background:var(--hueco2)}
 .ficha:hover i,.ficha[aria-current=true] i{color:var(--acento)}
 .ficha[aria-current=true]{box-shadow:inset 0 0 0 1.5px var(--acento)}

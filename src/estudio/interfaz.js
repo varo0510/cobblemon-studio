@@ -32,7 +32,7 @@
   }
   let catalogo = [];
   function quien(f) {
-    if (f.tipo === 'pack') return { nombre: bonito(f.especie), forma: f.aspecto.split('+').map(bonito).join(' + ') };
+    if (f.tipo === 'pack') return { nombre: bonito(f.especie), forma: f.aspecto.split('+').filter(Boolean).map(x => FORMAS[x] || bonito(x)).join(' + ') };
     if (f.tipo === 'archivo' || f.tipo === 'suelto') return { nombre: f.nombre || 'Mi modelo', forma: '' };
     const c = catalogo.find(x => x.fuente.geo === f.geo); return c || (f.geo ? deIndice({ geo: f.geo, name: f.nombre || '' }) : { nombre: bonito(f.nombre || 'Modelo'), forma: '' });
   }
@@ -135,6 +135,7 @@
         deCarpeta = hay; carpetas = [id, ...carpetas.filter(x => x !== id)].slice(0, 5); guarda('cs_estudio_carpetas', carpetas);
       } catch (x) { avisa('No se pudo leer la carpeta: ' + (x.message || x), { mal: true }); return; } finally { espera(''); }
     }
+    if (id !== 'cobblemon' && Estudio.iconos) for (const s of ['', '/pack', '/resourcepack']) Estudio.iconos.olvida(id + s);   // (por si la skin ha cambiado)
     origen = id; $('busca').value = ''; pintaOrigen(); pintaFichas();
   }
   function encuentra(lista, q) {   // primero lo que se llama así; luego lo que empieza así; luego lo que lo contiene
@@ -146,10 +147,10 @@
   function pintaFichas() {
     const q = $('busca').value, todos = encuentra(origen === 'cobblemon' ? catalogo : deCarpeta, q), e = H.estado, sel = e.actores.find(a => a.id === e.elegido);
     $('fichas').replaceChildren(...todos.slice(0, 120).map(c => el('div', { class: 'fichaw' },
-      el('button', { class: 'ficha', 'aria-current': sel && igual(sel.fuente, c.fuente) ? 'true' : null, onclick: ev => ponPokemon(c.fuente, { junto: ev.shiftKey }).catch(() => 0) }, c.num ? el('i', { 'aria-hidden': 'true' }, String(c.num).padStart(3, '0')) : null, el('b', {}, c.nombre), c.forma ? el('small', {}, c.forma) : null),
+      el('button', { class: 'ficha', 'aria-current': sel && igual(sel.fuente, c.fuente) ? 'true' : null, onclick: ev => ponPokemon(c.fuente, { junto: ev.shiftKey }).catch(() => 0) }, el('span', { class: 'retrato', 'aria-hidden': 'true' }, c.num ? el('i', {}, String(c.num).padStart(3, '0')) : icono('pokemon')), el('b', {}, c.nombre), c.num || c.forma ? el('small', {}, [c.num ? String(c.num).padStart(3, '0') : '', c.forma].filter(Boolean).join(' · ')) : null),
       el('button', { class: 'junto', 'aria-label': 'Añadir a ' + c.nombre + ' junto a los que hay', title: 'Añadir junto a los que hay', onclick: () => ponPokemon(c.fuente, { junto: true }).catch(() => 0) }, icono('mas')))),
     ...(todos.length ? (todos.length > 120 ? [el('p', { class: 'nada' }, `Y ${todos.length - 120} más: escribe para encontrarlos.`)] : []) : [el('p', { class: 'nada' }, q ? `Ningún Pokémon se llama «${q}».` : 'Aquí no hay nada todavía.')]));
-    $('fichas').scrollTop = 0;
+    $('fichas').scrollTop = 0; if (Estudio.iconos) { Estudio.iconos.limpia(); [...document.querySelectorAll('#fichas .ficha')].forEach((f, i) => Estudio.iconos.pon(f, todos[i].fuente)); }
   }
   const retratos = new Map(); let tandaRetratos = { cancelada: true };
   function pintaEnEscena() {
