@@ -119,7 +119,7 @@
   // ---------------------------------------------------------------- apartado Pokémon
   const guarda = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }, lee = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) || d; } catch (e) { return d; } };
   let origen = 'cobblemon', carpetas = lee('cs_estudio_carpetas', []), deCarpeta = [];
-  const hoja = r => r.replace(/[\\/]+$/, '').split(/[\\/]/).pop();
+  const hoja = r => { const ps = r.replace(/[\\/]+$/, '').split(/[\\/]/); while (ps.length > 1 && /^(pack|resourcepack|assets)$/i.test(ps[ps.length - 1])) ps.pop(); return ps.pop(); };   // («pack» no dice nada: mejor la carpeta de la skin)
   function pintaOrigen() {
     const b = (id, ico, txt, title, on) => el('button', { 'aria-pressed': on == null ? null : String(on), title, onclick: () => ponOrigen(id) }, icono(ico), el('span', {}, txt));
     $('origen').replaceChildren(b('cobblemon', 'pokemon', 'Cobblemon', 'Todos los Pokémon de Cobblemon', origen === 'cobblemon'), ...carpetas.map(r => b(r, 'carpeta', hoja(r), r, origen === r)), b('+carpeta', 'mas', 'Abrir una carpeta o pack', 'Las skins de un resource pack'), b('+archivo', 'archivo', 'Abrir un modelo', 'Un .geo.json suelto; también puedes arrastrarlo aquí'));
