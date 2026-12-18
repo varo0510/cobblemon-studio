@@ -66,7 +66,12 @@ h1{margin:0}
 .origen{display:flex;flex-direction:column;gap:2px;overflow-y:auto;min-height:0}
 .origen button{display:flex;align-items:center;gap:9px;padding:6px 9px;text-align:left;color:var(--tenue);font-size:13.5px;min-width:0}
 .origen button span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.origen svg{width:18px;height:18px}
+.origen svg{width:18px;height:18px;flex:none}
+.origen .fila{display:flex;align-items:center;min-width:0}
+.origen .fila button:first-child{flex:1}
+.origen .quita{flex:none;width:26px;height:26px;padding:0;justify-content:center;opacity:.6}
+.origen .quita svg{width:14px;height:14px}
+.origen .quita:hover,.origen .quita:focus-visible{opacity:1}
 .origen button:hover{background:var(--hueco);color:var(--papel)}
 .origen [aria-pressed=true]{background:var(--hueco2);color:var(--papel)}
 #fichas{flex:1;min-width:0;overflow-y:auto;display:grid;grid-template-columns:repeat(auto-fill,minmax(172px,1fr));grid-auto-rows:54px;align-content:start;gap:6px;scrollbar-gutter:stable}

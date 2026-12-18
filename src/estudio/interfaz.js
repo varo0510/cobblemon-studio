@@ -122,8 +122,9 @@
   const hoja = r => { const ps = r.replace(/[\\/]+$/, '').split(/[\\/]/); while (ps.length > 1 && /^(pack|resourcepack|assets)$/i.test(ps[ps.length - 1])) ps.pop(); return ps.pop(); };   // («pack» no dice nada: mejor la carpeta de la skin)
   function pintaOrigen() {
     const b = (id, ico, txt, title, on) => el('button', { 'aria-pressed': on == null ? null : String(on), title, onclick: () => ponOrigen(id) }, icono(ico), el('span', {}, txt));
-    $('origen').replaceChildren(b('cobblemon', 'pokemon', 'Cobblemon', 'Todos los Pokémon de Cobblemon', origen === 'cobblemon'), ...carpetas.map(r => b(r, 'carpeta', hoja(r), r, origen === r)), b('+carpeta', 'mas', 'Abrir una carpeta o pack', 'Las skins de un resource pack'), b('+archivo', 'archivo', 'Abrir un modelo', 'Un .geo.json suelto; también puedes arrastrarlo aquí'));
+    $('origen').replaceChildren(b('cobblemon', 'pokemon', 'Cobblemon', 'Todos los Pokémon de Cobblemon', origen === 'cobblemon'), ...carpetas.map(r => el('div', { class: 'fila' }, b(r, 'carpeta', hoja(r), r, origen === r), el('button', { class: 'quita', 'aria-label': 'Quitar ' + hoja(r) + ' de la lista', title: 'Quitar de la lista (no borra nada del disco)', onclick: () => quitaCarpeta(r) }, icono('quita')))), b('+carpeta', 'mas', 'Abrir una carpeta o pack', 'Las skins de un resource pack'), b('+archivo', 'archivo', 'Abrir un modelo', 'Un .geo.json suelto; también puedes arrastrarlo aquí'));
   }
+  function quitaCarpeta(r) { carpetas = carpetas.filter(x => x !== r); guarda('cs_estudio_carpetas', carpetas); if (origen === r) ponOrigen('cobblemon'); else pintaOrigen(); }
   async function ponOrigen(id) {
     if (id === '+archivo') { const i = el('input', { type: 'file', multiple: true, accept: '.json,.png' }); i.onchange = () => ponArchivos(i.files); i.click(); return; }
     if (id === '+carpeta') { let r; try { r = await Estudio.invoca('pick_folder', { start: carpetas[0] || '' }); } catch (x) { avisa('No se pudo abrir el selector de carpetas: ' + x.message, { mal: true }); return; } if (!r) return; id = r; }
