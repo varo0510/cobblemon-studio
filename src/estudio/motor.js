@@ -47,7 +47,7 @@
     const cielo = new THREE.HemisphereLight(0xffffff, 0x888888, 1), sol = new THREE.DirectionalLight(0xffffff, 1);
     const relleno = new THREE.DirectionalLight(0xffffff, 0), contra = new THREE.DirectionalLight(0xffffff, 0);
     sol.castShadow = true; sol.shadow.mapSize.set(2048, 2048);
-    const suelo = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.5 }));
+    const suelo = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.ShadowMaterial({ opacity: 0.5, depthWrite: false }));
     suelo.rotation.x = -Math.PI / 2; suelo.receiveShadow = true; suelo.renderOrder = -1;
     escena.add(cielo, suelo); for (const l of [sol, relleno, contra]) escena.add(l, l.target);
 
@@ -158,7 +158,7 @@
     }
 
     // ---------------------------------------------------------------- luz
-    let estado = null, R = 10; const centro = V(0, 8, 0);
+    let estado = null, R = 10, piso = 0; const centro = V(0, 8, 0);
     const luzDe = () => (estado && estado.luz) || {};
     function luz() {
       const e = luzDe(), E = Estudio.LUCES.find(l => l.id === e.estilo) || Estudio.LUCES[0], mez = k => Object.assign({}, E[k], e[k]);
@@ -176,7 +176,7 @@
       const k = 1.12 / tope * (e.expo != null ? e.expo : 1);
       cielo.color.copy(hA); cielo.groundColor.copy(hB); cielo.intensity = H.i * k; cielo.position.set(0, 1, 0);
       for (const x of L) { x.l.color.copy(x.c); x.l.intensity = x.i * k; }   // (siempre encendidas, aunque valgan 0: apagarlas recompila los materiales)
-      const som = e.sombra != null ? e.sombra : E.sombra; suelo.visible = som > 0 && S.i > 0; suelo.material.opacity = som; suelo.scale.setScalar(R * 40); suelo.position.y = -0.01;
+      const som = e.sombra != null ? e.sombra : E.sombra; suelo.visible = som > 0 && S.i > 0; suelo.material.opacity = som; suelo.scale.setScalar(R * 40); suelo.position.y = piso - 0.01;
       const n0 = L[0].n, uu = V().crossVectors(n0, Math.abs(n0.y) > 0.9 ? V(1, 0, 0) : V(0, 1, 0)).normalize(); sol.userData = { base: sol.position.clone(), u: uu, v: V().crossVectors(n0, uu) };
       const c = sol.shadow.camera, x = R * 3.2; c.left = c.bottom = -x; c.right = c.top = x; c.near = R; c.far = R * 20; c.updateProjectionMatrix();
       sol.shadow.normalBias = Math.max(0.02, R * 0.006); sol.shadow.bias = -0.0005; sol.shadow.radius = 2.5;
@@ -192,7 +192,7 @@
     const ochoDe = b => { const v = []; for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) v.push(V(x, y, z)); return v; };
     const esquinas = solo => { const ps = []; for (const a of actores.values()) { if (solo && a !== solo) continue; for (const m of a.mallas) { const v = ochoDe(m.geometry.boundingBox).map(p => p.applyMatrix4(m.matrixWorld)); if (v[0].distanceToSquared(v[7]) > 1e-6) ps.push(...v); } } return ps; };   // (lo que la animación esconde con escala 0 no cuenta)
     const caja = () => { const b = new THREE.Box3().setFromPoints(esquinas()); return b.isEmpty() ? new THREE.Box3(V(-8, 0, -8), V(8, 16, 8)) : b; };
-    const mide = () => { const b = caja(); R = Math.max(1e-3, b.getSize(V()).length() / 2); b.getCenter(centro); };
+    const mide = () => { const b = caja(); R = Math.max(1e-3, b.getSize(V()).length() / 2); b.getCenter(centro); piso = Math.min(0, b.min.y); };   // (quien baja del suelo, como Gyarados, lo lleva consigo: la sombra cae a sus pies)
     const ejes = (giro, elev) => { const az = giro * DEG, el = elev * DEG, atras = V(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)), ad = atras.clone().negate(), der = V().crossVectors(ad, V(0, 1, 0)).normalize(); return { atras, der, arr: V().crossVectors(der, ad).normalize() }; };
     function aplicaCamara(c) {   // giro 0 = de frente (los modelos miran a −Z)
       const { atras } = ejes(c.giro, Math.max(-89, Math.min(89, c.elev))), o = V(...c.centro);
