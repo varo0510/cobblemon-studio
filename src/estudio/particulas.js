@@ -1,0 +1,138 @@
+// ============================================================================
+// PARTÍCULAS — simulador de las de Snowstorm que usan las skins, en la escena que se le dé.
+// ============================================================================
+'use strict';
+(function () {
+  const Estudio = window.Estudio = window.Estudio || {};
+  const DEG = Math.PI / 180, U = 16;
+  // ---------------------------------------------------------------- PARTÍCULAS (Snowstorm, lo que usan las skins)
+  Estudio.Particulas = { crea({ escena }) {
+    const M = { sin: d => Math.sin(d * DEG), cos: d => Math.cos(d * DEG), abs: Math.abs, sqrt: Math.sqrt, pow: Math.pow, min: Math.min, max: Math.max,
+      floor: Math.floor, ceil: Math.ceil, round: Math.round, clamp: (v, a, b) => Math.min(b, Math.max(a, v)), lerp: (a, b, k) => a + (b - a) * k,
+      mod: (a, b) => a - b * Math.floor(a / b), pi: Math.PI, exp: Math.exp, random: (a, b) => (a || 0) + Math.random() * ((b || 1) - (a || 0)) };
+    const AZAR = /^(particle|emitter)_random_([1-4])$/, DATO = { particle_age: 'age', particle_lifetime: 'life', emitter_age: 'eage', emitter_lifetime: 'elife' };
+    const varDe = (pre, nom) => { if (pre !== 'variable') return null;
+      const m = nom.match(AZAR); if (m) { const k = m[1] === 'particle' ? 'r' : 'er', n = m[2] - 1; return P => P[k][n]; }
+      const d = Object.prototype.hasOwnProperty.call(DATO, nom) && DATO[nom]; return d ? P => P[d] : null; };
+    function expr(src) {   // (analizada por compilaMolang, de anim-bedrock.js: el texto del pack nunca se ejecuta)
+      if (typeof src === 'number') return () => src;
+      if (src == null || src === '') return () => 0;
+      const fn = compilaMolang(src, varDe, M); if (!fn) return () => 0;
+      return P => { try { const r = fn(P); return Number.isFinite(r) ? r : 0; } catch (e) { return 0; } };
+    }
+    const vec = (v, d) => (Array.isArray(v) ? v : (d || [0, 0, 0])).map(expr);
+    const hex = h => { h = h.replace('#', ''); const n = h.length === 8 ? h : 'FF' + h; return [parseInt(n.slice(2, 4), 16) / 255, parseInt(n.slice(4, 6), 16) / 255, parseInt(n.slice(6, 8), 16) / 255, parseInt(n.slice(0, 2), 16) / 255]; };
+    function color(def) {
+      if (!def) return () => [1, 1, 1, 1];
+      const c = def.color;
+      if (typeof c === 'string') { const k = hex(c); return () => k; }
+      if (Array.isArray(c)) { const f = c.map(expr); return P => [f[0](P), f[1](P), f[2](P), f[3] ? f[3](P) : 1]; }
+      if (c && c.gradient) { const it = expr(c.interpolant);
+        const pa = (Array.isArray(c.gradient) ? c.gradient.map((g, i, a) => [i / Math.max(1, a.length - 1), hex(g)]) : Object.keys(c.gradient).map(k => [parseFloat(k), hex(c.gradient[k])])).sort((a, b) => a[0] - b[0]);
+        return P => { const x = it(P); if (x <= pa[0][0]) return pa[0][1];
+          for (let i = 1; i < pa.length; i++) if (x <= pa[i][0]) { const [x0, c0] = pa[i - 1], [x1, c1] = pa[i], k = (x - x0) / ((x1 - x0) || 1); return c0.map((v, j) => v + (c1[j] - v) * k); }
+          return pa[pa.length - 1][1]; }; }
+      return () => [1, 1, 1, 1];
+    }
+    function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+    const hash = s => { let h = 2166136261; for (const ch of String(s)) { h ^= ch.charCodeAt(0); h = Math.imul(h, 16777619); } return h >>> 0; };
+    const S = { defs: {}, emisores: [], vivas: [], grupo: null, geom: null };
+    // (una textura de humo o vapor tiene mucho píxel a medio transparentar; una hoja o una chispa, no)
+    function esSuave(tex) { const im = tex.image, c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, c.width, c.height).data; let medio = 0, hay = 0; for (let i = 3; i < d.length; i += 4) { if (d[i] > 8) hay++; if (d[i] > 8 && d[i] < 230) medio++; } return hay > 0 && medio / hay > 0.3; }
+    S.carga = async function (skin) {
+      for (const d of Object.values(S.defs)) d.tex.dispose();
+      S.defs = {};
+      for (const [id, json] of Object.entries(skin.particulas)) {
+        const pe = json.particle_effect, C = pe.components, R = pe.description.basic_render_parameters || {};
+        const t = String(R.texture || '');
+        let tex = null; for (const rel of [t.replace('textures/particles/', 'textures/particle/') + '.png', t + '.png']) { try { tex = await Estudio.Skin.cargaTex(await skin.fuente.imagen(rel)); break; } catch (e) {} }
+        if (!tex) continue;
+        const lt = C['minecraft:emitter_lifetime_once'] || {}, st = C['minecraft:emitter_rate_steady'], ins = C['minecraft:emitter_rate_instant'];
+        const sph = C['minecraft:emitter_shape_sphere'], forma = sph || C['minecraft:emitter_shape_point'] || {}, dyn = C['minecraft:particle_motion_dynamic'] || {}, bb = C['minecraft:particle_appearance_billboard'] || {};
+        const col = C['minecraft:particle_motion_collision'], spin = C['minecraft:particle_initial_spin'] || {};
+        S.defs[id] = { tex, suave: esSuave(tex), aditivo: /add/.test(R.material || ''), recorte: /alpha/.test(R.material || ''),
+          activo: expr(lt.active_time != null ? lt.active_time : 10), ritmo: st ? expr(st.spawn_rate) : null, maximo: st ? expr(st.max_particles) : null, instante: ins ? expr(ins.num_particles) : null,
+          esfera: !!sph, radio: expr(sph ? sph.radius : 0), offset: vec(forma.offset), dir: Array.isArray(forma.direction) ? vec(forma.direction) : null, hacia: typeof forma.direction === 'string' ? forma.direction : 'outwards',
+          velocidad: expr(C['minecraft:particle_initial_speed'] != null ? C['minecraft:particle_initial_speed'] : 0), acel: vec(dyn.linear_acceleration), roce: expr(dyn.linear_drag_coefficient || 0),
+          vida: expr((C['minecraft:particle_lifetime_expression'] || {}).max_lifetime != null ? C['minecraft:particle_lifetime_expression'].max_lifetime : 1),
+          tam: vec(bb.size, [0.1, 0.1]), color: color(C['minecraft:particle_appearance_tinting']), giro0: expr(spin.rotation || 0), giroVel: expr(spin.rotation_rate || 0),
+          local: !!(C['minecraft:emitter_local_space'] || {}).position, choca: col ? (col.collision_radius || 0) * U : null, cara: bb.facing_camera_mode || 'rotate_xyz' };
+      }
+    };
+    S.reset = function () {
+      if (!S.grupo) { S.grupo = new THREE.Group(); escena.add(S.grupo); S.geom = new THREE.PlaneGeometry(1, 1); }
+      for (const p of S.vivas) { S.grupo.remove(p.mesh); p.mesh.material.dispose(); }
+      S.vivas = []; S.emisores = [];
+    };
+    S.emite = function (id, donde, giro, t, semilla) {
+      const d = S.defs[id]; if (!d) return;
+      const r = rng(hash(semilla)), E = { d, donde, giro, t0: t, r, er: [r(), r(), r(), r()], acum: 0, vivas: 0, sale: 0 };
+      E.P = { r: [0, 0, 0, 0], er: E.er, age: 0, life: 1, eage: 0, elife: 0 };
+      E.activo = d.activo(E.P); E.P.elife = E.activo;
+      if (d.instante) E.sale = Math.round(d.instante(E.P));
+      S.emisores.push(E);
+    };
+    function nace(E, t) {
+      const d = E.d, r = E.r, P = { r: [r(), r(), r(), r()], er: E.er, age: 0, life: 1, eage: t - E.t0, elife: E.activo };
+      const c = E.donde(), off = d.offset.map(f => f(P));
+      const lp = new THREE.Vector3(off[0], off[1], off[2]);
+      if (d.esfera) { const rad = d.radio(P); let v; do { v = new THREE.Vector3(r() * 2 - 1, r() * 2 - 1, r() * 2 - 1); } while (v.lengthSq() > 1); lp.addScaledVector(v, rad); }
+      let dir; if (d.dir) dir = new THREE.Vector3(...d.dir.map(f => f(P))); else { dir = lp.clone().sub(new THREE.Vector3(off[0], off[1], off[2])); if (d.hacia === 'inwards') dir.negate(); }
+      if (dir.lengthSq() > 1e-9) dir.normalize();
+      const vel = dir.multiplyScalar(d.velocidad(P)); P.life = d.vida(P);
+      // ⚠️ Cobblemon da la vuelta a la X y la Y del EMISOR (dirección y forma): en el modelo van a (−x, −y, z); la app
+      // refleja la X → (x, −y, z). La aceleración va en el mundo. Y si el locator va girado, todo gira con él.
+      const q = E.giro && E.giro();
+      const o3 = new THREE.Vector3(lp.x * U, -lp.y * U, lp.z * U), v3 = new THREE.Vector3(vel.x * U, -vel.y * U, vel.z * U);
+      if (q) { o3.applyQuaternion(q); v3.applyQuaternion(q); }
+      const mat = new THREE.MeshBasicMaterial({ map: d.tex, transparent: true, depthWrite: false, side: THREE.DoubleSide, alphaTest: d.recorte ? 0.05 : 0, blending: d.aditivo ? THREE.AdditiveBlending : THREE.NormalBlending });
+      const mesh = new THREE.Mesh(S.geom, mat); mesh.renderOrder = 5; S.grupo.add(mesh);
+      const p = { E, P, mesh, pos: c.clone().add(o3), vel: v3, giro: d.giro0(P), giroVel: d.giroVel(P) };
+      if (d.local) p.rel = o3.clone();
+      S.vivas.push(p); E.vivas++;
+    }
+    S.avanza = function (t0, t1) {
+      const n = Math.max(1, Math.ceil((t1 - t0) / 0.01)), dt = (t1 - t0) / n;
+      for (let k = 1; k <= n; k++) {
+        const t = t0 + dt * k;
+        for (const E of S.emisores) {
+          if (t < E.t0) continue;
+          if (E.sale > 0) { for (let i = 0; i < E.sale; i++) nace(E, t); E.sale = 0; }
+          if (E.d.ritmo && t - E.t0 <= E.activo) { E.acum += E.d.ritmo(E.P) * dt; const max = E.d.maximo(E.P); while (E.acum >= 1) { E.acum -= 1; if (E.vivas < max) nace(E, t); } }
+        }
+        for (const p of S.vivas) {
+          const P = p.P, d = p.E.d; P.age += dt;
+          const a = d.acel.map(f => f(P)), roce = d.roce(P);
+          p.vel.x += (-a[0] * U - roce * p.vel.x) * dt; p.vel.y += (a[1] * U - roce * p.vel.y) * dt; p.vel.z += (a[2] * U - roce * p.vel.z) * dt;
+          if (p.rel) { p.rel.addScaledVector(p.vel, dt); p.pos.copy(p.E.donde()).add(p.rel); } else p.pos.addScaledVector(p.vel, dt);
+          if (d.choca != null && p.pos.y <= d.choca) { p.pos.y = d.choca; p.vel.y = 0; p.vel.multiplyScalar(Math.max(0, 1 - 30 * dt)); p.giroVel = 0; }
+          p.giro += p.giroVel * dt;
+        }
+        S.vivas = S.vivas.filter(p => { if (p.P.age < p.P.life) return true; S.grupo.remove(p.mesh); p.mesh.material.dispose(); p.E.vivas--; return false; });
+      }
+      S.emisores = S.emisores.filter(E => t1 - E.t0 <= E.activo || E.vivas > 0 || t1 < E.t0);
+    };
+    S.dibuja = function (cam) {
+      for (const p of S.vivas) {
+        const d = p.E.d, s = d.tam.map(f => f(p.P)), c = d.color(p.P);
+        p.mesh.position.copy(p.pos);
+        if (d.cara === 'rotate_y') { p.mesh.rotation.order = 'YXZ'; p.mesh.rotation.set(0, Math.atan2(cam.position.x - p.pos.x, cam.position.z - p.pos.z), -p.giro * DEG); }
+        else if (/^emitter_transform_/.test(d.cara)) {
+          // en un PLANO DEL EMISOR (el del localizador, ahora: el círculo de invocación del Zoltraak, de cara al rayo); la
+          // geometría del plano ya va en XY
+          const q = p.E.giro && p.E.giro(); if (q) p.mesh.quaternion.copy(q); else p.mesh.quaternion.identity();
+          if (d.cara === 'emitter_transform_xz') p.mesh.rotateX(-Math.PI / 2); else if (d.cara === 'emitter_transform_yz') p.mesh.rotateY(Math.PI / 2);
+          if (p.giro) p.mesh.rotateZ(-p.giro * DEG);
+        }
+        else { p.mesh.quaternion.copy(cam.quaternion); if (p.giro) p.mesh.rotateZ(-p.giro * DEG); }
+        p.mesh.scale.set(Math.max(1e-4, s[0] * 2 * U), Math.max(1e-4, s[1] * 2 * U), 1);
+        p.mesh.material.color.setRGB(c[0], c[1], c[2]).convertSRGBToLinear(); p.mesh.material.opacity = c[3];
+      }
+    };
+    S.soloBrillo = on => { for (const p of S.vivas) p.mesh.visible = on ? p.E.d.aditivo : true; };
+    S.visible = on => { if (S.grupo) S.grupo.visible = on; };
+    S.libera = () => { if (S.grupo) { S.reset(); escena.remove(S.grupo); S.geom.dispose(); S.grupo = null; } for (const d of Object.values(S.defs)) d.tex.dispose(); S.defs = {}; };
+    return S;
+  } };
+})();
