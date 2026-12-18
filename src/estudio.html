@@ -23,6 +23,10 @@
     <g id="i-shiny"><path d="M9 4.5 10.6 9 15 10.5 10.6 12 9 16.5 7.4 12 3 10.5 7.4 9zM16 13.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8z"/></g>
     <g id="i-carpeta"><path d="M3.5 6.5a1 1 0 0 1 1-1H9l1.5 2h7a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1h-13a1 1 0 0 1-1-1z"/></g>
     <g id="i-archivo"><path d="M6 3.5h6l4 4v11H6zM12 3.5v4h4"/></g>
+    <g id="i-ajustar"><path d="M4 7h7M15 7h3M4 15h3M11 15h7"/><circle cx="13" cy="7" r="2"/><circle cx="9" cy="15" r="2"/></g>
+    <g id="i-imagen"><rect x="3.5" y="4.5" width="15" height="13" rx="1.5"/><path d="M11 8.5v5M8.5 11h5"/></g>
+    <g id="i-para"><path d="M8 6v10M14 6v10"/></g>
+    <g id="i-anda"><path d="M8 5.5v11l9-5.5z"/></g>
   </defs>
 </svg>
 
@@ -38,7 +42,16 @@
   </div>
 </header>
 
-<main id="escenario"><canvas id="lienzo" tabindex="0" aria-label="La foto"></canvas><div id="espera" hidden><i></i><span></span></div></main>
+<div id="centro">
+  <main id="escenario">
+    <canvas id="lienzo" tabindex="0" aria-label="La foto. Flechas para girar la cámara, más y menos para acercar, F para encuadrar, espacio para parar o animar"></canvas>
+    <canvas id="rotulo" aria-hidden="true"></canvas>
+    <button id="reproduce" class="flota" aria-label="Parar o animar"></button>
+    <div id="espera" hidden><i></i><span></span></div>
+  </main>
+  <aside id="ajustes" class="lado" aria-label="Ajustar" hidden></aside>
+  <aside id="salida" class="lado" aria-label="Guardar" hidden></aside>
+</div>
 
 <section id="bandeja">
   <div class="apartado" id="apartado-pokemon" hidden>
@@ -47,9 +60,8 @@
       <div class="origen" id="origen" role="group" aria-label="De dónde sale"></div>
     </div>
     <div id="fichas" aria-live="polite"></div>
-    <ul class="enescena" aria-label="En escena"></ul>
+    <div class="escena"><ul class="enescena" aria-label="En escena"></ul></div>
   </div>
-  <div class="apartado" id="apartado-luz" hidden><div class="tira" id="tira-luz"></div></div>
 </section>
 
 <nav id="barra" aria-label="Apartados"></nav>
@@ -65,6 +77,11 @@
 <script src="/estudio/ajustes.js"></script>
 <script src="/estudio/motor.js"></script>
 <script src="/estudio/estado.js"></script>
+<script src="/estudio/rotulo.js"></script>
 <script src="/estudio/interfaz.js"></script>
+<script src="/estudio/apartados.js"></script>
+<script src="/estudio/raton.js"></script>
+<script src="/estudio/guardar.js"></script>
+<script>Estudio.ui.arranca();</script>
 </body>
 </html>

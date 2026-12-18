@@ -5,8 +5,10 @@
 (function () {
   const Estudio = window.Estudio = window.Estudio || {};
   const sleep = ms => new Promise(r => setTimeout(r, ms));
+  // `lado`: un número (cuadrado) o [ancho, alto]
+  const wh = l => Array.isArray(l) ? l : [l, l];
   Estudio.png = function (rgba, lado) {
-    const c = document.createElement('canvas'); c.width = lado; c.height = lado; c.getContext('2d').putImageData(new ImageData(rgba, lado, lado), 0, 0);
+    const [w, h] = wh(lado), c = document.createElement('canvas'); c.width = w; c.height = h; c.getContext('2d').putImageData(new ImageData(rgba, w, h), 0, 0);
     return new Promise(ok => c.toBlob(ok, 'image/png'));
   };
   Estudio.pngOpaco = function (rgba, lado) { for (let i = 3; i < rgba.length; i += 4) rgba[i] = 255; return Estudio.png(rgba, lado);
@@ -21,15 +23,15 @@
       async añade(rgba) { blobs.push(await Estudio.png(rgba, lado)); },
       async saca(limite) {
         let blob = null;
-        for (const [l, colores, tol] of [[lado, 255, 7], [lado, 255, 10], [lado, 200, 13], [Math.round(lado * 0.92), 200, 12], [Math.round(lado * 0.84), 160, 12], [Math.round(lado * 0.76), 128, 14]]) {
-          blob = await codifica(blobs, lado, fps, colores, l, tol); if (!limite || blob.size < limite) break; }
+        for (const [l, colores, tol] of [[1, 255, 7], [1, 255, 10], [1, 200, 13], [0.92, 200, 12], [0.84, 160, 12], [0.76, 128, 14], [0.62, 96, 16], [0.48, 64, 18]]) {
+          blob = await codifica(blobs, lado, fps, colores, wh(lado).map(x => Math.round(x * l)), tol); if (!limite || blob.size < limite) break; }
         return blob;
       },
     };
   };
   async function pixeles(blob, lado) {   // (al lado pedido: si es menor que el del PNG, se reescala con suavizado)
-    const bm = await createImageBitmap(blob), c = document.createElement('canvas'); c.width = lado; c.height = lado;
-    const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(bm, 0, 0, lado, lado); if (bm.close) bm.close(); return g.getImageData(0, 0, lado, lado).data;
+    const bm = await createImageBitmap(blob), c = document.createElement('canvas'), [W, A] = wh(lado); c.width = W; c.height = A;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.imageSmoothingQuality = 'high'; g.drawImage(bm, 0, 0, W, A); if (bm.close) bm.close(); return g.getImageData(0, 0, W, A).data;
   }
   function paleta(hist, colores) {
     // (cada color pesa como mucho 1/48 del total: un color que lo ocupa casi todo —el fondo liso— descompensaba el reparto
@@ -64,13 +66,13 @@
   // una paleta común, un sombreado que cambia despacio saltaba entre dos tonos de la paleta y volvía (parpadeo); así,
   // lo que apenas cambia no se toca (y pesa menos). El fondo (alfa 254) se trama con un Bayer fijo: no cambia nunca.
   async function codifica(blobs, ladoOrig, fps, colores, lado, tol) {
-    lado = lado || ladoOrig; tol = tol || 7;
-    const T = 255, n = lado * lado, cs = Math.round(100 / fps), tol2 = 9 * tol * tol;
+    const [W, A] = wh(lado || ladoOrig); tol = tol || 7;
+    const T = 255, n = W * A, cs = Math.round(100 / fps), tol2 = 9 * tol * tol;
     const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16 - 0.5);
     const cl = v => v < 0 ? 0 : v > 255 ? 255 : v;
     const bytes = [], w8 = b => bytes.push(b & 255), w16 = v => { w8(v); w8(v >> 8); };
     for (const ch of 'GIF89a') w8(ch.charCodeAt(0));
-    w16(lado); w16(lado); w8(0x70); w8(0); w8(0);   // (sin paleta global: cada fotograma lleva la suya)
+    w16(W); w16(A); w8(0x70); w8(0); w8(0);   // (sin paleta global: cada fotograma lleva la suya)
     w8(0x21); w8(0xFF); w8(11); for (const ch of 'NETSCAPE2.0') w8(ch.charCodeAt(0)); w8(3); w8(1); w16(0); w8(0);
     const visto = new Int16Array(n * 3).fill(-1000), obj = new Uint8Array(n * 3), cambia = new Uint8Array(n);
     let pendiente = null;
@@ -80,17 +82,17 @@
       for (let i = 0; i < 256; i++) { const c = pal[i] || [0, 0, 0]; w8(c[0]); w8(c[1]); w8(c[2]); }
       lzw(idx, 8, bytes); pendiente = null; };
     for (const blob of blobs) {
-      const d = await pixeles(blob, lado);
-      let x0 = lado, y0 = lado, x1 = -1, y1 = -1; const hist = new Map(), fondos = new Map();
+      const d = await pixeles(blob, [W, A]);
+      let x0 = W, y0 = A, x1 = -1, y1 = -1; const hist = new Map(), fondos = new Map();
       for (let i = 0; i < n; i++) {
         const q = i * 4, o = i * 3; let r = d[q], g = d[q + 1], b = d[q + 2];
         const fondo = d[q + 3] >= 253 && d[q + 3] < 255;
-        if (d[q + 3] === 254) { const t = BAYER[((i / lado | 0) & 3) * 4 + (i % lado & 3)] * 9; r = cl(r + t) | 0; g = cl(g + t) | 0; b = cl(b + t) | 0; }
+        if (d[q + 3] === 254) { const t = BAYER[((i / W | 0) & 3) * 4 + (i % W & 3)] * 9; r = cl(r + t) | 0; g = cl(g + t) | 0; b = cl(b + t) | 0; }
         obj[o] = r; obj[o + 1] = g; obj[o + 2] = b;
         const dr = r - visto[o], dg = g - visto[o + 1], db = b - visto[o + 2];
         // (el fondo, sin tolerancia: es fijo y no parpadea, y con ella quedaban fantasmas donde había estado el modelo)
         if (2 * dr * dr + 4 * dg * dg + 3 * db * db > (fondo ? 9 : tol2)) {
-          cambia[i] = 1; const x = i % lado, y = i / lado | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+          cambia[i] = 1; const x = i % W, y = i / W | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
           const k = ((r >> 1) << 14) | ((g >> 1) << 7) | (b >> 1); hist.set(k, (hist.get(k) || 0) + (fondo ? 0.3 : 1));
           if (fondo) { const kf = (r << 16) | (g << 8) | b; fondos.set(kf, (fondos.get(kf) || 0) + 1); if (d[q + 3] === 253) hist.set(k, hist.get(k) - 0.3); }   // (el fondo liso va reservado aparte)
         } else cambia[i] = 0;
@@ -106,7 +108,7 @@
         cache.set(k, c); return c; };
       const w = x1 - x0 + 1, h = y1 - y0 + 1, idx = new Uint8Array(w * h);
       for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
-        const i = (y + y0) * lado + x + x0, o = i * 3;
+        const i = (y + y0) * W + x + x0, o = i * 3;
         if (!cambia[i]) { idx[y * w + x] = T; continue; }
         const c = indice(obj[o], obj[o + 1], obj[o + 2]), p = pal[c]; idx[y * w + x] = c; visto[o] = p[0]; visto[o + 1] = p[1]; visto[o + 2] = p[2];
       }

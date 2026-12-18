@@ -1,13 +1,23 @@
 // Capturas del estudio con modelos de verdad, para mirarlas (no es una prueba; no entra en la suite).
 //   node --experimental-websocket --no-warnings tools/pruebas/pantallas.mjs <clon de cobblemon-assets> <carpeta de salida>
-import fs from 'node:fs'; import path from 'node:path'; import { prueba, fin } from './arnes.mjs'; import { nativo, deRepo } from './nativo.mjs';
-const [, , REPO, SALIDA] = process.argv, modelos = nativo().list_models().models;
-const get_model = deRepo(REPO);
-const f = n => JSON.stringify({ tipo: 'cobblemon', geo: modelos.find(m => m.name === n).geo, nombre: n });
-const quieta = `Estudio.ui.motor.animado(false);await new Promise(r=>setTimeout(r,200));const t=performance.now();while(Estudio.ui.motor.muestras<32&&performance.now()-t<15000)await new Promise(r=>requestAnimationFrame(r));const fin=performance.now();while([...document.querySelectorAll('.apartado:not([hidden]) .mini span')].some(x=>!x.style.backgroundImage)&&performance.now()-fin<20000)await new Promise(r=>setTimeout(r,60));while(Estudio.ui.motor.muestras<32&&performance.now()-fin<30000)await new Promise(r=>requestAnimationFrame(r));`;
-const saca = async (nombre, ancho, alto, pasos) => prueba('/estudio.html', async p => { await p.hasta('window.Estudio&&Estudio.ui&&Estudio.ui.lista', 'el estudio'); await p.ev(pasos + ';' + quieta); await p.foto(path.join(SALIDA, nombre + '.png')); }, { invoke: { ...nativo(), get_model }, ancho, alto });
-await saca('1_pokemon', 1440, 920, '');
-await saca('2_luz', 1440, 920, `await Estudio.ui.ponPokemon(${f('umbreon')});Estudio.ui.abre('luz')`);
-await saca('3_grupo', 1000, 640, `await Estudio.ui.ponPokemon(${f('lucario')});await Estudio.ui.ponPokemon(${f('lapras')},{junto:true});`);
-await saca('4_cerrado', 1440, 920, `await Estudio.ui.ponPokemon(${f('gyarados_male')});Estudio.ui.abre('pokemon')`);
+import path from 'node:path'; import { prueba, ok, fin } from './arnes.mjs'; import { nativo, deRepo, geoDe } from './nativo.mjs';
+const [, , REPO, SALIDA] = process.argv, f = n => JSON.stringify({ tipo: 'cobblemon', geo: geoDe(n), nombre: n });
+// quieta, con las miniaturas hechas y las 32 muestras
+const quieta = `const U=Estudio.ui,M=U.motor;M.animado(false);await U.alDia();const t=performance.now(),paso=()=>new Promise(r=>requestAnimationFrame(r));
+ const faltan=()=>[...document.querySelectorAll('.apartado:not([hidden]) .mini:not([data-sinfoto]) span')].some(x=>!x.style.backgroundImage)||!!document.querySelector('.apartado:not([hidden]) .sinfoto');
+ while((faltan()||M.muestras<32)&&performance.now()-t<40000)await paso();return [!faltan(),M.muestras]`;
+const pon = n => `await Estudio.ui.ponPokemon(${f(n)});`, abre = a => `if(Estudio.ui.abierto()!=='${a}')Estudio.ui.abre('${a}');`, ajusta = `Estudio.ui.alLado('ajustes');`;
+const casos = [
+  ['1_pokemon', 1440, 920, 1, ''], ['2_pose', 1440, 920, 1, abre('pose')], ['3_pose_ajustar', 1440, 920, 1, pon('lucario') + abre('pose') + ajusta], ['4_luz_ajustar', 1440, 920, 1, pon('umbreon') + abre('luz') + ajusta],
+  ['5_fondo', 1440, 920, 1, pon('gyarados_male') + abre('fondo')], ['6_camara', 1440, 920, 1, pon('lapras') + abre('camara')],
+  ['7_texto', 1440, 920, 1, abre('texto') + `Estudio.ui.historial.cambia(e=>{e.forma=16/9;Estudio.ui.reencuadra(e);e.texto.titulo='CHARIZARD';e.texto.sub='Presentación de skin';e.fondo={tipo:'degradado',color:'#4a3a78',color2:'#ff9d6b'};e.luz={estilo:'atardecer'}},'x');`],
+  ['8_guardar', 1440, 920, 1, pon('umbreon') + `Estudio.ui.alLado('salida');document.querySelector('#salida [data-tam=kofi]').click();`], ['9_sesion', 1440, 920, 1, `Estudio.ui.alLado('salida');document.querySelector('#salida [data-que=sesion]').click();`],
+  ['10_ventana_minima', 1000, 640, 1, pon('lucario') + `await Estudio.ui.ponPokemon(${f('lapras')},{junto:true});` + abre('luz') + ajusta], ['11_escala_150', 1280, 720, 1.5, abre('texto')], ['12_pantalla_grande', 2560, 1440, 1, pon('rayquaza') + abre('pose')],
+];
+const hazlo = async ([nombre, ancho, alto, escala, pasos]) => prueba('/estudio.html', async p => {
+  await p.hasta('window.Estudio&&Estudio.ui&&Estudio.ui.lista', 'el estudio'); await p.ev(pasos); const q = await p.ev(quieta); ok(nombre + ' lista', q[0] && q[1] >= 32, q);
+  const mal = await p.ev(`return [...document.querySelectorAll('button,input,select')].filter(e=>e.offsetParent&&!e.closest('#fichas,.tira,.enescena,.lado,.cols,.origen')).filter(e=>{const r=e.getBoundingClientRect();return r.left<0||r.top<0||r.right>innerWidth+.5||r.bottom>innerHeight+.5||!(t=>t&&(e.contains(t)||t.contains(e)))(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2))}).map(e=>e.id||e.dataset.id||e.textContent)`);
+  ok(nombre + ': nada tapado ni cortado', !mal.length, mal); await p.foto(path.join(SALIDA, nombre + '.png'));
+}, { invoke: { ...nativo(), get_model: deRepo(REPO) }, ancho, alto, escala });
+const cola = casos.slice(); await Promise.all([1, 2, 3].map(async () => { for (let c; (c = cola.shift());) await hazlo(c); }));
 fin();
