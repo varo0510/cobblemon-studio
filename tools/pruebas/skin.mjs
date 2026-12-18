@@ -14,7 +14,7 @@ await prueba('/vacia.html', async p => {
     return [a.avisos,b.avisos,c.avisos,await pinta(b),await pinta(c),Estudio.Skin.postura(a,'standing'),Estudio.Skin.postura(b,'standing').clips]`);
   ok('sin animación: avisa y no falla', r[0].join() === 'sin-animacion' && r[5] && r[5].clips.length === 0, r);
   ok('sin textura o rota: avisa y pinta una de relleno', r[1].join() === 'sin-textura' && r[2].includes('textura-rota') && r[3] && r[4], r);
-  ok('sin idle de pie: usa la primera animación', r[6][0] === 'animation.b.swim', r[6]);
+  ok('sin ninguna de pie: en reposo, no nadando', r[6].length === 0, r[6]);
   const e = await p.ev(`let m='';try{await Estudio.Skin.deModelo({geo:{},nombre:'z'})}catch(x){m=x.message}return m`); ok('un archivo que no es un modelo lo dice claro', /no es un modelo/i.test(e), e);
   const g = await p.ev(`const G=Estudio.Gif(32,10);for(let i=0;i<3;i++){const d=new Uint8ClampedArray(32*32*4);for(let k=0;k<d.length;k+=4){d[k]=i*80;d[k+1]=90;d[k+3]=255}await G.añade(d)}const b=new Uint8Array(await (await G.saca(0)).arrayBuffer());return String.fromCharCode(...b.slice(0,6))+b[6]+','+b[b.length-1]`); ok('GIF válido', g === 'GIF89a32,59', g);
   const q = await p.ev(`const e=new THREE.Scene(),P=Estudio.Particulas.crea({escena:e});const s={fuente:{imagen:async()=>png('#fff')},particulas:{chispa:{particle_effect:{description:{identifier:'cobblemon:chispa',basic_render_parameters:{texture:'textures/particles/c'}},components:{'minecraft:emitter_rate_instant':{num_particles:5},'minecraft:particle_lifetime_expression':{max_lifetime:1}}}}}};

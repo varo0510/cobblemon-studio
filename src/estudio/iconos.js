@@ -5,7 +5,7 @@
 // ============================================================================
 'use strict';
 (function () {
-  const Estudio = window.Estudio, ui = Estudio.ui, VER = 'v1|', LADO = 96, hechos = new Map(), quieren = new Set(), clave = f => VER + JSON.stringify(f), $ = id => document.getElementById(id);
+  const Estudio = window.Estudio, ui = Estudio.ui, VER = 'v2|', LADO = 96, hechos = new Map(), quieren = new Set(), clave = f => VER + JSON.stringify(f), $ = id => document.getElementById(id);
   let motor = null, va = false, fallos = 0, descanso = 0, bd = null;
   const abreBD = () => bd || (bd = new Promise((r, j) => { const q = indexedDB.open('cs-iconos', 1); q.onupgradeneeded = () => q.result.createObjectStore('i'); q.onsuccess = () => r(q.result); q.onerror = () => j(q.error); }));
   const lee = async k => { try { const q = (await abreBD()).transaction('i').objectStore('i').get(k); return await new Promise(r => { q.onsuccess = () => r(q.result); q.onerror = () => r(null); }); } catch (e) { return null; } };
@@ -13,7 +13,7 @@
   const viste = (ficha, src) => { const c = ficha.querySelector('.retrato'); if (c && !c.querySelector('img')) { const i = new Image(); i.alt = ''; i.src = src; c.replaceChildren(i); } }, espera = ms => new Promise(r => setTimeout(r, ms));
   async function retrata(f) {
     if (!motor) { motor = Estudio.creaMotor(document.createElement('canvas')); motor.muestra(false); }
-    return motor.miniatura({ v: 1, actores: [{ id: 1, fuente: f, escala: 1, t: 0.6, particulas: false }], elegido: 1, luz: { estilo: 'suave' }, fondo: { tipo: 'auto' }, camara: null }, LADO, { muestras: 6, encuadre: { frac: 0.9 } });
+    return motor.miniatura({ v: 1, actores: [{ id: 1, fuente: f, escala: 1, t: 0.6, particulas: false }], elegido: 1, luz: { estilo: 'suave' }, fondo: { tipo: 'auto' }, camara: null }, LADO, { muestras: 6, encuadre: { masa: true } });
   }
   async function corre() {
     if (va) return; va = true;
@@ -27,7 +27,7 @@
     } finally { va = false; }
   }
   const ojo = new IntersectionObserver(es => { for (const e of es) { if (e.isIntersecting) quieren.add(e.target); else quieren.delete(e.target); } corre(); }, { root: $('fichas'), rootMargin: '40px' });
-  Estudio.iconos = {
+  Estudio.iconos = { retrata,
     pon(ficha, fuente) { ficha._fuente = fuente; const u = hechos.get(clave(fuente)); if (u) viste(ficha, u); else ojo.observe(ficha); },
     limpia() { ojo.disconnect(); quieren.clear(); },
     olvida(raiz) { for (const k of [...hechos.keys()]) if (JSON.parse(k.slice(VER.length)).raiz === raiz) hechos.delete(k); },

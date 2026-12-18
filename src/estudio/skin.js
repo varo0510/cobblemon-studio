@@ -102,7 +102,7 @@
     if (!skin.poser) {
       const suyas = () => Object.keys(skin.anim.animations).filter(n => n.split('.')[1] === skin.especie);
       if (!suyas().length && await deserie()) Object.assign(skin.anim.animations, (skin._serie.animation || {}).animations || {});
-      S.poserDeSerie(skin, suyas());
+      S.poserDeSerie(skin, suyas(), (skin._serie || {}).poses);
     }
     // las partículas del pack (por identificador)
     skin.particulas = {};
@@ -155,17 +155,29 @@
   S.cargaTex = url => new Promise((ok, mal) => new THREE.TextureLoader().load(url, t => { t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.encoding = THREE.sRGBEncoding; t.flipY = true; t.needsUpdate = true; ok(t); }, undefined, () => mal(new Error('no carga ' + url))));
 
   // postura de pie y de combate con las animaciones que haya (cuando no se tiene el poser de Cobblemon)
-  S.poserDeSerie = function (skin, nombres) {
-    const busca = re => nombres.find(n => re.test(n)), pie = busca(/\.ground_idle$/) || busca(/(^|[._])idle$/) || busca(/idle/), lucha = busca(/\.battle_idle$/);
-    const q = n => { const [, g, ...x] = n.split('.'); return ["q.bedrock('" + g + "','" + x.join('.') + "')"]; };
-    if (pie) skin.poser = { poses: Object.assign({ standing: { poseTypes: ['STAND', 'NONE'], animations: q(pie) } }, lucha ? { battle: { isBattle: true, poseTypes: ['STAND'], animations: q(lucha) } } : {}) };
+  // `poses`: lo que dice el juego de este modelo (tools/posturas-indice.py): {standing: {clips, ocultos, giros, sobran}, battle…}.
+  // Lo que falte se adivina por el nombre, de más a menos parecido a estar de pie: nunca un parpadeo ni un grito (andando, si es lo único que trae: Poliwrath).
+  const DE_PIE = [/\.ground_idle$/, /\.(idle|idle_ground|stand|standing)$/, /\.ground_idle/, /\.air_idle/, /\.water_idle/, /\.surfacewater_idle/, /\.(?!battle)[^.]*idle/, /\.battle_idle/, /\.(pose|render|demopose)$/, /_fetus\.sleep$/, /\.gooping$/, /\.ground_walk$/];
+  S.poserDeSerie = function (skin, nombres, poses) {
+    const busca = re => nombres.find(n => re.test(n)), q = n => { const [, g, ...x] = n.split('.'); return "q.bedrock('" + g + "','" + x.join('.') + "')"; };
+    const de = (k, si) => { const x = (poses || {})[k] || {}, suyos = (x.clips || []).map(c => 'animation.' + c).filter(c => nombres.includes(c)), ns = suyos.length ? suyos : si ? [si] : [];
+      return { animations: ns.map(q), sobran: x.sobran, transformedParts: [...(x.ocultos || []).map(part => ({ part, isVisible: false })), ...Object.entries(x.giros || {}).map(([part, rotation]) => ({ part, rotation }))] }; };
+    const P = { standing: Object.assign({ poseTypes: ['STAND', 'NONE'] }, de('standing', DE_PIE.map(busca).find(Boolean))) }, lucha = de('battle', busca(/\.battle_idle$/));
+    if (lucha.animations.length) P.battle = Object.assign({ isBattle: true, poseTypes: ['STAND'] }, lucha);
+    for (const k of Object.keys(poses || {})) if (!P[k] && k !== 'battle') P[k] = Object.assign({ poseTypes: [] }, de(k));
+    skin.poser = { poses: P };
+  };
+  // qué partes esconde o gira la postura (y, si suena una animación de otra, esa: volando salen las alas abiertas)
+  S.partes = function (skin, postura, clip) {
+    const P = (skin.poser && skin.poser.poses) || {}, tiene = p => (p.animations || []).some(s => (partePoser(s) || {}).clip === clip), def = postura && postura.def, d = (clip && !(def && tiene(def)) && Object.values(P).find(tiene)) || def || {}, ts = (d.transformedParts || []).filter(t => t && t.part);
+    return { ocultos: ts.filter(t => t.isVisible === false).map(t => t.part), giros: ts.filter(t => Array.isArray(t.rotation)).map(t => [t.part, t.rotation.map(Number)]), sobran: d.sobran || [] };
   };
   // un modelo suelto (del repositorio de Cobblemon o arrastrado) como si fuera una skin. Las imágenes, en data URL.
   // Lo que falte no es un error: se avisa en `avisos` (sin-animacion, sin-textura, textura-rota) y se ve igualmente.
   // la textura gris que se pone cuando falta la buena
   S.relleno = geo => { const d = geo['minecraft:geometry'][0].description || {}, c = document.createElement('canvas'); c.width = Math.min(1024, d.texture_width || 64); c.height = Math.min(1024, d.texture_height || 64); const x = c.getContext('2d');
       x.fillStyle = '#b9bdc6'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#a5aab5'; for (let i = 0; i < c.width; i += 4) for (let j = (i / 4 % 2) * 4; j < c.height; j += 8) x.fillRect(i, j, 4, 4); return c.toDataURL(); };
-  S.deModelo = async function ({ geo, textura, shiny, capas, animacion, nombre }) {
+  S.deModelo = async function ({ geo, textura, shiny, capas, animacion, nombre, poses }) {
     const g = geo && geo['minecraft:geometry']; if (!Array.isArray(g) || !g[0] || !Array.isArray(g[0].bones)) throw new Error('El archivo no es un modelo de Cobblemon (.geo.json)');
     const avisos = [], imgs = {}, pon = u => { const k = 'i' + Object.keys(imgs).length; imgs[k] = u; return k; };
     const vale = async u => { try { (await S.cargaTex(u)).dispose(); return true; } catch (e) { return false; } };
@@ -178,8 +190,7 @@
       fuente: { imagen: async k => imgs[k] }, textura: serie([textura]), capas: buenas.map(c => Object.assign(serie(c.frames, true), { brilla: true })) };
     if (shiny) { skin.texturaShiny = serie([shiny]); skin.capasShiny = buenas.map((c, i) => c.shiny ? serie(c.shiny, true) : skin.capas[i]); }
     const ns = Object.keys(skin.anim.animations).filter(n => n.split('.').length > 2);
-    if (!ns.length) { avisos.push('sin-animacion'); skin.poser = { poses: { standing: { poseTypes: ['STAND', 'NONE'], animations: [] } } }; }
-    else { S.poserDeSerie(skin, ns); if (!skin.poser) { const [, x, ...y] = ns[0].split('.'); skin.poser = { poses: { standing: { poseTypes: ['STAND', 'NONE'], animations: ["q.bedrock('" + x + "','" + y.join('.') + "')"] } } }; } }
+    if (!ns.length) avisos.push('sin-animacion'); S.poserDeSerie(skin, ns, poses);
     return skin;
   };
 
@@ -204,7 +215,7 @@
     const p = (async () => {
       if (f.tipo === 'pack') { const fu = S.fuenteCarpeta(f.raiz), o = { especie: f.especie, aspecto: f.aspecto }, s = await S.lee(fu, o); return shiny && s.shinyAparte ? S.lee(fu, Object.assign({ shiny: true }, o)) : s; }
       if (f.tipo === 'suelto') return leeSuelto(S.fuenteCarpeta(f.raiz), f.rel);
-      if (f.tipo === 'cobblemon') { const r = await Estudio.invoca('get_model', { geo: f.geo }); if (r && r.error) throw new Error(r.error); return S.deModelo({ geo: r.geo, textura: r.texture, shiny: r.shiny, capas: r.capas, animacion: r.animation, nombre: f.nombre || r.name }); }
+      if (f.tipo === 'cobblemon') { const r = await Estudio.invoca('get_model', { geo: f.geo }); if (r && r.error) throw new Error(r.error); return S.deModelo({ geo: r.geo, textura: r.texture, shiny: r.shiny, capas: r.capas, animacion: r.animation, poses: r.poses, nombre: f.nombre || r.name }); }
       const d = await Estudio.archivos[f.clave]; if (!d) throw new Error('El modelo ya no está: vuelve a añadirlo'); return S.deModelo(d);
     })();
     abiertas.set(k, p); p.catch(() => abiertas.delete(k));   // (un fallo no se recuerda: «Reintentar» vuelve a pedirlo)
