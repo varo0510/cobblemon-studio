@@ -607,14 +607,16 @@ function setOrbit(angle){ if(!orbitBase) beginOrbit(); const b=orbitBase, az=b.a
 function applyTurnFrame(prog){ const ang=spinStart+prog*Math.PI*2; if(spinModeVal()==='camera') setOrbit(ang); else spinModelTo(ang); }
 function applyTransform(a){ a.group.position.set(a.t.x,a.t.y,a.t.z); a.group.rotation.set(0,a.t.rotY,0); a.group.scale.setScalar(a.t.scale); }
 const DEG=Math.PI/180;
-function applyPose(a){ if(!a.pose||!a.bones) return; const anim=(a.clip&&a.clip.bones)||null; for(const bn in a.pose){ const g=a.bones[bn]; if(!g) continue; const P=a.pose[bn]; const r=g.userData.rest;
-  if(anim&&anim[bn]){ g.rotation.x+=P[0]*DEG; g.rotation.y+=P[1]*DEG; g.rotation.z+=P[2]*DEG; }   // el clip ya puso reposo+anim este frame → sumamos pose encima
+function applyPose(a){ if(!a.pose||!a.bones) return; const enClip=b=>!!((a.clip&&a.clip.bones[b])||(a.baseClip&&a.baseClip.bones[b])); for(const bn in a.pose){ const g=a.bones[bn]; if(!g) continue; const P=a.pose[bn]; const r=g.userData.rest;
+  if(enClip(bn)){ g.rotation.x+=P[0]*DEG; g.rotation.y+=P[1]*DEG; g.rotation.z+=P[2]*DEG; }   // el clip ya puso reposo+anim este frame → sumamos pose encima
   else { g.rotation.set(r.rx+P[0]*DEG, r.ry+P[1]*DEG, r.rz+P[2]*DEG); } } }                       // sin animar este frame → absoluta (idempotente, no se acumula)
+// postura de un actor en el instante t: animación BASE congelada en su frame → la principal encima (manda en sus huesos) → pose a mano. La usan la vista y el GIF
+function animateActor(a,t){ if(window.applyAnimClip){ if(a.baseClip) window.applyAnimClip(a.model,a.baseClip,a.baseT||0); if(a.clip) window.applyAnimClip(a.model,a.clip,t); } applyPose(a); }
 let recording=false, turntable=false, recStart=0, recDur=4000, mediaRec=null, recCamPos=null, recCamTgt=null;
 let capturing=false;   // exportGIF/contactSheet: el render lo hace el exportador; loop() NO debe pisar cámara/stage (ni mover por inercia) entre frames
 function loop(){ requestAnimationFrame(loop); if(capturing) return; resize3(); const now=performance.now();
   if(tc.object&&tc.object.parent===null) tc.detach();   // blindaje: nunca apuntar a un group fuera del grafo
-  for(const a of actors){ if(a.clip&&window.applyAnimClip){ const t=a.animOn?((now-a.animStart)/1000):(a.frameT||0); window.applyAnimClip(a.model,a.clip,t); } applyPose(a);
+  for(const a of actors){ animateActor(a, a.animOn?((now-a.animStart)/1000):(a.frameT||0));
     if(!(gizmoDragging&&tc.object===a.group)) applyTransform(a); }   // durante el arrastre del gizmo, él manda (no pelear por el frame)
   if(autoOrbit&&!recording){ autoAng+=autoSpeed; spinModelTo(autoAng); }
   if(flying){ const f=new THREE.Vector3(); camera.getWorldDirection(f); const rt=new THREE.Vector3().crossVectors(f,camera.up).normalize(); const fast=flyKeys['shift']?2.6:1; const mv=new THREE.Vector3();
@@ -645,7 +647,7 @@ async function buildActor(name, geoJson, textureUrl, animationJson, shinyUrl){
   inner.updateMatrixWorld(true); const bb=new THREE.Box3().setFromObject(inner),c=bb.getCenter(new THREE.Vector3()); inner.position.set(-c.x,-bb.min.y,-c.z);   // base al suelo y centrado
   const group=new THREE.Group(); group.add(inner);
   const animNames=(animationJson&&animationJson.animations)?Object.keys(animationJson.animations):[];
-  const a={ id:++actorSeq, name, model:inner, group, mat, texNormal:tex, texShiny:null, shinyUrl:shinyUrl||null, useShiny:false, bones, pose:{}, poseOpen:{}, animation:animationJson, animNames, clip:null, animOn:true, animStart:performance.now(), frameT:0, t:{x:0,y:0,z:0,rotY:0,scale:1} };
+  const a={ id:++actorSeq, name, model:inner, group, mat, texNormal:tex, texShiny:null, shinyUrl:shinyUrl||null, useShiny:false, bones, pose:{}, poseOpen:{}, animation:animationJson, animNames, clip:null, baseClip:null, baseT:0, animOn:true, animStart:performance.now(), frameT:0, t:{x:0,y:0,z:0,rotY:0,scale:1} };
   if(animNames.length&&window.buildAnimClip) a.clip=window.buildAnimClip(animationJson);
   const span=Math.max(bb.max.x-bb.min.x,10); a.t.x=actors.length?(actors.length%2?1:-1)*Math.ceil(actors.length/2)*span:0;   // reparte a los lados
   stage.add(group); actors.push(a); selectActor(actors.length-1); if(actors.length===1) frameAll();
@@ -682,8 +684,10 @@ function renderActorList(){ updateHud(); updateExportBar(); const el=$('actorLis
   actors.forEach((a,i)=>{ const d=document.createElement('div'); d.className='actor-row'+(i===sel?' on':''); const n=document.createElement('span'); n.className='an'; n.textContent=a.name.replace(/_/g,' '); const x=document.createElement('span'); x.className='ax'; x.textContent='✕'; x.title='Quitar'; x.onclick=e=>{ e.stopPropagation(); removeActor(i); }; d.appendChild(n); d.appendChild(x); d.onclick=()=>selectActor(i); el.appendChild(d); }); }
 function renderActorProps(){ const el=$('actorProps'); if(sel<0||!actors[sel]){ el.innerHTML=''; return; } const a=actors[sel];
   const opts=a.animNames.map(n=>'<option value="'+esc(n)+'"'+(a.clip&&a.clip.name===n?' selected':'')+'>'+esc(n.replace(/^animation\.[^.]+\./,''))+'</option>').join('');
+  const baseOpts='<option value="">Ninguna</option>'+a.animNames.map(n=>'<option value="'+esc(n)+'"'+(a.baseClip&&a.baseClip.name===n?' selected':'')+'>'+esc(n.replace(/^animation\.[^.]+\./,''))+'</option>').join('');
+  const baseUI=a.animNames.length>1?('<label class="pl" title="Mezcla otra animación, congelada en un frame, por debajo de la principal. Se nota en los huesos que la principal no mueve (útil para hacer caras).">Animación base (mezclar)</label><select id="acBase" onchange="setActorBase(this.value)" style="width:100%">'+baseOpts+'</select>'+(a.baseClip&&a.baseClip.length?('<label class="pl">Frame de la base</label><input type="range" id="acBaseT" min="0" max="'+a.baseClip.length.toFixed(2)+'" step="0.02" value="'+(a.baseT||0).toFixed(2)+'" oninput="setBaseFrame(this.value)">'):'')):'';
   el.innerHTML='<div class="muted" style="margin-bottom:4px;text-transform:capitalize">'+a.name.replace(/_/g,' ')+'</div>'+
-    (a.animNames.length?('<label class="pl">Animación</label><div class="row2"><select id="acAnim" onchange="setActorAnim(this.value)" style="flex:1">'+opts+'</select><button class="btn small" id="acPlay" onclick="toggleActorAnim()" title="Reproducir/pausar">'+(a.animOn?'⏸':'▶')+'</button></div>'+(a.clip&&a.clip.length?('<label class="pl">Frame (congelar pose)</label><input type="range" min="0" max="'+a.clip.length.toFixed(2)+'" step="0.02" value="'+(a.frameT||0).toFixed(2)+'" oninput="setFrame(this.value)">'):'')):'<div class="muted">Sin animaciones</div>')+
+    (a.animNames.length?('<label class="pl">Animación</label><div class="row2"><select id="acAnim" onchange="setActorAnim(this.value)" style="flex:1">'+opts+'</select><button class="btn small" id="acPlay" onclick="toggleActorAnim()" title="Reproducir/pausar">'+(a.animOn?'⏸':'▶')+'</button></div>'+(a.clip&&a.clip.length?('<label class="pl">Frame (congelar pose)</label><input type="range" min="0" max="'+a.clip.length.toFixed(2)+'" step="0.02" value="'+(a.frameT||0).toFixed(2)+'" oninput="setFrame(this.value)">'):'')):'<div class="muted">Sin animaciones</div>')+baseUI+
     '<label class="pl">Rotación</label><input type="range" id="acRot" min="0" max="360" value="'+Math.round((((a.t.rotY%(2*Math.PI))+2*Math.PI)%(2*Math.PI))*180/Math.PI)+'" oninput="setT(\'rotY\',this.value*Math.PI/180)">'+
     '<label class="pl">Tamaño</label><input type="range" id="acScale" min="20" max="300" value="'+Math.round(a.t.scale*100)+'" oninput="setT(\'scale\',this.value/100)">'+
     '<label class="pl">Altura</label><input type="range" id="acY" min="-20" max="50" value="'+Math.round(a.t.y)+'" oninput="setT(\'y\',+this.value)">'+
@@ -741,6 +745,9 @@ function frameSelected(){ if(sel<0||!actors[sel]) return; stage.updateMatrixWorl
   if(camera.isOrthographicCamera){ camera.zoom=1; orthoSize=r*0.95; updateCamAspect((canvas.clientWidth||1)/(canvas.clientHeight||1)); } tcResize(); }
 function toggleGizmoVisible(){ userGizmoHidden=!userGizmoHidden; }
 function setActorAnim(name){ const a=actors[sel]; if(!a)return; if(window.resetToRest) window.resetToRest(a.model); /* el clip solo escribe SUS huesos: sin esto, los de la animación anterior se quedaban puestos */ a.clip=window.buildAnimClip(a.animation,name); a.animStart=performance.now(); a.animOn=true; a.frameT=0; renderActorProps(); }
+// base: arranca a MITAD de su duración (en el frame 0 casi todas están en reposo y no se vería nada)
+function setActorBase(name){ const a=actors[sel]; if(!a)return; if(window.resetToRest) window.resetToRest(a.model); a.baseClip=name?window.buildAnimClip(a.animation,name):null; if(a.baseClip) a.baseClip.loop=false; /* congelada: en bucle, el último frame volvería al 0 */ a.baseT=a.baseClip?(a.baseClip.length||0)/2:0; renderActorProps(); }
+function setBaseFrame(v){ const a=actors[sel]; if(!a||!a.baseClip)return; a.baseT=+v; }
 function toggleActorAnim(){ const a=actors[sel]; if(!a)return; a.animOn=!a.animOn; if(a.animOn){ a.animStart=performance.now()-(a.frameT||0)*1000; } else { a.frameT=((performance.now()-a.animStart)/1000)%((a.clip&&a.clip.length)||1); } renderActorProps(); }
 function setFrame(v){ const a=actors[sel]; if(!a||!a.clip)return; a.frameT=+v; a.animOn=false; const b=$('acPlay'); if(b) b.textContent='▶'; }   // congelar pose en un frame concreto
 
@@ -1004,10 +1011,9 @@ async function exportGIF(seconds, turntable){
   const matOpaque=new Set(); for(const a of actors){ if(a.model) a.model.traverse(o=>{ if(o.isMesh&&o.material){ (Array.isArray(o.material)?o.material:[o.material]).forEach(m=>{ if(m&&m.transparent){ matOpaque.add(m); m.transparent=false; m.depthWrite=true; m.needsUpdate=true; } }); } }); }
   try{
     for(let i=0;i<frames;i++){ const prog=i/frames;   // prog 0..(1-1/frames): nunca llega a 1 → el bucle no duplica el primer frame
-      for(const a of actors){ if(a.clip&&window.applyAnimClip){ let at;
-        if(a.animOn){ const L=a.clip.length||1; const cyc=Math.max(1,Math.round((seconds||4)/L)); at=prog*L*cyc; }   // ciclos ENTEROS del idle a lo largo del GIF → idle sin corte al reiniciar
-        else at=(a.frameT||0);
-        window.applyAnimClip(a.model,a.clip, at); } }
+      for(const a of actors){ let at=a.frameT||0;
+        if(a.animOn&&a.clip){ const L=a.clip.length||1; const cyc=Math.max(1,Math.round((seconds||4)/L)); at=prog*L*cyc; }   // ciclos ENTEROS del idle a lo largo del GIF → idle sin corte al reiniciar
+        animateActor(a, at); }
       if(turntable) applyTurnFrame(prog);
       rigToCamera();   // sombreado constante → sin parpadeo de tonos
       renderer.render(scene,camera);
