@@ -15,18 +15,21 @@
     let actual = copia(inicial), clave = null; const atras = [], delante = [], oyen = [];
     const avisa = que => { for (const f of oyen) f(que); };
     const H = {
+      cerrado: false,   // mientras se guarda: nada cambia la escena
       get estado() { return actual; }, get puedeDeshacer() { return atras.length > 0; }, get puedeRehacer() { return delante.length > 0; },
       get deshara() { return atras.length ? atras[atras.length - 1].etiqueta : ''; }, get rehara() { return delante.length ? delante[delante.length - 1].etiqueta : ''; },
       cambia(fn, etiqueta, { junta } = {}) {
-        const nuevo = copia(actual); fn(nuevo); if (JSON.stringify(nuevo) === JSON.stringify(actual)) return false;
+        if (H.cerrado) return false; const nuevo = copia(actual); fn(nuevo); if (JSON.stringify(nuevo) === JSON.stringify(actual)) return false;
         if (!(junta && junta === clave && atras.length)) { atras.push({ estado: actual, etiqueta }); if (atras.length > tope) atras.shift(); }
         clave = junta || null; actual = nuevo; delante.length = 0; avisa('cambia'); return true;
       },
       suelta() { clave = null; },   // acabó el arrastre: el siguiente ya es otro paso
       // lo que no es una decisión del usuario (la cámara que calcula el encuadre) se apunta sin crear un paso
       anota(fn) { fn(actual); },
-      deshaz() { const p = atras.pop(); if (!p) return false; delante.push({ estado: actual, etiqueta: p.etiqueta }); actual = p.estado; clave = null; avisa('deshaz'); return true; },
-      rehaz() { const p = delante.pop(); if (!p) return false; atras.push({ estado: actual, etiqueta: p.etiqueta }); actual = p.estado; clave = null; avisa('rehaz'); return true; },
+      // un cambio que no se ha podido pintar: fuera, como si no se hubiera hecho
+      descarta() { const p = atras.pop(); if (!p) return false; actual = p.estado; clave = null; avisa('descarta'); return true; },
+      deshaz() { if (H.cerrado) return false; const p = atras.pop(); if (!p) return false; delante.push({ estado: actual, etiqueta: p.etiqueta }); actual = p.estado; clave = null; avisa('deshaz'); return true; },
+      rehaz() { if (H.cerrado) return false; const p = delante.pop(); if (!p) return false; atras.push({ estado: actual, etiqueta: p.etiqueta }); actual = p.estado; clave = null; avisa('rehaz'); return true; },
       on(f) { oyen.push(f); return H; },
     };
     return H;

@@ -33,7 +33,7 @@
   let catalogo = [];
   function quien(f) {
     if (f.tipo === 'pack') return { nombre: bonito(f.especie), forma: f.aspecto.split('+').map(bonito).join(' + ') };
-    if (f.tipo === 'archivo') return { nombre: f.nombre || 'Mi modelo', forma: '' };
+    if (f.tipo === 'archivo' || f.tipo === 'suelto') return { nombre: f.nombre || 'Mi modelo', forma: '' };
     const c = catalogo.find(x => x.fuente.geo === f.geo); return c || (f.geo ? deIndice({ geo: f.geo, name: f.nombre || '' }) : { nombre: bonito(f.nombre || 'Modelo'), forma: '' });
   }
   const enteroDe = f => { const q = quien(f); return q.nombre + (q.forma ? ' ' + q.forma : ''); };
@@ -41,12 +41,19 @@
   // ---------------------------------------------------------------- del historial a la pantalla
   let guardado = JSON.stringify(H.estado), tocado = false;
   const firma = e => JSON.stringify(Object.assign({}, e, { elegido: null }));
-  let puesta = ''; const deMotor = e => JSON.stringify(Object.assign({}, e, { texto: null, logo: null }));
-  async function pinta() {
-    coloca(); const e = Estudio.copia(H.estado), k = deMotor(e), pedia = !e.camara || e.camara.pide;
-    if (k !== puesta) { try { await M.pon(e); puesta = k; } catch (x) { avisa(x.message, { mal: true }); return; } if (pedia && e.camara && !e.camara.pide) { H.anota(s => { if (!s.camara || s.camara.pide) s.camara = Estudio.copia(e.camara); }); puesta = deMotor(H.estado); } viste(); }
-    refresca();
+  // se compara con lo último PEDIDO, no con lo último pintado: así, deshacer antes de que termine de cargar también llega al motor
+  let pedida = ''; const deMotor = e => JSON.stringify(Object.assign({}, e, { texto: null, logo: null }));
+  async function pinta(que) {
+    coloca(); const e = Estudio.copia(H.estado), k = deMotor(e), pedia = !e.camara || e.camara.pide; let bien = true;
+    if (k !== pedida) {
+      pedida = k;
+      try { if (!await M.pon(e)) return true; }   // (la adelantó otra: esa se encarga de lo demás)
+      catch (x) { if (pedida !== k) return false; avisa(x.message, { mal: true }); pedida = ''; bien = false; if (que === 'deshaz') H.rehaz(); else if (que === 'rehaz') H.deshaz(); else if (que === 'cambia') H.descarta(); return false; }
+      if (pedida === k) { if (pedia && e.camara && !e.camara.pide) { H.anota(s => { if (!s.camara || s.camara.pide) s.camara = Estudio.copia(e.camara); }); pedida = deMotor(H.estado); } viste(); }
+    }
+    alDeshacer = que === 'deshaz' || que === 'rehaz' || que === 'descarta'; refresca(); alDeshacer = false; return bien;
   }
+  let alDeshacer = false;
   // tras cambiar la pose o la forma: si el usuario no ha movido la cámara, que el encuadre se ajuste solo
   const reencuadra = e => { if (e.camara && e.camara.auto) e.camara.pide = true; };
   function viste() {   // la interfaz se tiñe del Pokémon
@@ -62,7 +69,7 @@
     if (abierto && APARTADOS[abierto].refresca) APARTADOS[abierto].refresca(); pintaAjustes(); if (lado === 'salida') Estudio.guardar.pinta();
   }
   let pintando = Promise.resolve();
-  H.on(() => { tocado = true; pintando = pinta(); try { parent.csNoteDirty && parent !== window && parent.csNoteDirty(); } catch (e) {} });
+  H.on(que => { tocado = true; pintando = pinta(que); try { parent.csNoteDirty && parent !== window && parent.csNoteDirty(); } catch (e) {} });
   window.csFrameDirty = () => tocado && firma(H.estado) !== guardado;
   window.alMostrar = si => M.muestra(si);
 
@@ -73,15 +80,16 @@
   }
   const actor = (fuente, mas) => Object.assign({ id: nuevoId++, fuente, shiny: false, x: 0, y: 0, z: 0, giro: 0, escala: 1, postura: 'standing', anim: null, t: 0.6, animado: true, cara: null, base: null, baseT: 0, pose: {} }, mas);
   async function ponPokemon(fuente, { junto, callado } = {}) {   // primero se carga; si falla, la escena ni se entera. Gana el último clic
+    if (H.cerrado) return false; if (fuente.raiz) Estudio.Skin.olvida(fuente);
     const yo = ++peticion, nombre = enteroDe(fuente), tarda = setTimeout(() => { if (yo === peticion) espera('Trayendo a ' + nombre); }, 180);
     try {
       const skin = await Estudio.Skin.abre(fuente); if (yo !== peticion) return false;
       const poner = e => {
-        if (junto && e.actores.length) { const b = M.caja(), der = e.actores.length % 2 === 1, w = medioAncho(skin) + 3; e.actores.push(actor(fuente, { x: Math.round(der ? b.max.x + w : b.min.x - w) })); e.elegido = e.actores[e.actores.length - 1].id; }
-        else { const i = Math.max(0, e.actores.findIndex(a => a.id === e.elegido)), v = e.actores[i] || {}; e.actores[i] = actor(fuente, { x: v.x || 0, z: v.z || 0 }); e.elegido = e.actores[i].id; }
+        if (junto && e.actores.length) { const b = M.caja(), der = e.actores.length % 2 === 1, w = medioAncho(skin) + 3; e.actores.push(actor(fuente, (x => ({ x, sitio: [x, 0] }))(Math.round(der ? b.max.x + w : b.min.x - w)))); e.elegido = e.actores[e.actores.length - 1].id; }
+        else { const i = Math.max(0, e.actores.findIndex(a => a.id === e.elegido)), v = e.actores[i] || {}; e.actores[i] = actor(fuente, { x: v.x || 0, z: v.z || 0, sitio: v.sitio }); e.elegido = e.actores[i].id; }
         e.camara = null;
       };
-      if (callado) { H.anota(poner); await pinta(); } else { H.cambia(poner, (junto ? 'añadir a ' : 'poner a ') + nombre); await pintando; }
+      if (callado) { H.anota(poner); await pinta(); } else { H.cambia(poner, (junto ? 'añadir a ' : 'poner a ') + nombre); if (!await pintando) return false; }
       const av = skin.avisos || []; if (av.includes('textura-rota')) avisa('La textura de ' + nombre + ' no se puede leer: va sin ella.', { mal: true }); else if (av.includes('sin-textura')) avisa(nombre + ' no trae textura: se ve en gris.');
       return true;
     } catch (x) {
@@ -122,8 +130,9 @@
     if (id === '+carpeta') { let r; try { r = await Estudio.invoca('pick_folder', { start: carpetas[0] || '' }); } catch (x) { avisa('No se pudo abrir el selector de carpetas: ' + x.message, { mal: true }); return; } if (!r) return; id = r; }
     if (id !== 'cobblemon') {
       espera('Buscando skins'); try {
-        let hay = []; for (const s of ['', '/pack', '/resourcepack']) { const raiz = id + s; hay = (await Estudio.Skin.aspectos(Estudio.Skin.fuenteCarpeta(raiz))).map(a => { const fuente = { tipo: 'pack', raiz, especie: a.especie, aspecto: a.aspecto }, q = quien(fuente); return { num: null, nombre: q.nombre, forma: q.forma, busca: llano(q.nombre + ' ' + q.forma), fuente }; }); if (hay.length) break; }
-        if (!hay.length) { avisa('En «' + hoja(id) + '» no hay skins de Cobblemon. Elige la carpeta que tiene «assets» dentro.', { mal: true }); return; }
+        let hay = []; for (const s of ['', '/pack', '/resourcepack']) { const raiz = id + s, fu = Estudio.Skin.fuenteCarpeta(raiz); hay = (await Estudio.Skin.aspectos(fu, true)).map(a => { const fuente = { tipo: 'pack', raiz, especie: a.especie, aspecto: a.aspecto }, q = quien(fuente); return { num: null, nombre: q.nombre, forma: q.forma, busca: llano(q.nombre + ' ' + q.forma), fuente }; });
+          hay.push(...(await Estudio.Skin.sueltos(fu)).map(m => { const nombre = bonito(m.nombre); return { num: null, nombre, forma: 'modelo', busca: llano(nombre), fuente: { tipo: 'suelto', raiz, rel: m.rel, nombre } }; })); if (hay.length) break; }
+        if (!hay.length) { avisa('En «' + hoja(id) + '» no hay skins ni modelos de Cobblemon. Elige la carpeta que tiene «assets» dentro.', { mal: true }); return; }
         deCarpeta = hay; carpetas = [id, ...carpetas.filter(x => x !== id)].slice(0, 5); guarda('cs_estudio_carpetas', carpetas);
       } catch (x) { avisa('No se pudo leer la carpeta: ' + (x.message || x), { mal: true }); return; } finally { espera(''); }
     }
@@ -150,7 +159,7 @@
       const k = JSON.stringify(a.fuente) + a.shiny, nombre = enteroDe(a.fuente), act = M.actores().find(x => x.id === a.id), conShiny = !!(act && act.skin.texturaShiny), b = (hace, ico, txt, f, mas) => el('button', Object.assign({ 'data-hace': hace, 'aria-label': txt, title: txt, onclick: f }, mas), icono(ico));
       return el('li', { class: a.id === e.elegido ? 'on' : null }, retratos.has(k) ? el('img', { src: retratos.get(k), alt: '' }) : el('span', { class: 'sinfoto', 'data-k': k }), el('button', { class: 'elige', title: nombre, onclick: () => { H.anota(s => { s.elegido = a.id; }); pinta(); } }, nombre),
         el('span', { class: 'hace' }, b('shiny', 'shiny', conShiny ? 'Shiny' : 'No tiene shiny', () => H.cambia(s => { const x = s.actores.find(y => y.id === a.id); x.shiny = !x.shiny; }, 'shiny'), { 'aria-pressed': String(!!a.shiny), disabled: !conShiny }),
-          b('duplica', 'duplica', 'Duplicar', () => { const c = M.caja(); H.cambia(s => { const x = Estudio.copia(s.actores.find(y => y.id === a.id)); x.id = nuevoId++; x.x = Math.round(c.max.x + 10); s.actores.push(x); s.elegido = x.id; s.camara = null; }, 'duplicar a ' + nombre); }),
+          b('duplica', 'duplica', 'Duplicar', () => { const c = M.caja(); H.cambia(s => { const x = Estudio.copia(s.actores.find(y => y.id === a.id)); x.id = nuevoId++; x.x = Math.round(c.max.x + 10); x.sitio = [x.x, x.z]; s.actores.push(x); s.elegido = x.id; s.camara = null; }, 'duplicar a ' + nombre); }),
           b('quita', 'quita', 'Quitar', () => H.cambia(s => { s.actores = s.actores.filter(y => y.id !== a.id); if (s.elegido === a.id) s.elegido = s.actores.length ? s.actores[0].id : null; s.camara = null; }, 'quitar a ' + nombre))));
     }));
     tandaRetratos.cancelada = true; const t = tandaRetratos = { cancelada: false };
@@ -179,7 +188,7 @@
   // ---------------------------------------------------------------- controles de «Ajustar»
   // {t:'desliza'|'color'|'marca'|'lista'|'texto'|'boton'|'titulo', id, nombre, lee(estado), pon(estado, valor), …}. Arrastrar uno es un solo paso
   function controles(caja, lista) {
-    const firmaL = JSON.stringify(lista.map(c => [c.t, c.id, c.nombre, c.min, c.max, c.opciones, c.apagado]));
+    const firmaL = JSON.stringify(lista.map(c => [c.t, c.id, c.nombre, c.min, c.max, (c.opciones || []).map(o => o[0])]));
     if (caja._firma !== firmaL) { caja._firma = firmaL; caja.replaceChildren(...lista.map(c => {
       const cambia = v => { const it = caja._lista.find(x => x.id === c.id); if (it.local) it.local(v); else H.cambia(e => it.pon(e, v), c.nombre.toLowerCase(), { junta: c.id }); }, suelta = () => H.suelta(), num = x => +x;
       if (c.t === 'titulo') return el('h3', {}, c.nombre);
@@ -191,8 +200,8 @@
       return el('label', { class: 'campo' }, el('span', {}, c.nombre, el('output')), el('input', { type: 'range', min: c.min, max: c.max, step: c.paso || 'any', 'data-ajuste': c.id, oninput: ev => cambia(num(ev.target.value)), onchange: suelta }));
     })); }
     caja._lista = lista; const e = H.estado;
-    for (const c of lista) { const i = c.id && caja.querySelector(`[data-ajuste="${c.id}"]`); if (!i || c.t === 'boton' || !c.lee) continue; const v = c.lee(e);
-      if (c.t === 'marca') i.checked = !!v; else if (!(c.t === 'texto' && i === document.activeElement)) i.value = v == null ? '' : v; const o = i.parentElement.querySelector('output'); if (o) o.textContent = c.ver ? c.ver(+v) : Math.round(v * 100) / 100; }
+    for (const c of lista) { const i = c.id && caja.querySelector(`[data-ajuste="${c.id}"]`); if (!i) continue; if (c.t === 'boton') { i.disabled = !!c.apagado; continue; } if (c.t === 'lista') c.opciones.forEach((o, n) => { if (i.options[n].textContent !== o[1]) i.options[n].textContent = o[1]; }); if (!c.lee) continue; const v = c.lee(e);
+      if (c.t === 'marca') i.checked = !!v; else if (!(c.t === 'texto' && i === document.activeElement && !alDeshacer)) i.value = v == null ? '' : v; const o = i.parentElement.querySelector('output'); if (o) o.textContent = c.ver ? c.ver(+v) : Math.round(v * 100) / 100; }
   }
 
   // ---------------------------------------------------------------- apartados
@@ -217,8 +226,11 @@
     for (const c of [$('lienzo'), $('rotulo')]) Object.assign(c.style, { left: 14 + (W - w) / 2 + 'px', top: (A - h) / 2 + 'px', width: w + 'px', height: h + 'px' }); Object.assign($('reproduce').style, { left: 28 + (W - w) / 2 + 'px', bottom: (A - h) / 2 + 14 + 'px' }); rotula();
   }
   function rotula() { const c = $('rotulo'), k = Math.min(devicePixelRatio || 1, 2), w = Math.round(c.clientWidth * k), h = Math.round(c.clientHeight * k); if (!w || !h) return; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } const g = c.getContext('2d'); g.clearRect(0, 0, w, h); Estudio.rotulo.pinta(g, w, h, H.estado, rotula); }
-  new ResizeObserver(coloca).observe($('escenario'));
+  let relojTam = 0, formaVista = 0;
+  new ResizeObserver(() => { coloca(); clearTimeout(relojTam); relojTam = setTimeout(() => { const l = $('lienzo'), f = l.clientWidth / Math.max(1, l.clientHeight), cambia = formaVista && Math.abs(f / formaVista - 1) > 0.01; formaVista = f; if (cambia && !H.cerrado && H.estado.camara && H.estado.camara.auto) { H.anota(reencuadra); pintando = pinta(); } }, 120); }).observe($('escenario'));
 
+  // mientras se guarda, la escena no se toca: ni con el ratón, ni con el teclado, ni desde las bandejas
+  function bloquea(si) { H.cerrado = si; for (const q of ['#bandeja', '#barra', '#ajustes', '#arriba .grupo:first-child', '#reproduce']) document.querySelector(q).inert = si; document.body.classList.toggle('ocupada', si); }
   // ---------------------------------------------------------------- mandos
   // parar deja cada Pokémon en el instante en que se ve; animar lo retoma desde ahí
   function reproduce() { const va = H.estado.actores.some(a => a.animado); H.cambia(e => { for (const a of e.actores) { if (a.animado) a.t = +M.tiempo(a.id).toFixed(3); a.animado = !va; } }, va ? 'parar' : 'animar'); }
@@ -235,7 +247,7 @@
     return { nombre: 'bola', geo: { 'minecraft:geometry': [{ description: { texture_width: 16, texture_height: 16 }, bones: [{ name: 'body', pivot: [0, n, 0], cubes: cubos }] }] }, textura: k.toDataURL() };
   }
 
-  Estudio.ui = { abre, ponPokemon, avisa, espera, el, icono, tira, controles, apartado, caja, botonAjustar, alLado, coloca, rotula, reencuadra, reproduce, enteroDe, abierto: () => abierto, refresca, refrescaAjustes: pintaAjustes, refrescaApartado(id) { if (abierto === id) APARTADOS[id].refresca(); }, pon(id, d) { Object.assign(APARTADOS[id], d); }, alDia: () => pintando, rotulos: () => Estudio.rotulo.mide($('rotulo').width, $('rotulo').height, H.estado), motor: M, historial: H, lista: false, guardada() { guardado = firma(H.estado); tocado = false; try { parent !== window && parent.csNoteDirty && parent.csNoteDirty(); } catch (e) {} } };
+  Estudio.ui = { bloquea, abre, ponPokemon, avisa, espera, el, icono, tira, controles, apartado, caja, botonAjustar, alLado, coloca, rotula, reencuadra, reproduce, enteroDe, abierto: () => abierto, refresca, refrescaAjustes: pintaAjustes, refrescaApartado(id) { if (abierto === id) APARTADOS[id].refresca(); }, pon(id, d) { Object.assign(APARTADOS[id], d); }, alDia: () => pintando, rotulos: () => Estudio.rotulo.mide($('rotulo').width, $('rotulo').height, H.estado), motor: M, historial: H, lista: false, guardada() { guardado = firma(H.estado); tocado = false; try { parent !== window && parent.csNoteDirty && parent.csNoteDirty(); } catch (e) {} } };
   Estudio.ui.arranca = async () => {
     document.querySelector('.escena').append(botonAjustar());
     const ORDEN = ['pokemon', 'pose', 'luz', 'fondo', 'camara', 'texto'];

@@ -65,6 +65,7 @@ export async function prueba(pagina, f, o = {}) {
       tecla: async (key, mods = 0, code) => { const cod = { Delete: 46, Escape: 27, Enter: 13, Tab: 9, ArrowLeft: 37, ArrowRight: 39, ' ': 32 }[key] || key.toUpperCase().charCodeAt(0);
         const p = { key, code: code || (key.length === 1 && /[a-z]/i.test(key) ? 'Key' + key.toUpperCase() : key), modifiers: mods, windowsVirtualKeyCode: cod }; await cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', ...p }); await cdp('Input.dispatchKeyEvent', { type: 'keyUp', ...p }); },
       escribe: t => cdp('Input.insertText', { text: t }),
+      teclea: async t => { for (const c of t) { const v = c.toUpperCase().charCodeAt(0); await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: c, text: c, windowsVirtualKeyCode: v }); await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: c, windowsVirtualKeyCode: v }); await new Promise(r => setTimeout(r, 25)); } },   // tecla a tecla, como una persona
     };
     await f(pag);
     ok('sin errores de JavaScript en ' + pagina, !errores.length, errores.slice(0, 3));

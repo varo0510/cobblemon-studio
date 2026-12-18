@@ -85,17 +85,20 @@
     async function carga(def) {
       const skin = await Estudio.Skin.abre(def.fuente, def.shiny), basura = [];
       const serie = t => t ? Promise.all(t.frames.map(async f => { const x = await Estudio.Skin.cargaTex(await skin.fuente.imagen(f)); basura.push(x); return x; })) : Promise.resolve(null);
-      const juegoTex = async (t, cs) => ({ base: await serie(t), fps: t.fps, capas: await Promise.all(cs.map(serie)), capasFps: cs.map(c => c.fps) });
+      const aviso = q => { skin.avisos = skin.avisos || []; if (!skin.avisos.includes(q)) skin.avisos.push(q); };
+      // una skin de un pack puede nombrar una textura que no está, o no nombrar ninguna: se ve en gris y se avisa. Una capa rota se quita
+      const capaO = c => serie(c).catch(() => null), juegoTex = async (t, cs) => ({ base: await serie(t), fps: t.fps, capas: await Promise.all(cs.map(capaO)), capasFps: cs.map(c => c.fps) });
+      const normal = async () => { try { if (skin.textura) return await juegoTex(skin.textura, skin.capas); aviso('sin-textura'); } catch (e) { aviso(/no está/.test(e.message) ? 'sin-textura' : 'textura-rota'); } const x = await Estudio.Skin.cargaTex(Estudio.Skin.relleno(skin.geo)); basura.push(x); return { base: [x], fps: 0, capas: skin.capas.map(() => null), capasFps: skin.capas.map(() => 0) }; };
       const a = { skin, fuente: def.fuente, tex: {}, capas: [], locs: {}, clips: {}, auto: {}, t: 0, tPrev: null };
       try {
-        a.tex.normal = await juegoTex(skin.textura, skin.capas);
-        if (skin.texturaShiny) a.tex.shiny = await juegoTex(skin.texturaShiny, skin.capasShiny || []);
+        a.tex.normal = await normal(); const van = skin.capas.map((c, i) => i).filter(i => a.tex.normal.capas[i]), cuales = X => ({ base: X.base, fps: X.fps, capas: van.map(i => X.capas[i]), capasFps: van.map(i => X.capasFps[i]) }), capasV = van.map(i => skin.capas[i]);
+        if (skin.texturaShiny) { try { a.tex.shiny = cuales(await juegoTex(skin.texturaShiny, skin.capasShiny || [])); } catch (e) {} } a.tex.normal = cuales(a.tex.normal);
         a.modelo = window.geoToThreeGroup(skin.geo, a.tex.normal.base[0]); a.grupo = new THREE.Group(); a.grupo.add(a.modelo); a.huesos = huesosDe(a.modelo);
         const mallas = a.mallas = []; a.modelo.traverse(o => { if (o.isMesh) { mallas.push(o); a.mat = o.material; } });
         if (!a.mat) a.mat = new THREE.MeshLambertMaterial({ map: a.tex.normal.base[0] });
         hombro(a.mat); a.mat.side = THREE.FrontSide; a.mat.shadowSide = THREE.FrontSide;   // como el juego (`entityCutout`): no se dibujan las caras vistas por detrás
         // lo que brilla: mallas hijas con su color a plena luz, encima (desplazamiento de profundidad mínimo: con más, los párpados escondidos asoman)
-        a.capas = skin.capas.map((c, i) => { const m = new THREE.MeshBasicMaterial({ map: a.tex.normal.capas[i][0], transparent: true, depthWrite: false, side: THREE.FrontSide, alphaTest: c.translucida ? 0.02 : 0.5, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -2 });
+        a.capas = capasV.map((c, i) => { const m = new THREE.MeshBasicMaterial({ map: a.tex.normal.capas[i][0], transparent: true, depthWrite: false, side: THREE.FrontSide, alphaTest: c.translucida ? 0.02 : 0.5, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -2 });
           if (window.uvCentroid) window.uvCentroid(m); return m; });
         a.negro = new THREE.MeshBasicMaterial({ color: 0x000000, map: a.tex.normal.base[0], alphaTest: 0.5, side: THREE.FrontSide });
         for (const o of mallas) { o.castShadow = true; o.userData.plano = esPlano(o); for (const m of a.capas) { const e = new THREE.Mesh(o.geometry, m); e.userData.emisiva = true; e.renderOrder = 2; o.add(e); } }
@@ -327,8 +330,8 @@
       const c = e.camara; if (!c || c.pide) { if (tamaño()) camara.aspect = vivo.w / vivo.h; e.camara = Object.assign({ auto: true }, calculaEncuadre(c ? { giro: c.giro, elev: c.elev, fov: c.fov, frac: c.frac, cabeza: c.cabeza } : {}), c ? { frac: c.frac, cabeza: c.cabeza } : {}); } ensucia();
     }
     async function pon(e) {   // gana la última petición; si la carga falla, la escena se queda como estaba
-      const yo = ++turno; let c; try { c = await prepara(e); } catch (x) { if (yo !== turno) return; throw x; }
-      return enCola(async () => { if (yo !== turno) { c.tira(); return; } if (c.nuevos.length) { aplica(e, c); return; } const otra = await prepara(e); aplica(e, otra); });
+      const yo = ++turno; let c; try { c = await prepara(e); } catch (x) { if (yo !== turno) return false; throw x; }
+      return enCola(async () => { if (yo !== turno) { c.tira(); return false; } if (c.nuevos.length) aplica(e, c); else aplica(e, await prepara(e)); return true; });   // true: se aplicó; false: la adelantó otra
     }
 
     // el fondo acorde: el tono que más ocupa en la skin, apagado y lejos de la claridad del modelo
@@ -369,7 +372,7 @@
         const ts = [...actores.values()].map(a => [a, a.t]), cam = estado.camara, N = Math.max(1, Math.round(o.segundos * o.fps));
         try { for (let i = 0; i < N; i++) {
           if (o.señal && o.señal.cancelada) throw new Error('cancelado');
-          for (const [a, t] of ts) { a.corre = !!a.def.animado; lleva(a, a.corre ? t + i / o.fps : t); }
+          for (const [a, t] of ts) { const desde0 = o.anima && a.def.anim && !a.def.animado; a.corre = !!a.def.animado || !!o.anima; lleva(a, desde0 ? i / o.fps : a.corre ? t + i / o.fps : t); }   // `anima`: un ataque parado se graba entero, desde el principio
           estado.camara = Object.assign({}, cam, { giro: cam.giro + (o.vuelta ? 360 * i / N : o.vaiven ? o.vaiven * Math.sin(2 * Math.PI * i / N) : 0) });
           await cada(await foto(Object.assign({}, o, { progreso: null, sinPausas: true })), i, N); if (o.progreso) o.progreso((i + 1) / N); await respira(); } }
         finally { estado.camara = cam; aplicaCamara(cam); for (const [a, t] of ts) lleva(a, t); }
