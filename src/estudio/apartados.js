@@ -72,6 +72,14 @@
     try { await createImageBitmap(f); } catch (e) { ui.avisa('Esa imagen no se puede abrir.', { mal: true }); return; }
     mios.push(m); H.cambia(e => { e.fondo = { tipo: 'imagen', url: urlDe(m), mio: m.id }; }, 'fondo: ' + m.nombre); try { await enBD('readwrite', s => s.put({ id: m.clave, name: f.name, blob: f, thumb: '' })); } catch (e) { ui.avisa('El fondo se ve, pero no se ha podido guardar para otro día.', { mal: true }); }
   }
+  // las imágenes de «Mis fondos» viven dentro de la app: aquí se sacan a una carpeta, para guardarlas o llevarlas a otro sitio
+  async function sacaMios() {
+    let dir; try { dir = await Estudio.invoca('pick_folder', { start: '' }); } catch (x) { ui.avisa('No se pudo abrir el selector de carpetas: ' + x.message, { mal: true }); return; } if (!dir) return;
+    const b64 = b => new Promise((r, j) => { const l = new FileReader(); l.onload = () => r(String(l.result).split(',')[1]); l.onerror = () => j(l.error); l.readAsDataURL(b); }), mal = []; let n = 0;
+    for (const m of mios) { n++; const ext = { 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif' }[m.blob.type] || 'png', limpio = m.nombre.replace(/[\\/:*?"<>|\u0000-\u001f]+/g, ' ').trim().slice(0, 80) || 'fondo';
+      try { await Estudio.invoca('save_files', { dir, files: [{ name: 'fondo_' + String(n).padStart(2, '0') + '_' + limpio + '.' + ext, base64: await b64(m.blob) }] }); } catch (x) { mal.push(m.nombre + ': ' + x.message); } }
+    if (mal.length) ui.avisa('No se han podido guardar ' + mal.length + ' de ' + mios.length + ' fondos. ' + mal[0], { mal: true }); else ui.avisa(mios.length === 1 ? 'Guardado 1 fondo en la carpeta.' : 'Guardados ' + mios.length + ' fondos en la carpeta.');
+  }
   const sube = (id, f) => { const i = el('input', { type: 'file', id, accept: 'image/png,image/jpeg,image/webp', hidden: true }); i.onchange = () => { f(i.files[0]); i.value = ''; }; document.body.append(i); return i; }, inFondo = sube('sube-fondo', subeFondo);
   apartado('fondo', 'Fondo', 'fondo', Object.assign(conTira('fondo', {
     items: () => [...Estudio.FONDOS, ...mios, { id: 'nuevo', nombre: 'Tu imagen', ico: 'imagen', foto: false }],
@@ -85,7 +93,8 @@
           : [{ t: 'lista', id: 'tipoFondo', nombre: 'Cómo es', opciones: [['liso', 'Liso'], ['degradado', 'Degradado, de arriba a abajo'], ['foco', 'Foco en el centro'], ['transparente', 'Sin fondo']], lee: x => x.fondo.tipo === 'auto' ? 'liso' : x.fondo.tipo, pon: (x, v) => { x.fondo = { tipo: v, color: x.fondo.color || M.colorAuto(), color2: x.fondo.color2 || '#101218' }; } },
             ...(f.tipo === 'transparente' ? [] : [{ t: 'color', id: 'color', nombre: dos ? (f.tipo === 'foco' ? 'Centro' : 'Arriba') : 'Color', lee: x => x.fondo.color || M.colorAuto(), pon: (x, v) => { if (x.fondo.tipo === 'auto') x.fondo.tipo = 'liso'; x.fondo.color = v; } }]),
             ...(dos ? [{ t: 'color', id: 'color2', nombre: f.tipo === 'foco' ? 'Bordes' : 'Abajo', lee: x => x.fondo.color2 || '#101218', pon: (x, v) => { x.fondo.color2 = v; } }] : [])]),
-        { t: 'boton', id: 'aJuego', nombre: 'Volver al que va a juego', apagado: f.tipo === 'auto', hace: () => H.cambia(x => { x.fondo = { tipo: 'auto' }; }, 'fondo a juego') }];
+        { t: 'boton', id: 'aJuego', nombre: 'Volver al que va a juego', apagado: f.tipo === 'auto', hace: () => H.cambia(x => { x.fondo = { tipo: 'auto' }; }, 'fondo a juego') },
+        ...(mios.length ? [{ t: 'boton', id: 'sacaMios', nombre: 'Guardar «Mis fondos» en una carpeta', hace: sacaMios }] : [])];
     },
   }), { abre: leeMios }));
 
