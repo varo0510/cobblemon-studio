@@ -459,7 +459,7 @@
     <div class="snav-items">
       <a class="snav-item" data-nav="paint" onclick="navPaint()">🖌️ Editor de modelos</a>
       <a class="snav-item" data-nav="paintpng" onclick="navPaintPng()">🖼️ Editor PNG</a>
-      <a class="snav-item" data-nav="photo" onclick="navPhoto()">📷 Modo foto</a>
+      <a class="snav-item" data-nav="photo" onclick="navPhoto()">📷 Estudio de fotos</a>
       <a class="snav-item" data-nav="anim" onclick="navAnim()">🎞️ Modo animar</a>
     </div>
   </div>
@@ -675,17 +675,16 @@
       </ul>
     </div></details>
 
-    <details class="gsec"><summary>📷 Modo foto</summary><div class="gbody">
-      <p>Estudio de fotografía 3D para sacarle partido a tus modelos. Coloca uno o varios Pokémon, posa con el <b>gizmo</b> (mover/rotar/escalar, también por hueso) y muévete con <b>cámara libre estilo Blender</b> (botón derecho + WASD).</p>
-      <p><b>Animación base (mezclar):</b> con un Pokémon seleccionado, congela un frame de otra animación por debajo de la principal. Se nota en los huesos que la principal no mueve; va bien para hacer caras.</p>
-      <p>Pestañas del panel derecho:</p>
+    <details class="gsec"><summary>📷 Estudio de fotos</summary><div class="gbody">
+      <p>Es la pantalla con la que abre la app. Todo lo demás (crear, editores, mundo, objetos…) está en <b>Taller</b>; desde aquí se vuelve con el botón <b>Estudio de fotos</b> de arriba. No hace falta tener ningún pack abierto.</p>
       <ul>
-        <li><b>Cámara:</b> encuadre, lente (ortográfica/perspectiva), giro automático (turntable).</li>
-        <li><b>Luz:</b> 8 estilos (Estudio, Retrato, Cine, Dramático, Suave, Atardecer, Plano, Envolvente) o control manual de <b>cada luz</b> (color, intensidad, dirección), <b>temperatura</b> en Kelvin, y sombras (activar/suavidad/opacidad).</li>
-        <li><b>Fondo:</b> color, imagen, transparente, o ciclorama de estudio.</li>
-        <li><b>Marca:</b> logo y texto (título/subtítulo) <b>arrastrables libremente</b> sobre la vista, con una mini-preview en vivo de cómo quedará la foto.</li>
-        <li><b>Salida:</b> foto PNG/JPG con resolución a elegir, GIF con giro y fps configurables, vídeo WebM, u hoja de contacto (varios ángulos en una imagen).</li>
+        <li><b>Pokémon:</b> búscalo por nombre o número, abre una carpeta o pack para ver sus skins, o arrastra tu modelo a la ventana (<code>.geo.json</code> y, si los tienes, su <code>.png</code> y su <code>.animation.json</code>). Con el <b>+</b> de cada ficha se añade junto a los que hay.</li>
+        <li><b>Pose, Luz, Fondo y Cámara:</b> se elige mirando, con miniaturas de tu propio Pokémon. Lo fino (momento de la animación, mezclar dos, girar una parte del cuerpo, cada luz…) está en <b>Ajustar</b>.</li>
+        <li><b>Texto:</b> título, línea de abajo y logo; se colocan arrastrándolos sobre la foto.</li>
+        <li><b>Con el ratón:</b> arrastra el fondo para girar, un Pokémon para moverlo, la rueda para acercar, el botón derecho para desplazar y doble clic para encuadrar.</li>
+        <li><b>Guardar:</b> foto (PNG o JPG) con tamaños para Discord, Ko-fi, móvil o fondo de pantalla; GIF, vídeo, una lámina con seis ángulos, o la <b>Sesión completa</b> con todas las tomas de presentación. Sale lo que ves.</li>
       </ul>
+      <p class="gnote">Al dejar de tocar, la imagen se afina sola en un momento: así quedará guardada.</p>
     </div></details>
 
     <details class="gsec"><summary>🎞️ Modo animar</summary><div class="gbody">
@@ -798,7 +797,6 @@
         <li><b>spawnablePositionType:</b> dónde puede aparecer (grounded = en el suelo, etc.).</li>
         <li><b>MoLang:</b> mini-lenguaje de Cobblemon para animaciones/condiciones (lo que va con <code>q.</code>).</li>
         <li><b>grouping (interacción):</b> el “disparador” de una interacción (uno de los 6 reales).</li>
-        <li><b>Turntable:</b> giro automático de la cámara o del modelo alrededor de la escena (Modo foto).</li>
       </ul>
     </div></details>
 
@@ -819,7 +817,7 @@
         <li><b>Ctrl + Enter:</b> Crear (en los asistentes).</li>
         <li><b>Esc:</b> cierra los menús.</li>
         <li><b>Botón derecho</b> sobre el formulario de un asistente: ver el JSON que va a generar o su ayuda.</li>
-        <li>En <b>Modo foto</b>, botón derecho + <b>WASD</b> = cámara libre; <b>Q/E</b> sube/baja; mantén <b>Shift</b> para ir más rápido.</li>
+        <li>En el <b>Estudio de fotos</b>: flechas para girar, <b>+</b> y <b>−</b> para acercar, <b>F</b> para encuadrar, <b>espacio</b> para parar o animar, <b>Supr</b> para quitar, <b>Ctrl+Z</b> y <b>Ctrl+Y</b> para deshacer y rehacer.</li>
       </ul>
     </div></details>
 

@@ -20,6 +20,8 @@ await prueba('/estudio.html', async p => {
   const dentro = await p.ev(`const i=await Estudio.ui.motor.captura({ancho:90,alto:160,muestras:1,transparente:true});let b=0;for(let y=0;y<160;y++){if(i.data[(y*90)*4+3]>250)b++;if(i.data[(y*90+89)*4+3]>250)b++}return b`); ok('en vertical, el Pokémon sigue entero', dentro === 0, dentro);
   // ---- texto
   await p.ev(`document.querySelector('[data-forma="16:9"]').click();await Estudio.ui.alDia()`); await p.clic('#barra [data-id=texto]');
+  ok('los mandos del texto caben sin bajar', await p.ev(`const c=document.querySelector('#apartado-texto .cols');return c.scrollHeight<=c.clientHeight+1&&c.scrollWidth<=c.clientWidth+1`));
+  ok('el botón de parar está dentro de la foto', await p.ev(`const a=document.querySelector('#reproduce').getBoundingClientRect(),b=document.querySelector('#lienzo').getBoundingClientRect();return a.left>=b.left&&a.right<=b.right&&a.bottom<=b.bottom`));
   await p.ev(`const t=document.querySelector('[data-ajuste=titulo]');t.value='CHARIZARD';t.dispatchEvent(new Event('input',{bubbles:true}))`); await pausa(60);
   const r0 = await p.ev(`return Estudio.ui.rotulos().titulo`), L = await p.ev(`const r=document.querySelector('#lienzo').getBoundingClientRect();return [r.left,r.top,r.width,r.height]`), pt = r => [L[0] + (r.x + r.w / 2) * L[2], L[1] + (r.y + r.h / 2) * L[3]];
   ok('el título sale en la foto', r0 && r0.w > 0.02, r0); const [tx, ty] = pt(r0); await p.arrastra(tx, ty, tx - L[2] * 0.25, ty - L[3] * 0.5); const r1 = await p.ev(`return Estudio.ui.rotulos().titulo`);

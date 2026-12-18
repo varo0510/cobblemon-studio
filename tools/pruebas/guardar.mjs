@@ -9,6 +9,7 @@ const aviso = `document.querySelector('#avisos').textContent`, S = `Estudio.guar
 await prueba('/estudio.html', async p => {
   await p.hasta(`window.Estudio&&Estudio.ui&&Estudio.ui.lista`, 'el estudio');
   await p.clic('#guardar'); ok('Guardar abre sus opciones', await p.ev(`return !document.querySelector('#salida').hidden`));
+  ok('sin restos en pantalla', await p.ev(`return !/null|undefined|NaN/.test(document.body.innerText)`));
   for (const [id, w, h] of [['discord', 1600, 900], ['kofi', 1200, 1200], ['movil', 1080, 1920], ['fondo', 3840, 2160]]) {
     await p.clic(`#salida [data-tam=${id}]`); await p.ev(`await Estudio.ui.alDia()`); const f = await p.ev(`const r=document.querySelector('#lienzo').getBoundingClientRect();return r.width/r.height`); salidas = []; await p.clic('#hazlo'); await p.hasta(`/Guardad/.test(${aviso})&&!${S}.ocupado`, 'guardar ' + id, 60000);
     const t = png(salidas[0][1]); ok(`${id}: ${w}×${h} exactos, y la vista ya enseñaba ese recorte`, t[0] === w && t[1] === h && Math.abs(f - w / h) < 0.02 && /\.png$/.test(salidas[0][0]), [t, f, salidas[0][0]]); await p.ev(`document.querySelector('#avisos').replaceChildren()`); }
