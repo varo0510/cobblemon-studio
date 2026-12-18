@@ -19,12 +19,31 @@ const has = (v) => v !== undefined && v !== null && String(v).trim() !== '';
 // id de especie SANEADO: quita namespace y cualquier cosa que no sea [a-z0-9_]
 // (evita generar archivos tipo "tapu koko.json" o "type: null.json" -> ids invalidos)
 const spId = (v) => String(v || '').toLowerCase().replace(/^.*:/, '').replace(/[^a-z0-9_]/g, '');
+// "mod:especie" -> {ns, sp}; si la especie no es un id válido ("mr. mime") se sanea para no crear rutas/ids ilegales
+const splitTarget = (v) => {
+  const t = String(v || '').toLowerCase().trim(); const sp = t.split(':').pop().trim();
+  return { ns: (t.includes(':') && t.split(':')[0].replace(/[^a-z0-9_.-]/g, '')) || 'cobblemon', sp: /^[a-z0-9_.-]+$/.test(sp) ? sp : spId(sp) };
+};
+// id de item/efecto/ball: minúsculas, espacios -> _, namespace por defecto; si aun así es ilegal se avisa en vez de escribirlo
+const resId = (v, ns) => {
+  let t = String(v || '').trim().toLowerCase().replace(/\s+/g, '_'); const tag = t.startsWith('#'); if (tag) t = t.slice(1);
+  if (!t.includes(':')) t = ns + ':' + t;
+  if (!/^[a-z0-9_.-]+:[a-z0-9_./-]+$/.test(t)) throw new Error('"' + v + '" no es un id válido (usa minúsculas, números y _; ej: ' + ns + ':nombre)');
+  return (tag ? '#' : '') + t;
+};
+const itemId = (v, ns) => { const t = resId(v, ns); if (t[0] === '#') throw new Error('"' + v + '" es un tag: aquí hace falta un objeto concreto'); return t; };
+// min/max en orden y sin negativos
+const minMax = (a, b, da, db) => { const x = Math.max(0, intOr(a, da)), y = Math.max(0, intOr(b, db)); return { min: Math.min(x, y), max: Math.max(x, y) }; };
+// rango de nivel "30-5" -> "5-30"
+const levelRange = (v, d) => { const m = String(v || '').trim().match(/^(\d+)\s*-\s*(\d+)$/); return m ? (+m[1] <= +m[2] ? m[1] + '-' + m[2] : m[2] + '-' + m[1]) : (String(v || '').trim() || d); };
+// si el archivo ya existe, SUMA estas listas en vez de pisarlo (varios asistentes comparten archivo)
+const joined = (f, keys) => ({ ...f, merge: true, mergeLists: keys });
 
 // condition/anticondition: solo incluye campos rellenados
 function buildCondition(c) {
   if (!c) return undefined;
   const o = {};
-  const biomes = list(c.biomes); if (biomes.length) o.biomes = biomes;
+  const biomes = list(c.biomes).map((x) => x.toLowerCase()); if (biomes.length) o.biomes = biomes;
   const nb = list(c.neededNearbyBlocks); if (nb.length) o.neededNearbyBlocks = nb;
   const bb = list(c.neededBaseBlocks); if (bb.length) o.neededBaseBlocks = bb;
   const st = list(c.structures); if (st.length) o.structures = st;
@@ -35,6 +54,7 @@ function buildCondition(c) {
   if (has(c.minY)) o.minY = clampOr(c.minY, -64, 320, -64);
   if (has(c.maxY)) o.maxY = clampOr(c.maxY, -64, 320, 320);
   if (o.minY !== undefined && o.maxY !== undefined && o.minY > o.maxY) { const t = o.minY; o.minY = o.maxY; o.maxY = t; }
+  for (const [a, b] of [['minLight', 'maxLight'], ['minSkyLight', 'maxSkyLight']]) if (o[a] !== undefined && o[b] !== undefined && o[a] > o[b]) { const t = o[a]; o[a] = o[b]; o[b] = t; }
   if (c.canSeeSky === true || c.canSeeSky === false) o.canSeeSky = c.canSeeSky;
   if (has(c.fluid)) o.fluid = c.fluid;
   if (has(c.timeRange)) o.timeRange = c.timeRange;
@@ -52,7 +72,7 @@ function buildCondition(c) {
 function buildCosmetic(it) {
   const pokemon = species(it.pokemon);
   const cosmeticItems = (it.entries || []).filter((e) => e.consumedItem).map((e) => ({
-    consumedItem: e.consumedItem.includes(':') ? e.consumedItem : 'minecraft:' + e.consumedItem,
+    consumedItem: itemId(e.consumedItem, 'minecraft'),
     aspects: list(e.aspects),
   }));
   if (!pokemon.length || !cosmeticItems.length) throw new Error('Cosmetic: faltan pokemon u objetos');
@@ -66,13 +86,13 @@ function buildSpawn(it) {
     const id = String(s.id || (s.pokemon.split(' ')[0] + '-' + (i + 1)))
       .toLowerCase().replace(/[^a-z0-9_-]+/g, '-').replace(/^-+|-+$/g, '');
     const sp = {
-      id, pokemon: s.pokemon.toLowerCase(),
+      id, pokemon: s.pokemon.toLowerCase().trim().replace(/\.\s+|[.'’]/g, ''),
       presets: list(s.presets).length ? list(s.presets) : ['natural'],
       type: 'pokemon',
       spawnablePositionType: s.spawnablePositionType || 'grounded',
       bucket: s.bucket || 'common',
-      level: s.level || '5-32',
-      weight: numOr(s.weight, 6.0),
+      level: levelRange(s.level, '5-32'),
+      weight: numOr(s.weight, 6.0) > 0 ? numOr(s.weight, 6.0) : 6.0,
     };
     const cond = buildCondition(s.condition); if (cond) sp.condition = cond;
     const anti = buildCondition(s.anticondition); if (anti) sp.anticondition = anti;
@@ -85,7 +105,9 @@ function buildSpawn(it) {
   });
   if (!spawns.length) throw new Error('Spawn: sin entradas');
   const name = slug(it.fileName || spawns[0].pokemon.split(' ')[0]);
-  return [{ rel: `${D}/spawn_pool_world/${name}.json`, obj: { enabled: true, neededInstalledMods: [], neededUninstalledMods: [], spawns } }];
+  const f = { rel: `${D}/spawn_pool_world/${name}.json`, obj: { enabled: true, neededInstalledMods: [], neededUninstalledMods: [], spawns } };
+  // otra aparición del mismo Pokémon se añade a las que ya tuviera (salvo Pokémon nuevo, que rehace su archivo entero)
+  return [it.replaceFile ? f : joined(f, ['spawns', 'neededInstalledMods', 'neededUninstalledMods'])];
 }
 
 // 2b) spawn_detail_presets
@@ -100,7 +122,7 @@ function buildSpawnPreset(it) {
 
 // 2c) spawn_bait_effects
 function buildBait(it) {
-  const item = it.item && it.item.includes(':') ? it.item : (it.item ? 'cobblemon:' + it.item : '');
+  const item = has(it.item) ? resId(it.item, 'cobblemon') : '';
   if (!item) throw new Error('Cebo: falta el item');
   const effects = (it.effects || []).filter((e) => e.type).map((e) => {
     const o = { type: e.type.includes(':') ? e.type : 'cobblemon:' + e.type, chance: numOr(e.chance, 1.0), value: numOr(e.value, 1.0) };
@@ -125,7 +147,7 @@ function buildFeature(it) {
   }
   const out = [{ rel: `${D}/species_features/${key}.json`, obj: feature }];
   const pokemon = species(it.pokemon);
-  if (pokemon.length) out.push({ rel: `${D}/species_feature_assignments/${key}.json`, obj: { pokemon, features: [key] } });
+  if (pokemon.length) out.push(joined({ rel: `${D}/species_feature_assignments/${key}.json`, obj: { pokemon, features: [key] } }, ['pokemon', 'features']));
   return out;
 }
 
@@ -137,7 +159,7 @@ function buildEvolutions(evos) {
     const ev = { id: slug(e.id || idBase), result, consumeHeldItem: !!e.consumeHeldItem, learnableMoves: list(e.learnableMoves), requirements: [] };
     if (e.kind === 'stone') {
       ev.variant = 'item_interact';
-      ev.requiredContext = e.item && e.item.includes(':') ? e.item : 'cobblemon:' + (e.item || 'fire_stone');
+      ev.requiredContext = resId(has(e.item) ? e.item : 'fire_stone', 'cobblemon');
     } else if (e.kind === 'trade') {
       ev.variant = 'trade';
     } else if (e.kind === 'friendship') {
@@ -150,7 +172,7 @@ function buildEvolutions(evos) {
     // requisitos genéricos (válidos para cualquier tipo de evolución)
     if (has(e.timeRange)) ev.requirements.push({ variant: 'time_range', range: e.timeRange });
     if (has(e.biome)) ev.requirements.push({ variant: 'biome', biomeCondition: e.biome });
-    if (has(e.heldItem)) ev.requirements.push({ variant: 'held_item', itemCondition: e.heldItem.includes(':') ? e.heldItem : 'cobblemon:' + e.heldItem });
+    if (has(e.heldItem)) ev.requirements.push({ variant: 'held_item', itemCondition: resId(e.heldItem, 'cobblemon') });
     if (Array.isArray(e.extraRequirements)) e.extraRequirements.forEach((r) => { if (r && typeof r === 'object') ev.requirements.push(r); });
     return ev;
   });
@@ -159,7 +181,7 @@ function buildEvolutions(evos) {
 function buildDrops(d) {
   if (!d || !d.enabled) return undefined;
   const entries = (d.entries || []).filter((x) => x.item).map((x) => {
-    const o = { item: x.item.includes(':') ? x.item : 'minecraft:' + x.item };
+    const o = { item: itemId(x.item, 'minecraft') };
     if (has(x.quantityRange)) o.quantityRange = x.quantityRange;
     if (has(x.percentage)) o.percentage = numOr(x.percentage, 100);
     return o;
@@ -197,10 +219,9 @@ function buildRidingBlock(r) {
 
 // 4) species_additions (forma + moves/evolutions/drops/preEvolution + riding)
 function buildAddition(it) {
-  let target = String(it.target || '').toLowerCase().trim();
-  if (!target) throw new Error('Addition: falta el Pokemon');
-  if (!target.includes(':')) target = 'cobblemon:' + target;
-  const monName = target.split(':').pop();
+  const { ns: tns, sp: monName } = splitTarget(it.target);
+  if (!monName) throw new Error('Addition: falta el Pokemon');
+  const target = tns + ':' + monName;
   const obj = { target };
   const features = list(it.features); if (features.length) obj.features = features;
 
@@ -231,7 +252,7 @@ function buildAddition(it) {
       form.shoulderMountable = true;
       const fx = (f.shoulderEffects || []).filter((e) => e.effect).map((e) => ({
         type: 'potion_effect',
-        effect: e.effect.includes(':') ? e.effect : 'minecraft:' + e.effect,
+        effect: itemId(e.effect, 'minecraft'),
         amplifier: intOr(e.amplifier, 0),
         ambient: e.ambient !== false,
         showParticles: e.showParticles === true,
@@ -248,9 +269,9 @@ function buildAddition(it) {
 
   if (it.createFeature && aspects.length) {
     for (const a of aspects) {
-      const k = a.toLowerCase().trim();
+      const k = a.toLowerCase().trim().replace(/[^a-z0-9_.-]+/g, '_');
       out.push({ rel: `${D}/species_features/${k}.json`, obj: { keys: [k], type: 'flag', isAspect: true, default: false } });
-      out.push({ rel: `${D}/species_feature_assignments/${k}.json`, obj: { pokemon: [monName], features: [k] } });
+      out.push(joined({ rel: `${D}/species_feature_assignments/${k}.json`, obj: { pokemon: [monName], features: [k] } }, ['pokemon', 'features']));
     }
   }
   return out;
@@ -258,9 +279,9 @@ function buildAddition(it) {
 
 // 5) Montura como species_addition independiente (riding)
 function buildMount(it) {
-  let target = String(it.target || it.pokemon || '').toLowerCase().trim();
-  if (!target) throw new Error('Montura: falta el Pokemon');
-  if (!target.includes(':')) target = 'cobblemon:' + target;
+  const { ns: tns, sp: mon } = splitTarget(it.target || it.pokemon);
+  if (!mon) throw new Error('Montura: falta el Pokemon');
+  const target = tns + ':' + mon;
   const riding = buildRidingBlock({ enabled: true, environments: it.environments, seatOffset: it.seatOffset });
   if (!riding) throw new Error('Montura: elige al menos un ambiente (tierra/aire/agua)');
   const name = slug(it.fileName || target.split(':').pop());
@@ -274,9 +295,9 @@ function buildDex(it) {
   return [{ rel: `${D}/dexes/${slug(id.split(':').pop())}.json`, obj }];
 }
 function buildDexEntry(it) {
-  let sp = String(it.speciesId || '').toLowerCase().trim();
-  if (!sp) throw new Error('DexEntry: falta speciesId');
-  if (!sp.includes(':')) sp = 'cobblemon:' + sp;
+  const st = splitTarget(it.speciesId);
+  if (!st.sp) throw new Error('DexEntry: falta speciesId');
+  const sp = st.ns + ':' + st.sp;
   const id = it.id && it.id.includes(':') ? it.id : 'cobblemon:' + sp.split(':').pop();
   const forms = list(it.forms).length ? list(it.forms) : ['Normal'];
   const obj = { id, speciesId: sp, displayAspects: list(it.displayAspects), conditionAspects: [],
@@ -289,7 +310,7 @@ function buildDexEntry(it) {
 function buildDexAddition(it) {
   const dexId = it.dexId && it.dexId.includes(':') ? it.dexId : 'cobblemon:' + slug(it.dexId || 'national');
   const obj = { dexId, entries: list(it.entries) };
-  return [{ rel: `${D}/dex_additions/${slug(it.fileName || dexId.split(':').pop())}.json`, obj }];
+  return [joined({ rel: `${D}/dex_additions/${slug(it.fileName || dexId.split(':').pop())}.json`, obj }, ['entries'])];
 }
 
 // 7) Objetos
@@ -297,10 +318,10 @@ function buildBerry(it) {
   const name = slug(it.name); if (!name) throw new Error('Baya: falta el nombre');
   const fl = {}; ['spicy', 'dry', 'sweet', 'bitter', 'sour'].forEach((k) => { if (has(it[k])) fl[k.toUpperCase()] = clampOr(it[k], 0, 30, 0); });
   const obj = {
-    baseYield: { min: intOr(it.yieldMin, 2), max: intOr(it.yieldMax, 3) },
+    baseYield: minMax(it.yieldMin, it.yieldMax, 2, 3),
     preferredBiomeTags: list(it.preferredBiomeTags),
-    growthTime: { min: intOr(it.growthMin, 36), max: intOr(it.growthMax, 44) },
-    refreshRate: { min: intOr(it.refreshMin, 18), max: intOr(it.refreshMax, 22) },
+    growthTime: minMax(it.growthMin, it.growthMax, 36, 44),
+    refreshRate: minMax(it.refreshMin, it.refreshMax, 18, 22),
     weight: numOr(it.weight, 20),
     colour: (it.colour || 'RED').toUpperCase(),
   };
@@ -308,9 +329,8 @@ function buildBerry(it) {
   return [{ rel: `${D}/berries/${name}.json`, obj }];
 }
 function buildPokerod(it) {
-  let ball = String(it.pokeBallId || '').toLowerCase().trim();
-  if (!ball) throw new Error('Caña: falta la pokeball');
-  if (!ball.includes(':')) ball = 'cobblemon:' + ball;
+  if (!has(it.pokeBallId)) throw new Error('Caña: falta la pokeball');
+  const ball = itemId(it.pokeBallId, 'cobblemon');
   const obj = { pokeBallId: ball };
   if (has(it.lineColor)) obj.lineColor = it.lineColor;
   return [{ rel: `${D}/pokerods/${slug(it.fileName || ball.split(':').pop())}.json`, obj }];
@@ -325,7 +345,7 @@ function buildMark(it) {
     indexNumber: intOr(it.indexNumber, 1000),
   };
   if (has(it.titleColor)) obj.titleColor = it.titleColor.replace('#', '');
-  if (has(it.chance)) obj.chance = numOr(it.chance, 0.04);
+  if (has(it.chance)) obj.chance = Math.max(0, Math.min(1, numOr(it.chance, 0.04)));
   const out = [{ rel: `${D}/marks/${name}.json`, obj }];
   const extra = [];
   if (has(it.title)) extra.push({ key: `cobblemon.mark.${name}.title`, value: it.title });
@@ -336,7 +356,7 @@ function buildMark(it) {
 function buildFossil(it) {
   const result = String(it.result || '').toLowerCase().replace(/^cobblemon:/, '').trim();
   if (!result) throw new Error('Fosil: falta el resultado');
-  const fossils = list(it.fossils).map((f) => f.includes(':') ? f : 'cobblemon:' + f);
+  const fossils = list(it.fossils).map((f) => resId(f, 'cobblemon'));
   if (!fossils.length) throw new Error('Fosil: faltan los items de fosil');
   return [{ rel: `${D}/fossils/${slug(it.fileName || result)}.json`, obj: { result, fossils } }];
 }
@@ -360,7 +380,7 @@ function buildPokemonInteraction(it) {
   if (!target) throw new Error('Interacción: falta el Pokémon');
   const effects = (it.effects || []).filter((e) => e.variant).map((e) => {
     const o = { variant: e.variant };
-    if (e.variant === 'drop_item' && has(e.item)) o.item = e.item.includes(':') ? e.item : 'minecraft:' + e.item;
+    if (e.variant === 'drop_item' && has(e.item)) o.item = itemId(e.item, 'minecraft');
     if (e.variant === 'play_sound' && has(e.sound)) o.sound = e.sound.includes(':') ? e.sound : 'minecraft:' + e.sound;
     return o;
   });
@@ -395,8 +415,8 @@ function buildNaturalMaterial(it) {
   const entries = (it.entries || []).filter((e) => has(e.item) || has(e.tag)).map((e) => {
     const o = { content: intOr(e.content, 1) };
     if (has(e.tag)) o.tag = e.tag.startsWith('#') ? e.tag : '#' + e.tag;
-    else o.item = e.item.includes(':') ? e.item : 'minecraft:' + e.item;
-    if (has(e.returnItem)) o.returnItem = e.returnItem.includes(':') ? e.returnItem : 'minecraft:' + e.returnItem;
+    else o.item = itemId(e.item, 'minecraft');
+    if (has(e.returnItem)) o.returnItem = itemId(e.returnItem, 'minecraft');
     return o;
   });
   if (!entries.length) throw new Error('Natural materials: añade items');
@@ -404,12 +424,12 @@ function buildNaturalMaterial(it) {
 }
 // seasonings: condimento de cocina (ingrediente -> color + efectos)
 function buildSeasoning(it) {
-  const ing = has(it.ingredient) ? (it.ingredient.includes(':') ? it.ingredient : 'minecraft:' + it.ingredient) : '';
+  const ing = has(it.ingredient) ? resId(it.ingredient, 'minecraft') : '';
   if (!ing) throw new Error('Condimento: falta el ingrediente');
   const obj = { ingredient: ing };
   if (has(it.colour)) obj.colour = it.colour;
   const fx = (it.mobEffects || []).filter((e) => e.effect).map((e) => ({
-    effect: e.effect.includes(':') ? e.effect : 'minecraft:' + e.effect,
+    effect: itemId(e.effect, 'minecraft'),
     duration: intOr(e.duration, 60), amplifier: intOr(e.amplifier, 0), ambient: false, visible: true, showIcon: true,
   }));
   if (fx.length) obj.mobEffects = fx;
@@ -429,23 +449,31 @@ function buildRecipe(it) {
   const ns = slug(it.namespace) || 'cobblemon';
   const name = slug(it.name);
   if (!name) throw new Error('Receta: falta el nombre');
-  const result = has(it.result) ? (it.result.includes(':') ? it.result : 'minecraft:' + it.result) : '';
+  const result = has(it.result) ? itemId(it.result, 'minecraft') : '';
   if (!result) throw new Error('Receta: falta el resultado');
-  const count = intOr(it.count, 1);
+  const count = clampOr(it.count, 1, 99, 1);
+  const ingredient = (v) => { const t = resId(v, 'minecraft'); return t[0] === '#' ? { tag: t.slice(1) } : { item: t }; };   // 1.21.1: los tags van en "tag", sin #
   let obj;
   if (it.shaped) {
     // el patrón conserva espacios (huecos significativos): no usar list() que hace trim
-    const pattern = (Array.isArray(it.pattern) ? it.pattern : String(it.pattern || '').split(',')).filter((r) => r && r.length);
+    let pattern = (Array.isArray(it.pattern) ? it.pattern : String(it.pattern || '').split(',')).map((r) => String(r || '').replace(/\s+$/, ''));
+    while (pattern.length && !pattern[0]) pattern.shift();
+    while (pattern.length && !pattern[pattern.length - 1]) pattern.pop();
     if (!pattern.length) throw new Error('Receta: falta el patrón');
+    const ancho = Math.max(...pattern.map((r) => r.length));
+    if (ancho > 3 || pattern.length > 3) throw new Error('Receta: el patrón es de 3×3 como mucho');
+    pattern = pattern.map((r) => r.padEnd(ancho, ' '));   // Minecraft exige que todas las filas midan lo mismo
     const key = {};
-    (it.keys || []).filter((k) => has(k.char) && has(k.item)).forEach((k) => { key[String(k.char).trim()[0]] = { item: k.item.includes(':') ? k.item : 'minecraft:' + k.item }; });
+    (it.keys || []).filter((k) => has(k.char) && has(k.item)).forEach((k) => { key[String(k.char).trim()[0]] = ingredient(k.item); });
     // toda letra usada en el patrón (salvo el hueco) debe tener su item definido
     const usados = new Set(pattern.join('').split('').filter((ch) => ch !== ' '));
     for (const ch of usados) if (!key[ch]) throw new Error('Receta: la letra "' + ch + '" del patrón no tiene item asignado');
+    for (const ch of Object.keys(key)) if (!usados.has(ch)) delete key[ch];   // letras sin usar: Minecraft rechaza la receta
     obj = { type: 'minecraft:crafting_shaped', pattern, key, result: { id: result, count } };
   } else {
-    const ings = list(it.ingredients).map((i) => ({ item: i.includes(':') ? i : 'minecraft:' + i }));
+    const ings = list(it.ingredients).map(ingredient);
     if (!ings.length) throw new Error('Receta: faltan ingredientes');
+    if (ings.length > 9) throw new Error('Receta: caben 9 ingredientes como mucho');
     obj = { type: 'minecraft:crafting_shapeless', ingredients: ings, result: { id: result, count } };
   }
   return [{ rel: `data/${ns}/recipe/${name}.json`, obj }];
@@ -484,10 +512,8 @@ function buildResolver(it) {
 
 // 8b) resolver override (inyecta una variation en un Pokémon EXISTENTE sin tocar su base)
 function buildResolverOverride(it) {
-  const targetRaw = String(it.target || it.species || '').toLowerCase().trim();
-  if (!targetRaw) throw new Error('Override: falta la especie destino');
-  const ns = targetRaw.includes(':') ? targetRaw.split(':')[0] : 'cobblemon';
-  const sp = targetRaw.split(':').pop();
+  const { ns, sp } = splitTarget(it.target || it.species);
+  if (!sp) throw new Error('Override: falta la especie destino');
   const folder = (it.folder ? slug(it.folder) : '') || sp;
   const order = intOr(it.order, 1) || 1;
   const aspects = list(it.aspects);
@@ -539,7 +565,7 @@ function buildLang(it) {
   const obj = {};
   const sp = spId(it.species);
   if (sp) {
-    obj[`cobblemon.species.${sp}.name`] = it.name || cap(sp);
+    if (has(it.name) || !has(it.desc)) obj[`cobblemon.species.${sp}.name`] = it.name || cap(sp);   // solo descripción -> no tocar el nombre que ya tuviera
     if (has(it.desc)) obj[`cobblemon.species.${sp}.desc`] = it.desc;
   }
   (it.extra || []).filter((e) => e.key).forEach((e) => { obj[e.key] = e.value || ''; });
@@ -595,16 +621,15 @@ function wizNewPokemon(it) {
   out.push(...buildResolver({ namespace: ns, species: sp, folder, model: it.model, shiny: it.shiny !== false, emissive: it.emissive }));
   out.push(...buildPoser({ namespace: ns, species: sp, folder, rootBone: it.rootBone, shoulder: it.shoulder }));
   out.push(...buildLang({ namespace: ns, species: sp, name: it.name || cap(sp), desc: it.desc }));
-  if (has(it.spawnBiomes)) out.push(...buildSpawn({ fileName: sp, spawns: [{ pokemon: sp, bucket: it.bucket || 'rare', spawnablePositionType: 'grounded', level: it.level || '5-30', weight: it.weight || '5', presets: 'natural', condition: { biomes: it.spawnBiomes } }] }));
+  if (has(it.spawnBiomes)) out.push(...buildSpawn({ fileName: sp, replaceFile: true, spawns: [{ pokemon: sp, bucket: it.bucket || 'rare', spawnablePositionType: 'grounded', level: it.level || '5-30', weight: it.weight || '5', presets: 'natural', condition: { biomes: it.spawnBiomes } }] }));
   if (has(it.dexId)) { out.push(...buildDexEntry({ speciesId: `${ns}:${sp}`, region: it.region || 'custom', forms: 'Normal' })); out.push(...buildDexAddition({ dexId: it.dexId, entries: `${ns}:${sp}` })); }
   return out;
 }
 // Forma regional/variante de un Pokémon existente: feature + addition + resolver override (+ lang)
 function wizRegional(it) {
-  const target = String(it.target || '').toLowerCase().trim();
-  if (!target) throw new Error('Forma regional: falta el Pokémon');
-  const ns = target.includes(':') ? target.split(':')[0] : 'cobblemon';
-  const sp = target.split(':').pop();
+  const { ns, sp } = splitTarget(it.target);
+  if (!sp) throw new Error('Forma regional: falta el Pokémon');
+  const target = ns + ':' + sp;
   const aspect = slug(it.aspect) || (has(it.region) ? slug(it.region) : 'regional');
   const folder = (it.folder ? slug(it.folder) : '') || sp;
   const out = [];
@@ -618,9 +643,9 @@ function wizRegional(it) {
 }
 // Reskin de un Pokémon existente: feature + resolver override con textura (hereda modelo/poser)
 function wizReskin(it) {
-  const target = String(it.target || '').toLowerCase().trim();
-  if (!target) throw new Error('Reskin: falta el Pokémon');
-  const sp = target.split(':').pop();
+  const { ns, sp } = splitTarget(it.target);
+  if (!sp) throw new Error('Reskin: falta el Pokémon');
+  const target = ns + ':' + sp;
   const aspect = slug(it.aspect) || 'reskin';
   const folder = (it.folder ? slug(it.folder) : '') || sp;
   const out = [];
@@ -631,29 +656,31 @@ function wizReskin(it) {
 
 // Cosmético por objeto: cosmetic_items + resolver override (la parte visual)
 function wizCosmetic(it) {
-  const target = String(it.target || '').toLowerCase().trim();
-  if (!target) throw new Error('Cosmético: falta el Pokémon');
-  const sp = target.split(':').pop();
-  const item = has(it.item) ? (it.item.includes(':') ? it.item : 'minecraft:' + it.item) : '';
+  const { ns, sp } = splitTarget(it.target);
+  if (!sp) throw new Error('Cosmético: falta el Pokémon');
+  const target = ns + ':' + sp;
+  const item = has(it.item) ? itemId(it.item, 'minecraft') : '';
   if (!item) throw new Error('Cosmético: falta el objeto');
   const aspect = slug(it.aspect) || ('cosmetic_item-' + item.split(':').pop());
   const folder = (it.folder ? slug(it.folder) : '') || sp;
   const out = [];
-  out.push(...buildCosmetic({ pokemon: sp, fileName: it.fileName || aspect, entries: [{ consumedItem: item, aspects: aspect }] }));
+  // el archivo lleva la especie: el mismo objeto puede servir a varios Pokémon sin pisarse
+  out.push(...buildCosmetic({ pokemon: sp, fileName: it.fileName || sp + '_' + aspect, entries: [{ consumedItem: item, aspects: aspect }] }).map((f) => joined(f, ['pokemon', 'cosmeticItems'])));
   out.push(...buildResolverOverride({ target, folder, aspects: aspect, order: it.order || 1, suffix: aspect, model: it.model, texture: it.texture, poser: it.poser, emissive: it.emissive }));
   return out;
 }
 // Poblar: spawn + entrada de Pokédex + añadir a una dex
 function wizSpawnDex(it) {
   const ns = slug(it.namespace) || 'cobblemon';
-  const mon = String(it.pokemon || '').toLowerCase().replace(/^.*:/, '').trim();
+  const mon = String(it.pokemon || '').toLowerCase().replace(/^.*:/, '').trim().replace(/\.\s+|[.'’]/g, '');
   if (!mon) throw new Error('Spawn+Pokédex: falta el Pokémon');
+  const base = mon.split(/\s+/)[0];   // "vulpix aspect=alolan" -> la ficha de Pokédex es la de vulpix
   const out = [];
   out.push(...buildSpawn({ fileName: mon, spawns: [{ pokemon: mon, bucket: it.bucket || 'common', spawnablePositionType: it.pos || 'grounded', level: it.level || '5-30', weight: it.weight || '6', presets: 'natural',
     condition: { biomes: it.biomes, timeRange: it.timeRange, minLight: it.minLight, maxLight: it.maxLight, minSkyLight: it.minSkyLight, maxSkyLight: it.maxSkyLight, minY: it.minY, maxY: it.maxY, canSeeSky: it.canSeeSky, moonPhase: it.moonPhase, isRaining: it.isRaining, isThundering: it.isThundering, fluid: it.fluid, structures: it.structures, neededNearbyBlocks: it.neededNearbyBlocks } }] }));
   if (has(it.dexId)) {
-    out.push(...buildDexEntry({ speciesId: ns + ':' + mon, region: it.region || 'custom', forms: 'Normal' }));
-    out.push(...buildDexAddition({ dexId: it.dexId, entries: ns + ':' + mon }));
+    out.push(...buildDexEntry({ speciesId: ns + ':' + base, region: it.region || 'custom', forms: 'Normal' }));
+    out.push(...buildDexAddition({ dexId: it.dexId, entries: ns + ':' + base }));
   }
   return out;
 }
@@ -686,6 +713,19 @@ const BUILDERS = {
   naturalmaterial: buildNaturalMaterial, seasoning: buildSeasoning, tag: buildTag, recipe: buildRecipe,
 };
 
-module.exports = { D, slug, list, species, numOr, intOr, clampOr, has, spId, cap, modelRef, BUILDERS };
+// especie a la que pertenece un modelo del repositorio ({name, geo, gen} de assets-index.json).
+// El nombre del modelo NO vale: hay variantes (alakazam_male, vulpix_alolan) y guiones bajos (mr_mime, ho_oh).
+// La carpeta numerada (0122_mr_mime) sí la identifica; sin ella se devuelve el nombre normalizado.
+const FOLDER_TYPOS = { dachbun: 'dachsbun', gardevior: 'gardevoir', meinshao: 'mienshao', oinklogne: 'oinkologne', vivillion: 'vivillon' }; // erratas del propio repositorio
+function speciesFromModel(m) {
+  const dir = String((m && m.geo) || '').split('/').slice(0, -1).reverse().find((x) => /^\d{3,5}_./.test(x));
+  const id = (dir ? dir.replace(/^\d+_/, '') : String((m && m.name) || '')).normalize('NFD').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return FOLDER_TYPOS[id] || id;
+}
+
+// "ns:ruta" de una textura -> ruta dentro del pack (o null)
+const splitTex = (t) => { const m = String(t || '').match(/^([a-z0-9_.-]+):([a-z0-9_./-]+\.png)$/); return m && !m[2].includes('..') ? 'assets/' + m[1] + '/' + m[2] : null; };
+
+module.exports = { D, slug, list, species, numOr, intOr, clampOr, has, spId, splitTarget, splitTex, resId, cap, modelRef, speciesFromModel, BUILDERS };
 
 ;return module.exports;})();

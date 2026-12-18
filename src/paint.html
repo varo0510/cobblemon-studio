@@ -274,10 +274,14 @@ const $ = id => document.getElementById(id);
 const PROJECT = (()=>{ try{ return JSON.parse(localStorage.getItem('cs_current')||'null'); }catch(e){ return null; } })();
 const QP = new URLSearchParams(location.search);
 const PNG_MODE = QP.get('mode')==='png';   // editor de PNG suelto (sin modelo 3D)
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const errTxt=e=>(e&&e.message)||String(e);
+// error de un guardado: fallo global o algún archivo no escrito (null = todo bien)
+function saveErr(r){ if(!r) return 'sin respuesta'; if(r.error) return r.error; const b=(r.results||[]).filter(x=>x.status!=='written'&&x.status!=='merged'); return b.length?'no se guardó '+b.map(x=>x.rel+(x.error?' ('+x.error+')':'')).join(', '):null; }
 function splitPath(p){ const s=String(p).replace(/[\\/]+$/,''); const i=Math.max(s.lastIndexOf('\\'),s.lastIndexOf('/')); return {parent:s.slice(0,i),base:s.slice(i+1)}; }
 async function apiPost(url,body){ try{ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}); return await r.json(); }catch(e){ return {error:'No se pudo conectar: '+e.message}; } }
 async function csInvoke(cmd,args){ const T=window.__TAURI__; const inv=T&&((T.core&&T.core.invoke)||T.invoke); return inv?inv(cmd,args||{}):Promise.reject('no-tauri'); }
-async function saveExport(name,b64){ try{ const p=await csInvoke('save_export',{name,b64}); if(p) toast('Guardado en: '+p,'ok'); else toast('Guardado cancelado','info'); return p; }catch(e){ toast('No se pudo guardar: '+e.message,'err'); return null; } }
+async function saveExport(name,b64){ try{ const p=await csInvoke('save_export',{name,b64}); if(p) toast('Guardado en: '+p,'ok'); else toast('Guardado cancelado','info'); return p; }catch(e){ toast('No se pudo guardar: '+errTxt(e),'err'); return null; } }
 const slug=s=>String(s||'').toLowerCase().replace(/[^a-z0-9_]+/g,'_').replace(/^_+|_+$/g,'');
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v));
 // aviso flotante abajo-derecha (type: 'ok' | 'err' | 'info')
@@ -402,7 +406,7 @@ const controls=new THREE.OrbitControls(camera,canvas); controls.enableDamping=tr
 scene.add(new THREE.AmbientLight(0xffffff,0.9)); const dl=new THREE.DirectionalLight(0xffffff,0.8); dl.position.set(40,80,50); scene.add(dl);
 scene.add(new THREE.GridHelper(64,16,0x3a3026,0x2f261d));
 const raycaster=new THREE.Raycaster(); let current3d=null, spin=true, paint3d=false;
-function resize3(){ const w=canvas.clientWidth,h=canvas.clientHeight; if(w&&h&&(canvas.width!==w||canvas.height!==h)){ renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); } }
+function resize3(){ const w=canvas.clientWidth,h=canvas.clientHeight; if(w&&h&&(canvas.width!==Math.floor(w*renderer.getPixelRatio())||canvas.height!==Math.floor(h*renderer.getPixelRatio()))){ renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); } }
 function loop3(){ requestAnimationFrame(loop3); resize3(); if(current3d&&spin&&!paint3d) current3d.rotation.y+=0.01; controls.update(); renderer.render(scene,camera); }
 loop3(); frameLoop();
 function frameModel(o){ const b=new THREE.Box3().setFromObject(o),c=b.getCenter(new THREE.Vector3()),s=b.getSize(new THREE.Vector3()); o.position.sub(c); o.position.y+=s.y/2; const r=Math.max(s.x,s.y,s.z)||16; camera.position.set(r*1.25,s.y*0.65+r*0.45,-r*1.7); controls.target.set(0,s.y*0.45,0); controls.update(); }
@@ -414,15 +418,19 @@ function togglePaint3D(){ paint3d=!paint3d; $('p3dbtn').classList.toggle('on',pa
 let allModels=[];
 async function loadModels(){ const r=await fetch('/api/preview/models').then(r=>r.json()).catch(()=>({models:[]})); allModels=r.models||[]; renderStart(allModels); }
 function renderInto(el,ms,cb){ if(!el) return; if(!ms.length){ el.innerHTML='<div class="mrow full">sin resultados</div>'; return; } el.innerHTML='';
-  for(const m of ms.slice(0,600)){ const d=document.createElement('div'); d.className='mrow'; d.title=m.name; d.innerHTML='<span>'+m.name.replace(/_/g,' ')+'</span>'; d.onclick=()=>cb(m,d); el.appendChild(d); } }
+  for(const m of ms.slice(0,600)){ const d=document.createElement('div'); d.className='mrow'; d.title=m.name; d.innerHTML='<span>'+esc(m.name.replace(/_/g,' '))+'</span>'; d.onclick=()=>cb(m,d); el.appendChild(d); } }
 function renderStart(ms){ renderInto($('startlist'),ms,(m)=>{ if(!confirmDiscard()) return; enterEditor(); pick(m); }); }
 function filterStart(){ const q=$('startsearch').value.toLowerCase(); renderStart(allModels.filter(m=>m.name.toLowerCase().includes(q))); }
 function loadImg(url){ return new Promise(res=>{ if(!url) return res(null); const im=new Image(); im.onload=()=>res(im); im.onerror=()=>res(null); im.src=url; }); }
 function updateHud3D(){ if(!paint3d){ return; } const A=activeLayer(); $('hud').textContent='Capa: '+(A?A.name:'—'); }
-async function pick(m){ const folder=m.geo.replace(/\/[^/]+$/,'').split('/').pop(); picked={name:m.name,geo:m.geo,folder}; $('hud').innerHTML='<span class="spinner"></span>cargando '+m.name+'…';
+let loadReq=0;   // carga en curso: si se pide otra cosa mientras tanto, la vieja se descarta
+// especie y carpeta reales del modelo: «bidoof_male» es de bidoof (0399_bidoof)
+function modelTarget(m){ const fo=(m.geo||'').split('/').find(x=>/^\d{4}_/.test(x))||(m.geo||'').split('/').slice(-2)[0]||m.folder; let sp=null; try{ sp=window.CSB&&window.CSB.speciesFromModel&&window.CSB.speciesFromModel(m); }catch(e){} return {sp:sp||m.name, folder:slug(fo)}; }
+async function pick(m){ const my=++loadReq; $('hud').innerHTML='<span class="spinner"></span>cargando '+esc(m.name)+'…';
   const r=await fetch('/api/preview/model?geo='+encodeURIComponent(m.geo)).then(r=>r.json()).catch(()=>({error:'no se pudo cargar'}));
-  if(r.error){ toast('Error al cargar el modelo: '+r.error,'err'); $('hud').innerHTML='✖ '+r.error+' <button class="btn small" onclick="pick('+JSON.stringify(m).replace(/"/g,'&quot;')+')">Reintentar</button>'; return; }
-  const img=await loadImg(r.texture); const desc=(r.geo['minecraft:geometry']&&r.geo['minecraft:geometry'][0].description)||{};
+  if(my!==loadReq) return;
+  if(r.error){ toast('Error al cargar el modelo: '+r.error,'err'); $('hud').innerHTML='✖ '+esc(r.error)+' <button class="btn small">Reintentar</button>'; $('hud').querySelector('button').onclick=()=>{ if(confirmDiscard()) pick(m); }; return; }   // el lienzo anterior sigue siendo del Pokémon anterior
+  const img=await loadImg(r.texture); if(my!==loadReq) return; picked=Object.assign({name:m.name,geo:m.geo},modelTarget(m)); clearPackTarget(); const desc=(r.geo['minecraft:geometry']&&r.geo['minecraft:geometry'][0].description)||{};
   doc.w=(img&&img.width)||desc.texture_width||64; doc.h=(img&&img.height)||desc.texture_height||64;
   comp.width=doc.w; comp.height=doc.h; cctx=comp.getContext('2d'); cctx.imageSmoothingEnabled=false;
   scratch.width=doc.w; scratch.height=doc.h; sctx=scratch.getContext('2d'); sctx.imageSmoothingEnabled=false;
@@ -434,10 +442,10 @@ async function pick(m){ const folder=m.geo.replace(/\/[^/]+$/,'').split('/').pop
 const BLENDS=[['source-over','Normal'],['multiply','Multiplicar'],['screen','Trama'],['overlay','Superponer'],['lighten','Aclarar'],['darken','Oscurecer'],['color-dodge','Sobreexp.'],['difference','Diferencia']];
 function renderLayers(){ const el=$('layers'); el.innerHTML='';
   for(let i=doc.layers.length-1;i>=0;i--){ const L=doc.layers[i]; const d=document.createElement('div'); d.className='layer'+(i===doc.active?' on':''); d.dataset.i=i;
-    d.innerHTML='<span class="vis" title="Ver/ocultar">'+(L.visible?'👁️':'🚫')+'</span><canvas class="lthumb" width="'+doc.w+'" height="'+doc.h+'"></canvas><span class="lname" title="Doble clic = renombrar">'+L.name+'</span><span class="lemis" title="Capa emisiva: brilla en la oscuridad (se exporta como *_e.png para ETF)" style="cursor:pointer;padding:0 2px;'+(L.emissive?'':'opacity:.3')+'">✨</span><span class="llock" title="Bloquear" aria-label="'+(L.locked?'Capa bloqueada':'Capa desbloqueada')+'">'+(L.locked?'🔒':'🔓')+'</span>';
+    d.innerHTML='<span class="vis" title="Ver/ocultar">'+(L.visible?'👁️':'🚫')+'</span><canvas class="lthumb" width="'+doc.w+'" height="'+doc.h+'"></canvas><span class="lname" title="Doble clic = renombrar">'+esc(L.name)+'</span><span class="lemis" title="Capa emisiva: brilla en la oscuridad (se exporta como *_e.png para ETF)" style="cursor:pointer;padding:0 2px;'+(L.emissive?'':'opacity:.3')+'">✨</span><span class="llock" title="Bloquear" aria-label="'+(L.locked?'Capa bloqueada':'Capa desbloqueada')+'">'+(L.locked?'🔒':'🔓')+'</span>';
     const tc=d.querySelector('.lthumb').getContext('2d'); tc.imageSmoothingEnabled=false; tc.drawImage(L.canvas,0,0);
-    d.querySelector('.vis').onclick=(e)=>{ e.stopPropagation(); L.visible=!L.visible; recomposite(); renderLayers(); };
-    d.querySelector('.lemis').onclick=(e)=>{ e.stopPropagation(); L.emissive=!L.emissive; toast(L.emissive?'Capa marcada como emisiva (brillará)':'Capa ya no es emisiva','info'); renderLayers(); };
+    d.querySelector('.vis').onclick=(e)=>{ e.stopPropagation(); L.visible=!L.visible; recomposite(); renderLayers(); markDirty(); };
+    d.querySelector('.lemis').onclick=(e)=>{ e.stopPropagation(); L.emissive=!L.emissive; toast(L.emissive?'Capa marcada como emisiva (brillará)':'Capa ya no es emisiva','info'); renderLayers(); markDirty(); };
     d.querySelector('.llock').onclick=(e)=>{ e.stopPropagation(); L.locked=!L.locked; renderLayers(); };
     d.querySelector('.lname').ondblclick=(e)=>{ e.stopPropagation(); renameLayer(i); };
     d.onclick=()=>{ doc.active=i; renderLayers(); updateHud3D(); };
@@ -448,12 +456,12 @@ function renderLayers(){ const el=$('layers'); el.innerHTML='';
     '<div class="row2">Fusión <select id="lblend">'+BLENDS.map(([v,n])=>'<option value="'+v+'"'+(A&&(A.blend||'source-over')===v?' selected':'')+'>'+n+'</option>').join('')+'</select></div>'+
     '<div class="lbtns"><button class="btn small" onclick="addLayerUI()" title="Nueva capa">＋</button><button class="btn small" onclick="dupLayer()"'+(dis||' title="Duplicar"')+'>⧉</button><button class="btn small" onclick="mergeDown()"'+(dis||' title="Combinar con la de abajo"')+'>⤓</button><button class="btn small" onclick="moveLayer(1)"'+(dis||' title="Subir"')+'>▲</button><button class="btn small" onclick="moveLayer(-1)"'+(dis||' title="Bajar"')+'>▼</button><button class="btn small del" onclick="delLayer()"'+(dis||' title="Borrar"')+'>🗑</button></div>';
   el.appendChild(ctl);
-  const op=$('lopac'); if(op) op.oninput=(e)=>{ if(activeLayer()){ activeLayer().opacity=(+e.target.value)/100; recomposite(); } };
-  const bl=$('lblend'); if(bl) bl.onchange=(e)=>{ if(activeLayer()){ activeLayer().blend=e.target.value; recomposite(); } };
+  const op=$('lopac'); if(op) op.oninput=(e)=>{ if(activeLayer()){ activeLayer().opacity=(+e.target.value)/100; recomposite(); markDirty(); } };
+  const bl=$('lblend'); if(bl) bl.onchange=(e)=>{ if(activeLayer()){ activeLayer().blend=e.target.value; recomposite(); markDirty(); } };
 }
 function refreshThumbs(){ document.querySelectorAll('#layers .layer').forEach(r=>{ const L=doc.layers[+r.dataset.i],th=r.querySelector('.lthumb'); if(L&&th){ const tc=th.getContext('2d'); tc.clearRect(0,0,doc.w,doc.h); tc.drawImage(L.canvas,0,0); } }); }
 function renameLayer(i){ const L=doc.layers[i]; if(!L) return; const n=prompt('Nombre de la capa:', L.name); if(n!=null){ L.name=n.trim()||L.name; renderLayers(); markDirty(); } }
-function dupLayer(){ const A=activeLayer(); if(!A) return; const L=makeLayer(A.name+' copia'); L.ctx.drawImage(A.canvas,0,0); L.opacity=A.opacity; L.blend=A.blend; doc.layers.splice(doc.active+1,0,L); doc.active++; renderLayers(); recomposite(); markDirty(); }
+function dupLayer(){ const A=activeLayer(); if(!A) return; const L=makeLayer(A.name+' copia'); L.ctx.drawImage(A.canvas,0,0); L.opacity=A.opacity; L.blend=A.blend; L.emissive=A.emissive; L.soloE=A.soloE; doc.layers.splice(doc.active+1,0,L); doc.active++; renderLayers(); recomposite(); markDirty(); }
 function mergeDown(){ if(doc.active<=0) return; const top=doc.layers[doc.active],below=doc.layers[doc.active-1]; below.ctx.globalAlpha=top.opacity; below.ctx.globalCompositeOperation=top.blend||'source-over'; below.ctx.drawImage(top.canvas,0,0); below.ctx.globalAlpha=1; below.ctx.globalCompositeOperation='source-over'; doc.layers.splice(doc.active,1); doc.active--; renderLayers(); recomposite(); markDirty(); }
 function clearDropInd(list){ list.querySelectorAll('.layer.drop-before,.layer.drop-after').forEach(r=>r.classList.remove('drop-before','drop-after')); }
 function layerDrag(row){ row.addEventListener('pointerdown',e=>{ if(e.button!==0||e.target.closest('.vis')||e.target.closest('.llock')||e.target.closest('.lname')) return; const startY=e.clientY,list=$('layers'); let moved=false;
@@ -472,8 +480,8 @@ function moveLayer(dir){ const i=doc.active, j=i+dir; if(j<0||j>=doc.layers.leng
 const HIST_MAX=120;
 function updateHistButtons(){ const u=$('undoBtn'),r=$('redoBtn'); if(u) u.disabled=!history.undo.length; if(r) r.disabled=!history.redo.length; }
 function snapshot(){ const L=activeLayer(); if(!L) return; try{ history.undo.push({layer:L, img:L.ctx.getImageData(0,0,doc.w,doc.h)}); if(history.undo.length>HIST_MAX) history.undo.shift(); history.redo=[]; }catch(e){} updateHistButtons(); markDirty(); }
-function undo(){ let s; while((s=history.undo.pop())){ if(doc.layers.includes(s.layer)) break; } if(!s){ updateHistButtons(); return; } const L=s.layer; history.redo.push({layer:L,img:L.ctx.getImageData(0,0,doc.w,doc.h)}); L.ctx.putImageData(s.img,0,0); recomposite(); refreshThumbs(); updateHistButtons(); }
-function redo(){ let s; while((s=history.redo.pop())){ if(doc.layers.includes(s.layer)) break; } if(!s){ updateHistButtons(); return; } const L=s.layer; history.undo.push({layer:L,img:L.ctx.getImageData(0,0,doc.w,doc.h)}); L.ctx.putImageData(s.img,0,0); recomposite(); refreshThumbs(); updateHistButtons(); }
+function undo(){ let s; while((s=history.undo.pop())){ if(doc.layers.includes(s.layer)) break; } if(!s){ updateHistButtons(); return; } const L=s.layer; history.redo.push({layer:L,img:L.ctx.getImageData(0,0,doc.w,doc.h)}); L.ctx.putImageData(s.img,0,0); recomposite(); refreshThumbs(); updateHistButtons(); markDirty(); }
+function redo(){ let s; while((s=history.redo.pop())){ if(doc.layers.includes(s.layer)) break; } if(!s){ updateHistButtons(); return; } const L=s.layer; history.undo.push({layer:L,img:L.ctx.getImageData(0,0,doc.w,doc.h)}); L.ctx.putImageData(s.img,0,0); recomposite(); refreshThumbs(); updateHistButtons(); markDirty(); }
 
 // ===== herramientas =====
 const TOOLINFO={
@@ -550,7 +558,8 @@ function applyAt(x,y,first){ const L=activeLayer(); if(!L) return;
   if(tool==='fill'){ if(first){ snapshot(); try{ fillTool(x,y); }catch(err){ toast('Error al rellenar: '+err.message,'err'); } recomposite(); refreshThumbs(); } return; }
   if(tool==='replace'){ if(first){ snapshot(); try{ replaceColor(x,y); }catch(err){ toast('Error al reemplazar: '+err.message,'err'); } recomposite(); refreshThumbs(); } return; }
   if(tool==='line'||tool==='rect'||tool==='ellipse'||tool==='grad'){ if(first){ shapeStart=[x,y]; } shapePreview(shapeStart[0],shapeStart[1],x,y); return; }
-  if(first){ snapshot(); stampM(L.ctx,x,y); } else if(lastPt){ linePts(lastPt[0],lastPt[1],x,y,(px,py)=>stampM(L.ctx,px,py)); }
+  if(first) snapshot();
+  if(first||!lastPt) stampM(L.ctx,x,y); else linePts(lastPt[0],lastPt[1],x,y,(px,py)=>stampM(L.ctx,px,py));
   lastPt=[x,y]; recomposite(); }
 function endStroke(){
   if(tool==='select'){ if(!sel||sel.w<1||sel.h<1) sel=null; shapeStart=null; drawUV(); lastPt=null; drawing=false; return; }
@@ -562,11 +571,15 @@ comp.addEventListener('pointerdown',e=>{ if(space||e.button===1) return; if(!doc
 comp.addEventListener('pointermove',e=>{ const [x,y]=pxFromEvent(e); cursorTexel={x:x|0,y:y|0}; updateCoord(); if(drawing){ applyAt(x,y,false); } else { setHover(faceAt(x|0,y|0)); } drawUV(); });
 comp.addEventListener('pointerleave',()=>{ cursorTexel=null; updateCoord(); if(!drawing) setHover(null); drawUV(); });
 comp.addEventListener('contextmenu',e=>{ e.preventDefault(); const [x,y]=pxFromEvent(e); eyedrop(x,y); });
-window.addEventListener('pointerup',()=>{ if(drawing) endStroke(); });
+window.addEventListener('pointerup',()=>{ if(drawing) endStroke(); stroke3d=null; });
 // 3D paint
-function px3d(e){ const r=canvas.getBoundingClientRect(); const ndc=new THREE.Vector2(((e.clientX-r.left)/r.width)*2-1, -(((e.clientY-r.top)/r.height)*2-1)); raycaster.setFromCamera(ndc,camera); const hits=current3d?raycaster.intersectObject(current3d,true):[]; const h=hits.find(x=>x.uv); return h?[h.uv.x*doc.w,(1-h.uv.y)*doc.h]:null; }
-canvas.addEventListener('pointerdown',e=>{ if(!paint3d||!doc.layers.length) return; drawing=true; const p=px3d(e); if(p) applyAt(p[0],p[1],true); });
-canvas.addEventListener('pointermove',e=>{ if(paint3d&&drawing){ const p=px3d(e); if(p) applyAt(p[0],p[1],false); return; } const p=px3d(e); setHover(p?faceAt(p[0]|0,p[1]|0):null); });
+function px3d(e){ const r=canvas.getBoundingClientRect(); const ndc=new THREE.Vector2(((e.clientX-r.left)/r.width)*2-1, -(((e.clientY-r.top)/r.height)*2-1)); raycaster.setFromCamera(ndc,camera); const hits=current3d?raycaster.intersectObject(current3d,true):[]; const h=hits.find(x=>x.uv); if(!h) return null; const p=[h.uv.x*doc.w,(1-h.uv.y)*doc.h]; p.face=h.object.uuid+':'+(h.faceIndex>>1); return p; }   // face: cara del cubo (2 triángulos)
+let stroke3d=null;   // trazo en 3D: {started, face}
+function paintAt3d(p){ if(!p){ lastPt=null; stroke3d.face=null; return; }   // fuera del modelo: el trazo se corta
+  if(p.face!==stroke3d.face) lastPt=null;   // otra cara = otra isla de la textura: no unir con una línea recta
+  stroke3d.face=p.face; const first=!stroke3d.started; stroke3d.started=true; applyAt(p[0],p[1],first); }
+canvas.addEventListener('pointerdown',e=>{ if(!paint3d||!doc.layers.length) return; const p=px3d(e); if(!p&&['fill','replace','pick'].includes(tool)) return; lastPt=null; stroke3d={started:false,face:null}; drawing=true; if(p) paintAt3d(p); });
+canvas.addEventListener('pointermove',e=>{ if(paint3d&&drawing&&stroke3d){ paintAt3d(px3d(e)); return; } const p=px3d(e); setHover(p?faceAt(p[0]|0,p[1]|0):null); });
 canvas.addEventListener('pointerleave',()=>{ if(!drawing) setHover(null); });
 window.addEventListener('resize',()=>drawUV());
 
@@ -578,47 +591,61 @@ renderSwatches();
 
 // ===== importar / exportar =====
 function importPNG(){ $('imp').click(); }
-async function onImportFile(input){ const f=input.files&&input.files[0]; if(!f) return; const url=URL.createObjectURL(f); const img=await loadImg(url); URL.revokeObjectURL(url); if(!img) return;
+async function onImportFile(input){ const f=input.files&&input.files[0]; if(!f) return; const url=URL.createObjectURL(f); const img=await loadImg(url); URL.revokeObjectURL(url); if(!img){ toast('No se pudo leer el PNG','err'); input.value=''; return; }
   if(!doc.layers.length){ doc.w=img.width; doc.h=img.height; comp.width=doc.w; comp.height=doc.h; cctx=comp.getContext('2d'); scratch.width=doc.w; scratch.height=doc.h; sctx=scratch.getContext('2d'); }
-  const L=makeLayer(f.name.replace(/\.png$/i,'')); L.ctx.drawImage(img,0,0,doc.w,doc.h); doc.layers.push(L); doc.active=doc.layers.length-1; renderLayers(); recomposite(); if(!geoCur) fitView(); input.value=''; }
-async function exportPNG(){ if(busyExport) return; busyExport=true; try{ flush(); const b64=comp.toDataURL('image/png').replace(/^data:[^,]+,/,''); const nm=(picked?picked.name:'textura'); const p=await saveExport(nm+'.png', b64); if(p){ clearDirty(); const eu=compositeEmissive(); if(eu){ toast('Guarda ahora el mapa emisivo (*_e.png)','info'); await saveExport(nm+'_e.png', eu.replace(/^data:[^,]+,/,'')); } } } finally { busyExport=false; } }
+  const L=makeLayer(f.name.replace(/\.png$/i,'')); L.ctx.drawImage(img,0,0,doc.w,doc.h); doc.layers.push(L); doc.active=doc.layers.length-1; renderLayers(); recomposite(); if(!geoCur) fitView(); input.value=''; markDirty(); }
+async function exportPNG(){ if(busyExport) return; busyExport=true; try{ const rev=editRev; const b64=compositeBase(); const nm=(picked?picked.name:'textura'); const p=await saveExport(nm+'.png', b64); if(p){ if(rev===editRev) clearDirty(); const eu=compositeEmissive(); if(eu){ toast('Guarda ahora el mapa emisivo (*_e.png)','info'); await saveExport(nm+'_e.png', eu.replace(/^data:[^,]+,/,'')); } } } finally { busyExport=false; } }
 
 // ===== editar una textura EXISTENTE del pack (abierta desde «Editar mi pack») =====
 let packTargetRel=null, packModelRel=null, busyExport=false;
-function setGoMode(){ const go=$('go'); if(go){ if(packTargetRel){ go.textContent='💾 Guardar al pack'; go.onclick=saveToPackTexture; go.title='Sobrescribe la textura normal: '+packTargetRel; } else { go.textContent='📤 Exportar PNG'; go.onclick=exportPNG; go.title='Exportar el lienzo como PNG (Guardar como…)'; } }
+function setGoMode(){ const go=$('go'); if(go){ if(packTargetRel){ go.textContent='💾 Guardar al pack'; go.onclick=saveToPackTexture; go.title='Sobrescribe la textura normal: '+packTargetRel; } else if(!PNG_MODE&&!(picked&&picked.custom)){ go.textContent='💾 Guardar al pack'; go.onclick=doBuild; go.title='Guardar al pack'; } else { go.textContent='📤 Exportar PNG'; go.onclick=exportPNG; go.title='Exportar el lienzo como PNG (Guardar como…)'; } }
   const sb=$('shinyBtn'); if(sb) sb.style.display = packTargetRel ? '' : 'none'; }   // «Guardar shiny» solo tiene sentido editando una textura del pack
-function shinyRelOf(rel){ return /_shiny\.png$/i.test(rel) ? rel : rel.replace(/\.png$/i,'_shiny.png'); }
+function shinyRelOf(rel){ if(/_e\.png$/i.test(rel)&&!/_shiny_e\.png$/i.test(rel)) return rel.replace(/_e\.png$/i,'_shiny_e.png'); if(/_shiny_e\.png$/i.test(rel)) return rel; return /_shiny\.png$/i.test(rel) ? rel : rel.replace(/\.png$/i,'_shiny.png'); }
 async function saveShinyToPack(){ if(!packTargetRel){ toast('Abre una textura del pack para guardar su shiny','err'); return; } if(!PROJECT||!PROJECT.root){ toast('No hay pack abierto','err'); return; }
-  const shinyRel=shinyRelOf(packTargetRel); flush(); const b64=comp.toDataURL('image/png').replace(/^data:[^,]+,/,''); const btn=$('shinyBtn'); if(btn) btn.disabled=true;
-  const files=[{rel:shinyRel, base64:b64}]; const ef=emissiveFile(shinyRel); if(ef) files.push(ef);
-  const r=await apiPost('/api/generate',{ target:{mode:'existing',path:PROJECT.root}, overwrite:true, items:[], rawFiles:files });
-  if(btn) btn.disabled=false;
-  if(r&&r.error){ toast('Error al guardar shiny: '+r.error,'err'); return; }
-  if(!ef){ try{ await csInvoke('delete_file',{path:PROJECT.root, rel:emissiveRelOf(shinyRel)}); }catch(e){} }
-  toast('Shiny guardado: '+shinyRel.split('/').pop()+(ef?' (+ emisivo)':'')+' ✓','ok'); }
-function clearPackTarget(){ packTargetRel=null; packModelRel=null; setGoMode(); }   // al empezar un lienzo nuevo / importar, dejamos de apuntar a la textura del pack
-async function openPackTexture(rel, modelRel){ if(!rel||!PROJECT||!PROJECT.root){ toast('No hay pack abierto','err'); return; } if(!confirmDiscard()) return; try{ localStorage.removeItem('cs_paint_open'); }catch(e){}
+  const shinyRel=shinyRelOf(packTargetRel); const b64=compositeBase(); const btn=$('shinyBtn'); if(btn) btn.disabled=true;
+  try{
+    const files=[{rel:shinyRel, base64:b64}]; let ef=emissiveFile(shinyRel);
+    if(ef&&emis&&emis.png===ef.base64){ const ex=await csInvoke('read_pack_image',{path:PROJECT.root, rel:ef.rel}); if(!ex||ex.error!=='no encontrado') ef=null; }   // el shiny ya tiene su propio mapa emisivo y aquí no se ha tocado: no pisarlo
+    if(ef) files.push(ef);
+    const er=saveErr(await apiPost('/api/generate',{ target:{mode:'existing',path:PROJECT.root}, overwrite:true, items:[], rawFiles:files }));
+    if(er){ toast('Error al guardar shiny: '+er,'err'); return; }
+    toast('Shiny guardado: '+shinyRel.split('/').pop()+(ef?' (+ emisivo)':'')+' ✓','ok');
+  }catch(e){ toast('Error al guardar shiny: '+errTxt(e),'err'); } finally{ if(btn) btn.disabled=false; } }
+function clearPackTarget(){ packTargetRel=null; packModelRel=null; emis=null; setGoMode(); }   // al empezar un lienzo nuevo / importar, dejamos de apuntar a la textura del pack
+async function openPackTexture(rel, modelRel){ if(!rel||!PROJECT||!PROJECT.root){ toast('No hay pack abierto','err'); return; } if(!confirmDiscard()) return; const my=++loadReq; try{ localStorage.removeItem('cs_paint_open'); }catch(e){}
   try{ const im=await csInvoke('read_pack_image',{path:PROJECT.root, rel}); const b64=im&&im.base64; if(!b64){ toast('No pude leer la textura del pack','err'); return; }
     const img=await loadImg('data:image/png;base64,'+b64); if(!img){ toast('La textura no es un PNG válido','err'); return; }
-    doc.w=img.width; doc.h=img.height; resizeDoc(); const L=makeLayer(rel.split('/').pop().replace(/\.png$/i,'')||'Textura'); L.ctx.drawImage(img,0,0); doc.layers=[L]; doc.active=0; resetDoc();
+    // mapa emisivo que ya tenga la textura: se carga como capa aparte (soloE: no se mezcla con la textura normal al guardar)
+    let eImg=null; if(!isERel(rel)){ const ei=await csInvoke('read_pack_image',{path:PROJECT.root, rel:emissiveRelOf(rel)}).catch(()=>null); if(ei&&ei.base64){ eImg=await loadImg('data:image/png;base64,'+ei.base64); if(!eImg||eImg.width!==img.width||eImg.height!==img.height){ eImg=null; toast('Su mapa emisivo (*_e.png) tiene otro tamaño o no se puede leer: no se abre ni se toca','info'); } } }
+    let geo=null; if(modelRel){ try{ const mf=await csInvoke('read_pack_file',{path:PROJECT.root, rel:modelRel}); const g=mf&&mf.text?JSON.parse(mf.text):null; if(g&&g['minecraft:geometry']) geo=g; }catch(e){} }
+    if(my!==loadReq) return;
+    doc.w=img.width; doc.h=img.height; resizeDoc(); const L=makeLayer(rel.split('/').pop().replace(/\.png$/i,'')||'Textura'); L.ctx.drawImage(img,0,0); doc.layers=[L]; doc.active=0; resetDoc(); emis=null;
+    if(eImg){ const E=makeLayer('Emisiva (_e)'); E.ctx.drawImage(eImg,0,0); E.emissive=true; E.soloE=true; doc.layers.push(E); emis={png:compositeEmissive().replace(/^data:[^,]+,/,'')}; }
     geoCur=null; uvMap=[];   // islas UV: si el caso tiene modelo, cargar su geometría para dibujarlas sobre el lienzo (no pintar a ciegas)
-    if(modelRel){ try{ const mf=await csInvoke('read_pack_file',{path:PROJECT.root, rel:modelRel}); if(mf&&mf.text){ const geo=JSON.parse(mf.text); if(geo&&geo['minecraft:geometry']){ geoCur=geo; uvMap=buildUVMap(geo); const ub=$('uvbtn'); if(ub){ ub.style.display=''; showUV=true; ub.classList.add('on'); } } } }catch(e){} }
+    if(geo){ geoCur=geo; uvMap=buildUVMap(geo); const ub=$('uvbtn'); if(ub){ ub.style.display=''; showUV=true; ub.classList.add('on'); } }
     if(geoCur){ try{ renderModel(); }catch(e){} } else { if(current3d){ scene.remove(current3d); current3d=null; } compTex=null; }   // refrescar el 3D (no dejar el modelo anterior)
     renderLayers(); fitView(); recomposite(); updateHistButtons(); updateCoord();
     packTargetRel=rel; packModelRel=modelRel||null; setGoMode(); const hud=$('hud'); if(hud) hud.textContent=rel.split('/').pop()+' · editando del pack'+(uvMap.length?' · islas UV':''); enterEditor(); clearDirty();
-  }catch(e){ toast('No pude abrir la textura: '+e.message,'err'); } }
+  }catch(e){ toast('No pude abrir la textura: '+errTxt(e),'err'); } }
 async function saveToPackTexture(){ if(!packTargetRel) return; if(!PROJECT||!PROJECT.root){ toast('No hay pack abierto','err'); return; }
-  flush(); const b64=comp.toDataURL('image/png').replace(/^data:[^,]+,/,''); const go=$('go'); if(go) go.disabled=true;
-  const files=[{rel:packTargetRel, base64:b64}]; const ef=emissiveFile(packTargetRel); if(ef) files.push(ef);
-  const r=await apiPost('/api/generate',{ target:{mode:'existing',path:PROJECT.root}, overwrite:true, items:[], rawFiles:files });
-  if(go) go.disabled=false;
-  if(r&&r.error){ toast('Error al guardar: '+r.error,'err'); return; }
-  if(!ef){ try{ await csInvoke('delete_file',{path:PROJECT.root, rel:emissiveRelOf(packTargetRel)}); }catch(e){} }   // sin capa emisiva → borrar un _e.png viejo (evita brillo fantasma en ETF)
-  toast('Textura guardada en el pack'+(ef?' (+ emisivo)':'')+' ✓','ok'); clearDirty(); }
+  const rel=packTargetRel, rev=editRev, b64=compositeBase(), go=$('go'); if(go) go.disabled=true;
+  try{
+    const files=[{rel, base64:b64}]; const ef=emissiveFile(rel); const eSame=ef&&emis&&emis.png===ef.base64; if(ef&&!eSame) files.push(ef);   // emisivo sin cambios → no se reescribe
+    const er=saveErr(await apiPost('/api/generate',{ target:{mode:'existing',path:PROJECT.root}, overwrite:true, items:[], rawFiles:files }));
+    if(er){ toast('Error al guardar: '+er,'err'); return; }
+    // borrar el _e.png SOLO si se cargó en esta sesión y el usuario ha quitado la capa emisiva (ocultarla no cuenta)
+    if(emis&&!doc.layers.some(L=>L.emissive)&&packTargetRel===rel){ const d=await csInvoke('delete_file',{path:PROJECT.root, rel:emissiveRelOf(rel)}); if(d&&d.error){ toast('Textura guardada, pero no pude quitar su mapa emisivo: '+d.error,'err'); return; } emis=null; }
+    else if(ef&&packTargetRel===rel) emis={png:ef.base64};
+    toast('Textura guardada en el pack'+(ef?' (+ emisivo)':'')+' ✓','ok'); if(rev===editRev) clearDirty();   // si se ha pintado mientras guardaba, sigue pendiente
+  }catch(e){ toast('Error al guardar: '+errTxt(e),'err'); } finally{ if(go) go.disabled=false; } }
 // ===== capa emisiva: se exporta como <base>_e.png (mapa de brillo para ETF) =====
-function emissiveRelOf(rel){ return /_e\.png$/i.test(rel)?rel:rel.replace(/\.png$/i,'_e.png'); }
+let emis=null;   // {png}: mapa emisivo cargado o guardado en esta sesión para la textura abierta
+const isERel=rel=>/_e\.png$/i.test(rel);
+// textura normal = todo lo visible menos la capa cargada del propio _e.png
+function compositeBase(){ flush(); let cv=comp; if(doc.layers.some(L=>L.soloE&&L.emissive&&L.visible)){ cv=document.createElement('canvas'); cv.width=doc.w; cv.height=doc.h; const g=cv.getContext('2d'); g.imageSmoothingEnabled=false; for(const L of doc.layers){ if(!L.visible||(L.soloE&&L.emissive)) continue; g.globalAlpha=L.opacity; g.globalCompositeOperation=L.blend||'source-over'; g.drawImage(L.canvas,0,0); } } return cv.toDataURL('image/png').replace(/^data:[^,]+,/,''); }
+function emissiveRelOf(rel){ return isERel(rel)?rel:rel.replace(/\.png$/i,'_e.png'); }
 function compositeEmissive(){ if(!doc.layers.some(L=>L.emissive&&L.visible)) return null; const cv=document.createElement('canvas'); cv.width=doc.w; cv.height=doc.h; const g=cv.getContext('2d'); g.imageSmoothingEnabled=false; for(const L of doc.layers){ if(!L.emissive||!L.visible) continue; g.globalAlpha=L.opacity; g.globalCompositeOperation=L.blend||'source-over'; g.drawImage(L.canvas,0,0); } g.globalAlpha=1; return cv.toDataURL('image/png'); }
-function emissiveFile(rel){ const u=compositeEmissive(); return u?{rel:emissiveRelOf(rel), base64:u.replace(/^data:[^,]+,/,'')}:null; }   // {rel,base64} para rawFiles, o null si no hay capas emisivas
+function emissiveFile(rel){ if(isERel(rel)) return null; const u=compositeEmissive(); return u?{rel:emissiveRelOf(rel), base64:u.replace(/^data:[^,]+,/,'')}:null; }   // {rel,base64} para rawFiles, o null si no hay capas emisivas
 window.csOpenPackTexture=openPackTexture;   // lo llama el panel «Editar mi pack» (index.html) cuando el editor ya está abierto
 
 // ===== herramientas de color: ajustar tono/saturación/brillo + generar shiny + espejo =====
@@ -655,35 +682,37 @@ function mirrorLayer(){ const L=activeLayer(); if(!L){ toast('No hay capa activa
   recomposite(); refreshThumbs(); markDirty(); }
 
 // ===== anti-pérdida: marcar trabajo sin guardar + autoguardado para recuperar tras un cierre/apagón =====
-let dirtyWork=false, _autoT=null, _quotaWarned=false;
+let dirtyWork=false, editRev=0, recoverPending=false, _autoT=null, _quotaWarned=false;
 const RECOVER_KEY=PNG_MODE?'cs_paint_recover_png':'cs_paint_recover';
 window.csFrameDirty=()=>dirtyWork;   // lo consulta el padre (aviso al cerrar pestaña/app)
 function notifyParentDirty(){ try{ if(window.parent&&window.parent!==window&&window.parent.csNoteDirty) window.parent.csNoteDirty(); }catch(e){} }
-function markDirty(){ if(!dirtyWork){ dirtyWork=true; notifyParentDirty(); } scheduleAutosave(); }
+function markDirty(){ editRev++; if(!dirtyWork){ dirtyWork=true; notifyParentDirty(); } scheduleAutosave(); }
 function clearDirty(){ dirtyWork=false; notifyParentDirty(); clearTimeout(_autoT); clearRecover(); }
-function confirmDiscard(){ return !dirtyWork || confirm('Tienes trabajo sin guardar. ¿Descartarlo?'); }
+function confirmDiscard(){ if(dirtyWork) return confirm('Tienes trabajo sin guardar. ¿Descartarlo?');
+  if(recoverPending){ if(!confirm('Hay trabajo de otra sesión por recuperar (aviso ♻️ de la pantalla inicial). Si sigues se descartará. ¿Continuar?')) return false; recoverPending=false; $('recoverBanner').style.display='none'; } return true; }
 function scheduleAutosave(){ clearTimeout(_autoT); _autoT=setTimeout(saveRecover,1500); }
 function saveRecover(){ if(!dirtyWork||!doc.layers.length) return; try{ flush();
-  const snap={ v:1, ts:Date.now(), mode:PNG_MODE?'png':'model', picked:picked, aspect:($('aspect')?$('aspect').value:''), w:doc.w, h:doc.h, active:doc.active, geo:PNG_MODE?null:geoCur, packTargetRel:packTargetRel||null, packModelRel:packModelRel||null,
-    layers:doc.layers.map(L=>({name:L.name,visible:L.visible,opacity:L.opacity,blend:L.blend,locked:L.locked,emissive:!!L.emissive,data:L.canvas.toDataURL('image/png')})) };
+  const snap={ v:1, ts:Date.now(), root:(PROJECT&&PROJECT.root)||null, emis:!!emis, mode:PNG_MODE?'png':'model', picked:picked, aspect:($('aspect')?$('aspect').value:''), w:doc.w, h:doc.h, active:doc.active, geo:PNG_MODE?null:geoCur, packTargetRel:packTargetRel||null, packModelRel:packModelRel||null,
+    layers:doc.layers.map(L=>({name:L.name,visible:L.visible,opacity:L.opacity,blend:L.blend,locked:L.locked,emissive:!!L.emissive,soloE:!!L.soloE,data:L.canvas.toDataURL('image/png')})) };
   localStorage.setItem(RECOVER_KEY, JSON.stringify(snap)); _quotaWarned=false;
   }catch(e){ if(!_quotaWarned){ _quotaWarned=true; toast('No se pudo autoguardar para recuperación (almacén lleno). Guarda al pack para no perder el trabajo.','err'); } } }
 function clearRecover(){ try{ localStorage.removeItem(RECOVER_KEY); }catch(e){} }
-async function restoreRecover(snap){
+async function restoreRecover(snap){ loadReq++; recoverPending=false;
   doc.w=snap.w; doc.h=snap.h; resizeDoc();
   if(snap.mode==='model'){ geoCur=(snap.geo&&snap.geo['minecraft:geometry'])?snap.geo:null; uvMap=geoCur?buildUVMap(geoCur):[]; picked=snap.picked||null; }
   else { geoCur=null; uvMap=[]; picked=null; }
   const layers=[]; let failed=0;
-  for(const Ld of (snap.layers||[])){ const L=makeLayer(Ld.name); L.visible=Ld.visible!==false; L.opacity=(Ld.opacity==null?1:Ld.opacity); L.blend=Ld.blend||'source-over'; L.locked=!!Ld.locked; L.emissive=!!Ld.emissive; const img=await loadImg(Ld.data); if(img) L.ctx.drawImage(img,0,0); else failed++; layers.push(L); }
+  for(const Ld of (snap.layers||[])){ const L=makeLayer(Ld.name); L.visible=Ld.visible!==false; L.opacity=(Ld.opacity==null?1:Ld.opacity); L.blend=Ld.blend||'source-over'; L.locked=!!Ld.locked; L.emissive=!!Ld.emissive; L.soloE=!!Ld.soloE; const img=await loadImg(Ld.data); if(img) L.ctx.drawImage(img,0,0); else failed++; layers.push(L); }
   doc.layers=layers.length?layers:[makeLayer('Base')]; doc.active=Math.min(snap.active||0, doc.layers.length-1);
   history.undo=[]; history.redo=[]; sel=null; moveData=null;
   if($('aspect')&&snap.aspect) $('aspect').value=snap.aspect;
   if(geoCur) renderModel();
-  packTargetRel=snap.packTargetRel||null; packModelRel=snap.packModelRel||null;   // conservar el destino «Guardar al pack» tras recuperar
+  const otroPack=!!snap.packTargetRel&&snap.root!==((PROJECT&&PROJECT.root)||null);   // era de otro pack: no apuntar a la misma ruta de este
+  packTargetRel=otroPack?null:(snap.packTargetRel||null); packModelRel=otroPack?null:(snap.packModelRel||null); emis=(packTargetRel&&snap.emis)?{png:null}:null;   // conservar el destino «Guardar al pack» tras recuperar
   if(packTargetRel){ const hud=$('hud'); if(hud) hud.textContent=packTargetRel.split('/').pop()+' · editando del pack'; }
   if(typeof setGoMode==='function') setGoMode();
   renderLayers(); fitView(); recomposite(); updateHistButtons(); if(typeof updateAspectSlug==='function') updateAspectSlug();
-  enterEditor(); dirtyWork=true; notifyParentDirty();
+  enterEditor(); dirtyWork=true; notifyParentDirty(); if(otroPack) toast('Este trabajo era de una textura de otro pack: expórtalo como PNG, o abre aquel pack para guardarlo en su sitio','info');
   if(failed) toast('Recuperado, pero '+failed+' capa(s) no se pudieron leer','info'); else toast('Trabajo recuperado','ok');
 }
 function checkRecover(){ try{ const raw=localStorage.getItem(RECOVER_KEY); if(!raw) return; const snap=JSON.parse(raw); if(!snap||!snap.layers||!snap.layers.length) return;
@@ -691,9 +720,9 @@ function checkRecover(){ try{ const raw=localStorage.getItem(RECOVER_KEY); if(!r
   b.textContent='♻️ Hay trabajo sin guardar de '+what+(when?(' · '+when):'')+'  ';
   const y=document.createElement('button'); y.className='btn small primary'; y.textContent='Recuperar';
   const n=document.createElement('button'); n.className='btn small'; n.textContent='Descartar';
-  b.appendChild(y); b.appendChild(n); b.style.display='flex';
+  b.appendChild(y); b.appendChild(n); b.style.display='flex'; recoverPending=true;
   y.onclick=()=>{ b.style.display='none'; restoreRecover(snap); };
-  n.onclick=()=>{ b.style.display='none'; clearRecover(); };
+  n.onclick=()=>{ b.style.display='none'; recoverPending=false; clearRecover(); };
   }catch(e){} }
 window.addEventListener('beforeunload',()=>{ if(dirtyWork) saveRecover(); });   // último intento al cerrar/recargar
 
@@ -703,21 +732,21 @@ function showStart(){ document.body.classList.add('choosing'); }
 function enterEditor(){ document.body.classList.remove('choosing'); requestAnimationFrame(()=>{ fitView(); drawUV(); }); }
 function resetDoc(){ history.undo=[]; history.redo=[]; sel=null; moveData=null; geoCur=null; uvMap=[]; picked=null; }
 // lienzo en blanco (modo PNG)
-function newDoc(w,h){ doc.w=clamp(w|0,1,1024); doc.h=clamp(h|0,1,1024); resizeDoc(); doc.layers=[makeLayer('Base')]; doc.active=0; resetDoc(); renderLayers(); fitView(); recomposite(); updateHistButtons(); updateCoord(); clearDirty(); }
+function newDoc(w,h){ loadReq++; doc.w=clamp(w|0,1,1024); doc.h=clamp(h|0,1,1024); resizeDoc(); doc.layers=[makeLayer('Base')]; doc.active=0; resetDoc(); renderLayers(); fitView(); recomposite(); updateHistButtons(); updateCoord(); clearDirty(); }
 function newCanvas(n){ if(!confirmDiscard()) return; clearPackTarget(); newDoc(n,n); enterEditor(); }
 function newCanvasCustom(){ if(!confirmDiscard()) return; clearPackTarget(); newDoc(+$('cw').value||64,+$('ch').value||64); enterEditor(); }
-async function startImportPng(f){ if(!f) return; if(!confirmDiscard()) return; clearPackTarget(); const url=URL.createObjectURL(f); const img=await loadImg(url); URL.revokeObjectURL(url); if(!img){ toast('No se pudo leer el PNG','err'); return; }
+async function startImportPng(f){ if(!f) return; if(!confirmDiscard()) return; const my=++loadReq; const url=URL.createObjectURL(f); const img=await loadImg(url); URL.revokeObjectURL(url); if(my!==loadReq) return; if(!img){ toast('No se pudo leer el PNG','err'); return; } clearPackTarget();
   doc.w=img.width; doc.h=img.height; resizeDoc(); const L=makeLayer(f.name.replace(/\.png$/i,'')||'Imagen'); L.ctx.drawImage(img,0,0); doc.layers=[L]; doc.active=0; resetDoc(); renderLayers(); fitView(); recomposite(); updateHistButtons(); updateCoord(); enterEditor(); clearDirty(); }
 // importar modelo propio (modo modelo)
 let impGeoData=null, impTexUrl=null, impName='modelo';
 function impGeo(f){ if(!f) return; impName=f.name.replace(/\.geo\.json$|\.json$/i,'')||'modelo'; const r=new FileReader(); r.onload=()=>{ try{ impGeoData=JSON.parse(r.result); }catch(e){ toast('El .geo.json no es válido','err'); impGeoData=null; const gb=document.querySelector('#startModel label.btn'); if(gb) gb.classList.remove('loaded'); } }; r.readAsText(f); }
 function impTex(f){ if(!f) return; if(impTexUrl) URL.revokeObjectURL(impTexUrl); impTexUrl=URL.createObjectURL(f); }
 async function openImported(){ if(!impGeoData){ toast('Importa primero un .geo.json','err'); return; }
-  if(!confirmDiscard()) return; clearPackTarget();
-  const img=impTexUrl?await loadImg(impTexUrl):null; const desc=(impGeoData['minecraft:geometry']&&impGeoData['minecraft:geometry'][0].description)||{};
+  if(!confirmDiscard()) return; const my=++loadReq;
+  const img=impTexUrl?await loadImg(impTexUrl):null; if(my!==loadReq) return; clearPackTarget(); const desc=(impGeoData['minecraft:geometry']&&impGeoData['minecraft:geometry'][0].description)||{};
   doc.w=(img&&img.width)||desc.texture_width||64; doc.h=(img&&img.height)||desc.texture_height||64; resizeDoc();
   const base=makeLayer('Base'); if(img) base.ctx.drawImage(img,0,0,doc.w,doc.h); doc.layers=[base]; doc.active=0;
-  history.undo=[]; history.redo=[]; sel=null; moveData=null; geoCur=impGeoData; uvMap=buildUVMap(impGeoData); picked={name:slug(impName)||'modelo',geo:'',folder:'custom',custom:true};
+  history.undo=[]; history.redo=[]; sel=null; moveData=null; geoCur=impGeoData; uvMap=buildUVMap(impGeoData); picked={name:slug(impName)||'modelo',geo:'',folder:'custom',custom:true}; setGoMode();
   renderModel(); renderLayers(); fitView(); recomposite(); updateHistButtons(); enterEditor(); clearDirty();
   toast('Modelo importado. Pinta y «Exportar PNG»; «Guardar al pack» solo aplica a Pokémon del repo.','info'); }
 function initMode(){
@@ -735,21 +764,27 @@ function initMode(){
 function errMsg(m){ $('err').textContent=m?('✖ '+m):''; }
 function updateAspectSlug(){ const el=$('aspectslug'); if(!el) return; const s=slug($('aspect').value)||'pintado'; el.textContent='resultado: '+s; }
 function verPack(){ try{ if(window.parent&&window.parent!==window&&window.parent.navPack){ window.parent.navPack(); return; } }catch(e){} }
+let savedKey=null;
 async function doBuild(){ errMsg(''); $('okbox').style.display='none';
   if(!PROJECT||!PROJECT.root){ const m='No hay pack abierto. Vuelve al Inicio y abre o crea un pack.'; toast(m,'err'); return errMsg(m); }
   if(!picked){ const m='Elige un Pokémon (modelo base) a la derecha.'; toast(m,'err'); return errMsg(m); }
-  const aspect=slug($('aspect').value)||'pintado', sp=picked.name;
-  flush(); const b64=comp.toDataURL('image/png').replace(/^data:[^,]+,/,'');
-  const texRel='assets/cobblemon/textures/pokemon/'+picked.folder+'/'+sp+'_'+aspect+'.png';
+  const tg=modelTarget(picked), folder=tg.folder, rev=editRev;   // (el trabajo recuperado de versiones viejas no trae la especie)
+  const aspect=slug($('aspect').value)||'pintado', sp=tg.sp;
+  const b64=compositeBase();
+  const texRel='assets/cobblemon/textures/pokemon/'+folder+'/'+sp+'_'+aspect+'.png';
   const btn=$('go'); btn.disabled=true; btn.textContent='⏳…';
   const rawFiles=[{rel:texRel,base64:b64}]; const ef=emissiveFile(texRel); if(ef) rawFiles.push(ef);
-  const r=await apiPost('/api/generate',{ target:{mode:'existing',path:PROJECT.root}, overwrite:true, items:[{kind:'wizreskin',target:'cobblemon:'+sp,aspect,folder:picked.folder,order:1}], rawFiles });
-  btn.disabled=false; btn.textContent='💾 Guardar al pack';
-  if(r.error){ toast('Error al guardar: '+r.error,'err'); return errMsg(r.error); }
+  const body={ target:{mode:'existing',path:PROJECT.root}, overwrite:true, items:[{kind:'wizreskin',target:'cobblemon:'+sp,aspect,folder,order:1}], rawFiles }, key=picked.geo+'|'+aspect; let r=null;
+  if(savedKey!==key){ const d=await apiPost('/api/generate',Object.assign({},body,{dryRun:true})); const ex=((d&&d.exists)||[]).filter(x=>x.startsWith('assets/'));   // ya guardado en esta sesión → no volver a preguntar
+    if(d&&d.error) r=d; else if(ex.length&&!confirm('Tu pack ya tiene el aspecto «'+aspect+'» para '+sp+':\n\n'+ex.join('\n')+'\n\n¿Reemplazarlo?')) r={error:'No se ha guardado nada. Ponle otro nombre al aspecto.'}; }
+  if(!r) r=await apiPost('/api/generate',body);
+  btn.disabled=false; setGoMode();
+  const er=saveErr(r); if(er){ toast('Error al guardar: '+er,'err'); return errMsg(er); }
+  savedKey=key;
   const ok=(r.results||[]).filter(x=>x.status==='written'||x.status==='merged').length;
   toast('✓ Guardado · '+ok+' archivo(s) · '+aspect,'ok');
-  $('okbox').innerHTML='<b style="color:var(--ok)">✓ ¡Guardado!</b> '+ok+' archivo(s). Aspecto <code>'+aspect+'</code> sobre <code>'+sp+'</code>.<div class="row2" style="margin-top:8px"><button class="btn small" onclick="verPack()">Ver mi pack</button></div>';
-  $('okbox').style.display='block'; clearDirty(); }
+  $('okbox').innerHTML='<b style="color:var(--ok)">✓ ¡Guardado!</b> '+ok+' archivo(s). Aspecto <code>'+esc(aspect)+'</code> sobre <code>'+esc(sp)+'</code>.<div class="row2" style="margin-top:8px"><button class="btn small" onclick="verPack()">Ver mi pack</button></div>';
+  $('okbox').style.display='block'; if(rev===editRev) clearDirty(); }
 
 // atajos
 window.addEventListener('keydown',e=>{ if(e.target.tagName==='INPUT'||e.target.tagName==='TEXTAREA') return; const k=e.key.toLowerCase();
@@ -779,7 +814,7 @@ if(window.ctxMenu){
       {icon:'▽',label:'Fusionar con la de abajo',disabled:i<=0,action:()=>{ sel(); mergeDown(); }},
       {sep:true},
       {icon:(L.locked?'🔓':'🔒'),label:(L.locked?'Desbloquear':'Bloquear'),action:()=>{ L.locked=!L.locked; renderLayers(); }},
-      {icon:(L.visible?'🚫':'👁'),label:(L.visible?'Ocultar':'Mostrar'),action:()=>{ L.visible=!L.visible; recomposite(); renderLayers(); }},
+      {icon:(L.visible?'🚫':'👁'),label:(L.visible?'Ocultar':'Mostrar'),action:()=>{ L.visible=!L.visible; recomposite(); renderLayers(); markDirty(); }},
       {sep:true},
       {icon:'🗑',label:'Eliminar capa',danger:true,disabled:doc.layers.length<2,action:()=>{ sel(); delLayer(); }},
     ];

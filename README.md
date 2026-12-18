@@ -7,7 +7,7 @@ Herramienta de escritorio **no-code** para crear y previsualizar contenido de [C
 - 📦 **Inspector del pack** estilo IDE: explora, previsualiza y edita los archivos de tu pack.
 - 🆕 **Crear Pokémon** y **Reskin** con importación de tus propios modelos.
 - ⬇️ Exporta datapack + resource pack listos para Cobblemon 1.7.x.
-- 🔄 **Auto-actualización**: comprueba si hay versión nueva al abrir.
+- 🔄 **Auto-actualización**: avisa al abrir si hay versión nueva y la instala cuando aceptas (o con el botón 🔄).
 
 Construida con [Tauri](https://tauri.app/) (binario nativo ligero, ~6 MB de instalador).
 

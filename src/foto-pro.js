@@ -34,7 +34,8 @@
         for (const g of Object.values(d.groups || {})) for (const it of Object.values(g)) for (const f of it) if (/^assets\/cobblemon\//.test(f.rel)) out.push(f.rel.slice(17));
         return (cache = out); },
       texto: async rel => { const r = await inv('read_pack_file', { path: root, rel: 'assets/cobblemon/' + rel }); if (!r || r.error || r.text == null) throw new Error('no está: ' + rel); return r.text; },
-      imagen: async rel => { const r = await inv('read_pack_image', { path: root, rel: 'assets/cobblemon/' + rel }); if (!r || !r.base64) throw new Error('no está: ' + rel); return 'data:image/png;base64,' + r.base64; } };
+      imagen: async rel => { const r = await inv('read_pack_image', { path: root, rel: 'assets/cobblemon/' + rel }); if (!r || !r.base64) throw new Error('no está: ' + rel); return 'data:image/png;base64,' + r.base64; },
+      deSerie: async especie => { try { const l = ((await inv('list_models', {})) || {}).models || [], m = l.find(x => x.name === especie); return m ? await inv('get_model', { geo: m.geo }) : null; } catch (e) { return null; } } };   // (modelo y animaciones de Cobblemon)
   };
   const quitaNs = s => String(s || '').replace(/^[a-z0-9_.-]+:/, '');
   const json5 = t => JSON.parse(String(t).replace(/^﻿/, ''));
@@ -71,14 +72,22 @@
     const N0 = junta(false), S = junta(true), N = o.shiny ? S : N0;
     const skin = { especie: quitaNs(elegido.res.species), aspecto: asp, extras, fuente,
       shinyAparte: !o.shiny && !!(S.model && N0.model && S.model !== N0.model) };
-    if (!N.model) throw new Error('La variación ' + [asp, ...extras].join('+') + ' no tiene modelo');
+    // (una skin que solo cambia la TEXTURA no dice el modelo: es el de la especie, que está en la variación sin aspectos del
+    // pack o, si el pack no la trae, en el propio Cobblemon)
+    if (!N.model) {
+      for (const rel of resolvers) { let r = null; try { r = json5(await fuente.texto(rel)); } catch (e) { continue; }
+        if (quitaNs(r.species) !== skin.especie) continue;
+        for (const v of r.variations || []) if (!(v.aspects || []).length) for (const k of ['model', 'poser', 'texture']) if (N[k] == null && v[k] != null) N[k] = v[k]; }
+    }
+    const deserie = async () => skin._serie || (skin._serie = fuente.deSerie ? await fuente.deSerie(skin.especie) : null);
     // el modelo: por nombre de fichero (cobblemon:x.geo → .../x.geo.json) o por identificador
     const mod = quitaNs(N.model || '').replace(/\.geo$/, '');
     const geos = todos.filter(r => /^bedrock\/pokemon\/models\/.+\.geo\.json$/.test(r));
-    let geoRel = geos.find(r => r.endsWith('/' + mod + '.geo.json'));
-    if (!geoRel) for (const r of geos) { const g = json5(await fuente.texto(r)); if ((((g['minecraft:geometry'] || [])[0] || {}).description || {}).identifier === 'geometry.' + mod) { geoRel = r; break; } }
-    if (!geoRel) throw new Error('No encuentro el modelo ' + N.model);
-    skin.geo = json5(await fuente.texto(geoRel));
+    let geoRel = mod ? geos.find(r => r.endsWith('/' + mod + '.geo.json')) : null;
+    if (!geoRel && mod) for (const r of geos) { const g = json5(await fuente.texto(r)); if ((((g['minecraft:geometry'] || [])[0] || {}).description || {}).identifier === 'geometry.' + mod) { geoRel = r; break; } }
+    if (geoRel) skin.geo = json5(await fuente.texto(geoRel));
+    else if ((!mod || mod === skin.especie) && await deserie()) skin.geo = skin._serie.geo;
+    else throw new Error(mod ? 'No encuentro el modelo ' + N.model : 'La variación ' + [asp, ...extras].join('+') + ' no tiene modelo');
     // texturas (fijas o animadas) y capas emisivas
     const tex = t => t == null ? null : (typeof t === 'string' ? { fps: 0, frames: [quitaNs(t)] } : { fps: t.fps || 8, frames: (t.frames || []).map(quitaNs) });
     const capas = ls => (ls || []).filter(l => l.emissive && l.texture).map(l => Object.assign(tex(l.texture), { translucida: !!l.translucent }));
@@ -92,6 +101,14 @@
     // todas las animaciones del pack (las del poser pueden estar en cualquier fichero)
     skin.anim = { animations: {} };
     for (const r of todos.filter(r => /^bedrock\/pokemon\/animations\/.+\.json$/.test(r))) { try { Object.assign(skin.anim.animations, json5(await fuente.texto(r)).animations || {}); } catch (e) {} }
+    // (el poser no está en el pack: es el de Cobblemon, que la app no tiene. Postura de pie y de combate con sus animaciones)
+    if (!skin.poser) {
+      const suyas = () => Object.keys(skin.anim.animations).filter(n => n.split('.')[1] === skin.especie);
+      if (!suyas().length && await deserie()) Object.assign(skin.anim.animations, (skin._serie.animation || {}).animations || {});
+      const busca = re => suyas().find(n => re.test(n)), pie = busca(/\.ground_idle$/) || busca(/(^|[._])idle$/) || busca(/idle/), lucha = busca(/\.battle_idle$/);
+      const q = n => { const [, g, ...x] = n.split('.'); return ["q.bedrock('" + g + "','" + x.join('.') + "')"]; };
+      if (pie) skin.poser = { poses: Object.assign({ standing: { poseTypes: ['STAND', 'NONE'], animations: q(pie) } }, lucha ? { battle: { isBattle: true, poseTypes: ['STAND'], animations: q(lucha) } } : {}) };
+    }
     // las partículas del pack (por identificador)
     skin.particulas = {};
     for (const r of todos.filter(r => /^bedrock\/particles\/.+\.json$/.test(r))) { try { const p = json5(await fuente.texto(r)); const id = quitaNs(p.particle_effect.description.identifier); skin.particulas[id] = p; } catch (e) {} }
@@ -160,7 +177,7 @@
     a.model.position.set(0, 0, 0);   // (en su origen: centrarlo con la caja metía lo que la animación esconde)
     a.t = { x: 0, y: 0, z: 0, rotY: 0, scale: 1 }; applyTransform(a);
     a.animOn = false;
-    a.clips = {}; for (const n of Object.keys(skin.anim.animations)) a.clips[n] = buildAnimClip(skin.anim, n);
+    a.clips = {}; for (const n of Object.keys(skin.anim.animations)) a.clips[n] = buildAnimClip(skin.anim, n, { recetas: true });
     // las capas emisivas: mallas hijas de cada malla, con el color de su textura a plena luz y encima (como el juego:
     // sumarlas a lo ya iluminado lavaba el ojo rosa del Banette a blanco); las translúcidas, con su alfa
     a.fp.capas = a.fp.tex.normal.capas.map((texs, ci) => {
@@ -249,16 +266,15 @@
     const M = { sin: d => Math.sin(d * DEG), cos: d => Math.cos(d * DEG), abs: Math.abs, sqrt: Math.sqrt, pow: Math.pow, min: Math.min, max: Math.max,
       floor: Math.floor, ceil: Math.ceil, round: Math.round, clamp: (v, a, b) => Math.min(b, Math.max(a, v)), lerp: (a, b, k) => a + (b - a) * k,
       mod: (a, b) => a - b * Math.floor(a / b), pi: Math.PI, exp: Math.exp, random: (a, b) => (a || 0) + Math.random() * ((b || 1) - (a || 0)) };
-    function expr(src) {
+    const AZAR = /^(particle|emitter)_random_([1-4])$/, DATO = { particle_age: 'age', particle_lifetime: 'life', emitter_age: 'eage', emitter_lifetime: 'elife' };
+    const varDe = (pre, nom) => { if (pre !== 'variable') return null;
+      const m = nom.match(AZAR); if (m) { const k = m[1] === 'particle' ? 'r' : 'er', n = m[2] - 1; return P => P[k][n]; }
+      const d = Object.prototype.hasOwnProperty.call(DATO, nom) && DATO[nom]; return d ? P => P[d] : null; };
+    function expr(src) {   // (analizada por compilaMolang, de anim-bedrock.js: el texto del pack nunca se ejecuta)
       if (typeof src === 'number') return () => src;
       if (src == null || src === '') return () => 0;
-      const s = String(src).toLowerCase().replace(/\b(variable|v)\.particle_random_([1-4])\b/g, (m, a, n) => 'P.r[' + (n - 1) + ']')
-        .replace(/\b(variable|v)\.emitter_random_([1-4])\b/g, (m, a, n) => 'P.er[' + (n - 1) + ']')
-        .replace(/\b(variable|v)\.particle_age\b/g, 'P.age').replace(/\b(variable|v)\.particle_lifetime\b/g, 'P.life')
-        .replace(/\b(variable|v)\.emitter_age\b/g, 'P.eage').replace(/\b(variable|v)\.emitter_lifetime\b/g, 'P.elife')
-        .replace(/\b(variable|v|query|q|temp|t)\.[a-z_0-9.]+/g, '0').replace(/\bmath\.pi\b/g, 'M.pi').replace(/\bmath\.([a-z_]+)\s*\(/g, 'M.$1(');
-      let fn; try { fn = new Function('P', 'M', 'return (' + s + ');'); } catch (e) { return () => 0; }
-      return P => { try { const r = fn(P, M); return Number.isFinite(r) ? r : 0; } catch (e) { return 0; } };
+      const fn = compilaMolang(src, varDe, M); if (!fn) return () => 0;
+      return P => { try { const r = fn(P); return Number.isFinite(r) ? r : 0; } catch (e) { return 0; } };
     }
     const vec = (v, d) => (Array.isArray(v) ? v : (d || [0, 0, 0])).map(expr);
     const hex = h => { h = h.replace('#', ''); const n = h.length === 8 ? h : 'FF' + h; return [parseInt(n.slice(2, 4), 16) / 255, parseInt(n.slice(4, 6), 16) / 255, parseInt(n.slice(6, 8), 16) / 255, parseInt(n.slice(0, 2), 16) / 255]; };
@@ -281,6 +297,7 @@
     function esSuave(tex) { const im = tex.image, c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0);
       const d = g.getImageData(0, 0, c.width, c.height).data; let medio = 0, hay = 0; for (let i = 3; i < d.length; i += 4) { if (d[i] > 8) hay++; if (d[i] > 8 && d[i] < 230) medio++; } return hay > 0 && medio / hay > 0.3; }
     S.carga = async function (skin) {
+      for (const d of Object.values(S.defs)) d.tex.dispose();
       S.defs = {};
       for (const [id, json] of Object.entries(skin.particulas)) {
         const pe = json.particle_effect, C = pe.components, R = pe.description.basic_render_parameters || {};
@@ -1016,49 +1033,100 @@
   const $p = id => document.getElementById(id);
   let panel = null;   // { fuente, root, a, tomas }
   const estado = m => { const e = $p('proEstado'); if (e) e.textContent = m; };
+  const causa = e => (e && e.message) || String(e || 'error');
+  const html = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';');
+  // La skin de presentación se monta en una escena APARTE: lo que el usuario tenía (modelos, luces, fondo, cámara) se guarda
+  // al cargarla y vuelve tal cual al salir de la pestaña.
+  let guardada = null;
+  function apartaEscena() {
+    if (guardada) return;
+    const S = key.shadow, C = S.camera, cam = c => [c, c.position.clone(), c.quaternion.clone(), c.zoom, c.near, c.far];
+    guardada = { actores: actors.splice(0), sel, env: L.env, bgMode, gridOn, cycOn, autoOrbit, stageP: stage.position.clone(), stageR: stage.rotation.clone(),
+      enc: renderer.outputEncoding, tono: renderer.toneMapping, expo: renderer.toneMappingExposure, opac: shadowCatcher.material.opacity,
+      sombra: [S.radius, S.normalBias, S.bias, C.left, C.right, C.top, C.bottom, C.near, C.far],
+      orto: camera.isOrthographicCamera, orthoSize, fov: PERSP.fov, cams: [cam(PERSP), cam(ORTHO)], centro: controls.target.clone() };
+    for (const a of guardada.actores) stage.remove(a.group);
+    sel = -1; tc.detach(); autoOrbit = false; stage.position.set(0, 0, 0); stage.rotation.set(0, 0, 0);
+    renderActorList(); renderActorProps();
+  }
+  function devuelveEscena() {
+    const g = guardada; if (!g) return; guardada = null;
+    while (actors.length) removeActor(actors.length - 1);
+    for (const a of g.actores) { actors.push(a); stage.add(a.group); }
+    stage.position.copy(g.stageP); stage.rotation.copy(g.stageR); autoOrbit = g.autoOrbit;
+    renderer.outputEncoding = g.enc; renderer.toneMapping = g.tono; renderer.toneMappingExposure = g.expo;
+    for (const a of actors) if (a.mat) a.mat.needsUpdate = true;
+    if (hemi) hemi.intensity = 0;
+    const S = key.shadow, C = S.camera; [S.radius, S.normalBias, S.bias, C.left, C.right, C.top, C.bottom, C.near, C.far] = g.sombra; C.updateProjectionMatrix();
+    for (const l of [key, fill, back]) { l.target.position.set(0, 0, 0); l.target.updateMatrixWorld(); }
+    shadowCatcher.material.opacity = g.opac; L.env = g.env;
+    if (gridOn !== g.gridOn) toggleGrid(); if (cycOn !== g.cycOn) toggleCyc(g.cycOn, true);
+    applyLights(); setBgMode(g.bgMode);
+    setCamType(g.orto ? 'ortho' : 'persp');
+    for (const [c, p, q, z, n, f] of g.cams) { c.position.copy(p); c.quaternion.copy(q); c.zoom = z; c.near = n; c.far = f; }
+    PERSP.fov = g.fov; orthoSize = g.orthoSize; controls.target.copy(g.centro); orbitBase = null;
+    updateCamAspect((canvas.clientWidth || 1) / (canvas.clientHeight || 1)); tcResize(); controls.update();
+    selectActor(actors[g.sel] ? g.sel : -1);
+  }
+  FP.haciendo = false;
+  FP.aparte = () => !!guardada;
+  // al cambiar a otra pestaña del panel: false si no se puede (fotos en marcha)
+  FP.salir = function () {
+    if (FP.haciendo) { toast('Espera a que terminen las fotos', 'info'); return false; }
+    if (panel) { panel.turno = (panel.turno || 0) + 1; panel.a = null; $p('proTomas').innerHTML = ''; $p('proGo').disabled = true; if (guardada) estado(''); }
+    devuelveEscena(); return true;
+  };
+  FP.panelLuz = function () { if (panel && panel.a && !FP.haciendo) FP.luz($p('proLuz').value); };
   FP.panelIniciar = async function () {
     const sel = $p('proAsp'); if (!sel || panel) return;
     if (typeof PROJECT === 'undefined' || !PROJECT || !PROJECT.root) { estado('Abre tu pack (proyecto) en la app para hacer la presentación de sus skins.'); sel.disabled = true; return; }
-    panel = { fuente: FP.fuenteProyecto(PROJECT.root), root: PROJECT.root };
+    panel = { fuente: FP.fuenteProyecto(PROJECT.root), root: PROJECT.root, turno: 0 };
     estado('Buscando skins en el pack…');
     try {
       const asp = await FP.aspectos(panel.fuente);
-      sel.innerHTML = asp.map(x => '<option value="' + x.especie + '|' + x.aspecto + '">' + x.especie + ' · ' + x.aspecto + '</option>').join('');
+      sel.innerHTML = asp.map(x => '<option value="' + html(x.especie + '|' + x.aspecto) + '">' + html(x.especie + ' · ' + x.aspecto) + '</option>').join('');
       if (!asp.length) { estado('El pack no tiene skins (resolvers con aspecto).'); return; }
-      estado(''); await FP.panelSkin();
-    } catch (e) { estado('Error: ' + e.message); }
+      $p('proCarga').disabled = false; estado('Elige una skin y pulsa «Cargar skin». Tu escena se guarda y vuelve al cambiar de pestaña.');
+    } catch (e) { estado('Error: ' + causa(e)); panel = null; }
   };
   FP.panelSkin = async function () {
-    const [especie, aspecto] = $p('proAsp').value.split('|');
-    estado('Cargando ' + especie + ' · ' + aspecto + '…'); $p('proGo').disabled = true;
+    if (!panel || FP.haciendo || !$p('proAsp').value) return;
+    const [especie, aspecto] = $p('proAsp').value.split('|'), turno = ++panel.turno, vale = () => panel.turno === turno;
+    estado('Cargando ' + especie + ' · ' + aspecto + '…'); $p('proGo').disabled = true; $p('proAsp').disabled = $p('proCarga').disabled = true; panel.a = null;
     try {
-      const skin = await FP.leeSkin(panel.fuente, { especie, aspecto });
-      panel.a = await FP.cargar(skin); panel.tomas = FP.tomasPorDefecto(panel.a);
+      const skin = await FP.leeSkin(panel.fuente, { especie, aspecto }); if (!vale()) return;
+      apartaEscena();
+      const a = await FP.cargar(skin); if (!vale()) { const i = actors.indexOf(a); if (i >= 0) removeActor(i); return; }
+      panel.a = a; panel.tomas = FP.tomasPorDefecto(a);
       $p('proTomas').innerHTML = panel.tomas.map((t, i) => '<button class="btn small on" data-i="' + i + '" onclick="this.classList.toggle(\'on\')">' + (t.tipo === 'gif' ? 'GIF ' : '') + t.nombre.replace(/^\d+_/, '').replace(/_/g, ' ') + '</button>').join('');
       if ($p('proFondoAuto').checked) { const f = FP.fondoAuto(panel.a); $p('proFondo').value = f.fondo; }
-      FP.luz($p('proLuz').value); estado(''); $p('proGo').disabled = false;
-    } catch (e) { estado('Error: ' + e.message); }
+      FP.luz($p('proLuz').value); encuadra(a, planDe(a, { tipo: 'foto' }), 2, 2, { giro: -32, elev: 6, frac: 0.8 }); updateCamAspect((canvas.clientWidth || 1) / (canvas.clientHeight || 1)); controls.update();
+      estado(''); $p('proGo').disabled = false;
+    } catch (e) { if (vale()) { panel.a = null; devuelveEscena(); estado('Error: ' + causa(e)); } }
+    finally { $p('proAsp').disabled = $p('proCarga').disabled = false; }
   };
   FP.panelHacer = async function () {
-    if (!panel || !panel.a) return;
-    const elegidas = [...document.querySelectorAll('#proTomas .btn.on')].map(b => panel.tomas[+b.dataset.i]);
+    if (!panel || !panel.a || FP.haciendo) return;
+    const a = panel.a, elegidas = [...document.querySelectorAll('#proTomas .btn.on')].map(b => panel.tomas[+b.dataset.i]);
     if (!elegidas.length) { estado('Elige alguna toma.'); return; }
-    let dir = null; try { dir = await csInvoke('pick_folder', { start: panel.root }); } catch (e) {}
-    if (!dir) return;
-    const ajustes = { luz: $p('proLuz').value, fondo: $p('proFondoAuto').checked ? 'auto' : $p('proFondo').value };
-    if (ajustes.fondo === 'auto') Object.assign(ajustes, FP.fondoAuto(panel.a));
-    $p('proGo').disabled = true; let n = 0;
+    const quieto = on => { FP.haciendo = on; for (const id of ['proGo', 'proAsp', 'proCarga', 'proLuz']) $p(id).disabled = on; };
+    quieto(true); let n = 0, dir = null;
     FP.progreso = (nombre, i, tot) => estado(nombre + ' · ' + i + '/' + tot);
     try {
+      dir = await csInvoke('pick_folder', { start: panel.root }); if (!dir) return;
+      const ajustes = { luz: $p('proLuz').value, fondo: $p('proFondoAuto').checked ? 'auto' : $p('proFondo').value };
+      if (ajustes.fondo === 'auto') Object.assign(ajustes, FP.fondoAuto(a));
       for (const t of elegidas) {
         estado(t.nombre + '…');
-        const blob = await FP.toma(panel.a, t, ajustes), nombre = (panel.a.fp.skin.extras.length ? panel.a.fp.skin.extras.join('_') + '_' : '') + t.nombre + (t.tipo === 'gif' ? '.gif' : '.png');
-        await csInvoke('write_pack', { root: dir, files: [], rawFiles: [{ rel: nombre, base64: await blobToB64(blob) }], overwrite: true });
+        const blob = await FP.toma(a, t, ajustes), nombre = ((a.fp.skin.extras.length ? a.fp.skin.extras.join('_') + '_' : '') + t.nombre).replace(/[^\w.-]/g, '_') + (t.tipo === 'gif' ? '.gif' : '.png');
+        const base64 = await blobToB64(blob); if (!base64) throw new Error('no se pudo preparar ' + nombre);
+        const r = await csInvoke('save_files', { dir, files: [{ name: nombre, base64 }] });
+        if (!r || r.error || r.saved !== 1) throw new Error('no se pudo guardar ' + nombre + (r && r.error ? ': ' + r.error : ''));
         n++;
       }
-      estado('✔ ' + n + ' ficheros en ' + dir); toast(n + ' fotos y GIF guardados', 'ok');
-    } catch (e) { estado('Error: ' + e.message); }
-    finally { $p('proGo').disabled = false; FP.progreso = null; }
+      estado('✔ ' + n + (n === 1 ? ' fichero en ' : ' ficheros en ') + dir); toast(n + ' fotos y GIF guardados', 'ok');
+    } catch (e) { const m = 'Error: ' + causa(e) + (n ? ' (guardados antes: ' + n + ')' : ''); estado(m); toast(m, 'err'); }
+    finally { quieto(false); FP.progreso = null; }
   };
 
   FP._interno = { graba, planDe, encuadra, caja, rig };   // (para depurar desde la consola del navegador)
@@ -1074,5 +1142,7 @@
       await post('/cli/fin', 'ok');
     } catch (e) { await post('/cli/fin', 'error: ' + (e && e.stack || e)); }
   };
+  const proSec = document.querySelector('#phTabWrap>section[data-tab="pro"]');
+  if (proSec && !proSec.hidden && !/[?&]cli=1\b/.test(location.search)) FP.panelIniciar();   // (la pestaña recordada de la última vez)
   if (/[?&]cli=1\b/.test(location.search)) window.addEventListener('load', () => setTimeout(FP.cli, 300));
 })();

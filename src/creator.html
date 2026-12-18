@@ -274,6 +274,14 @@ try{ if (localStorage.getItem('gd_side') === '1') $('appside').classList.add('co
 const PROJECT = (() => { try { return JSON.parse(localStorage.getItem('cs_current') || 'null'); } catch (e) { return null; } })();
 function splitPath(p){ const s=String(p).replace(/[\\/]+$/,''); const i=Math.max(s.lastIndexOf('\\'), s.lastIndexOf('/')); return { parent:s.slice(0,i), base:s.slice(i+1) }; }
 async function apiPost(url,body){ try{ const r=await fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})}); return await r.json(); }catch(e){ return {error:'No se pudo conectar: '+e.message}; } }
+const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// anti-pérdida: lo consulta el padre al cerrar pestaña/app
+let dirtyWork=false, editRev=0;
+window.csFrameDirty=()=>dirtyWork;
+function noteDirty(){ try{ if(window.parent&&window.parent!==window&&window.parent.csNoteDirty) window.parent.csNoteDirty(); }catch(e){} }
+function markDirty(){ editRev++; if(!dirtyWork){ dirtyWork=true; noteDirty(); } }
+function clearDirty(){ if(dirtyWork){ dirtyWork=false; noteDirty(); } }
+['input','change'].forEach(t=>document.addEventListener(t,e=>{ if(e.target&&e.target.id!=='msearch') markDirty(); }));
 function errMsg(m){ $('err').textContent=m?('✖ '+m):''; }
 const TYPES = ['normal','fire','water','grass','electric','ice','fighting','poison','ground','flying','psychic','bug','rock','ghost','dragon','dark','steel','fairy'];
 let step = 0, spin = true, animOn = true;
@@ -291,14 +299,16 @@ controls = new THREE.OrbitControls(camera, canvas); controls.enableDamping = tru
 scene.add(new THREE.AmbientLight(0xffffff, 0.85));
 const dl = new THREE.DirectionalLight(0xffffff, 0.85); dl.position.set(40, 80, 50); scene.add(dl);
 scene.add(new THREE.GridHelper(64, 16, 0x3a3026, 0x2f261d));
-function resize() { const w = canvas.clientWidth, h = canvas.clientHeight; if (canvas.width !== w || canvas.height !== h) { renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); } }
+function resize() { const w = canvas.clientWidth, h = canvas.clientHeight; if (canvas.width !== Math.floor(w*renderer.getPixelRatio()) || canvas.height !== Math.floor(h*renderer.getPixelRatio())) { renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix(); } }
 function loop() { requestAnimationFrame(loop); resize(); if (current) { if (animOn && clip) window.applyAnimClip(current, clip, (performance.now() - animStart) / 1000); if (spin) current.rotation.y += 0.01; } controls.update(); renderer.render(scene, camera); }
 loop();
 function frameModel(o) { const b = new THREE.Box3().setFromObject(o), c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3()); o.position.sub(c); o.position.y += s.y / 2; const r = Math.max(s.x, s.y, s.z) || 16; camera.position.set(r * 1.25, s.y * 0.65 + r * 0.45, -r * 1.7); controls.target.set(0, s.y * 0.45, 0); controls.update(); }
 const loadTex = url => new Promise((res) => { if (!url) return res(null); new THREE.TextureLoader().load(url, t => res(t), undefined, () => res(null)); });
+let renderReq = 0, modelReq = 0;   // si se cambia rápido de modelo, gana el último
 async function renderModel() {
+  const my = ++renderReq;
   if (!cur.geo) { if (current) { scene.remove(current); current = null; } $('hud').textContent = 'elige o sube un modelo'; return; }
-  const tex = await loadTex(cur.texture);
+  const tex = await loadTex(cur.texture); if (my !== renderReq) return;
   if (current) scene.remove(current);
   try { current = window.geoToThreeGroup(cur.geo, tex); clip = cur.animation ? window.buildAnimClip(cur.animation) : null; animStart = performance.now(); scene.add(current); frameModel(current); $('hud').textContent = (data.name || 'modelo') + (clip ? ' · ▶ idle' : ''); }
   catch (e) { $('hud').textContent = 'error: ' + e.message; }
@@ -326,17 +336,19 @@ function renderModels(ms) {
 }
 function filterModels() { const q = $('msearch').value.toLowerCase(); renderModels(allModels.filter(m => m.name.toLowerCase().includes(q))); }
 async function pickReuse(m) {
-  data.model = { source: 'reuse', geoRel: m.geo };
+  const my = ++modelReq; data.model = null; markDirty(); $('hud').textContent = 'cargando ' + m.name + '…';   // hasta que cargue no hay modelo elegido
   const r = await fetch('/api/preview/model?geo=' + encodeURIComponent(m.geo)).then(r => r.json()).catch(() => ({ error: 'no se pudo cargar el modelo' }));
-  if (r.error) { $('hud').textContent = r.error; return; }
+  if (my !== modelReq) return;
+  if (r.error) { cur = { geo: null, texture: null, animation: null }; await renderModel(); $('hud').textContent = r.error; return; }
+  data.model = { source: 'reuse', geoRel: m.geo };
   cur = { geo: r.geo, texture: r.texture, animation: r.animation };
   if (!$('f-name').value) { $('f-name').value = cap(m.name); syncName(); }
   renderModel();
 }
-function upGeo(f) { if (!f) return; const r = new FileReader(); r.onload = () => { try { const g = JSON.parse(r.result); data.model = Object.assign({ source: 'upload' }, data.model && data.model.source === 'upload' ? data.model : {}, { source: 'upload', geoText: r.result }); cur.geo = g; renderModel(); upInfo(); } catch (e) { errMsg('El .geo.json no es válido.'); } }; r.readAsText(f); }
+function upGeo(f) { if (!f) return; const r = new FileReader(); r.onload = () => { try { const g = JSON.parse(r.result); modelReq++; data.model = Object.assign({ source: 'upload' }, data.model && data.model.source === 'upload' ? data.model : {}, { source: 'upload', geoText: r.result }); cur.geo = g; renderModel(); upInfo(); } catch (e) { errMsg('El .geo.json no es válido.'); } }; r.readAsText(f); }
 function upTex(f, which) { if (!f) return; const r = new FileReader(); r.onload = () => { ensureUp(); if (which === 'tex') { data.model.textureB64 = r.result; cur.texture = r.result; } else { data.model.shinyB64 = r.result; } renderModel(); upInfo(); }; r.readAsDataURL(f); }
 function upAnim(f) { if (!f) return; const r = new FileReader(); r.onload = () => { ensureUp(); data.model.animText = r.result; try { cur.animation = JSON.parse(r.result); } catch (e) {} renderModel(); upInfo(); }; r.readAsText(f); }
-function ensureUp() { if (!data.model || data.model.source !== 'upload') data.model = { source: 'upload' }; }
+function ensureUp() { modelReq++; if (!data.model || data.model.source !== 'upload') data.model = { source: 'upload' }; }
 function upInfo() { const m = data.model || {}; $('upinfo').textContent = '✓ ' + [m.geoText ? 'modelo' : null, m.textureB64 ? 'textura' : null, m.shinyB64 ? 'shiny' : null, m.animText ? 'animación' : null].filter(Boolean).join(' · ') || 'Sin archivos.'; }
 
 // ---- helpers ----
@@ -393,7 +405,7 @@ function buildSummary() {
   const b = collect();
   if (!$('f-pack').value) $('f-pack').value = b.packName;
   const s = b.species;
-  const kv = (k, v) => '<div class="kv"><span>' + k + '</span><b>' + v + '</b></div>';
+  const kv = (k, v) => '<div class="kv"><span>' + k + '</span><b>' + esc(v) + '</b></div>';
   $('summary').innerHTML =
     kv('Nombre', s.name + ' (#' + s.dexNumber + ')') +
     kv('Tipo', s.primaryType + (s.secondaryType ? ' / ' + s.secondaryType : '')) +
@@ -407,13 +419,23 @@ async function doBuild() {
   errMsg(''); $('okbox').style.display = 'none';
   const btn = $('genbtn'); btn.disabled = true; btn.textContent = 'Generando…';
   try {
-    const r = await apiPost('/api/creator/build', collect());
+    const body = collect(), rev = editRev;
+    let r = await apiPost('/api/creator/build', body);
+    if (r.needsConfirm) {   // ya hay archivos con ese nombre: preguntar antes de pisarlos
+      const ex = r.exists || [];
+      if (!confirm('Tu pack ya tiene ' + ex.length + ' archivo(s) de «' + body.species.name + '»:\n\n' + ex.slice(0, 8).join('\n') + (ex.length > 8 ? '\n…' : '') + '\n\n¿Reemplazarlos? Perderás los cambios que les hayas hecho.')) { errMsg('No se ha guardado nada. Cambia el nombre del Pokémon para crear otro.'); btn.textContent = 'Generar pack'; return; }
+      r = await apiPost('/api/creator/build', Object.assign({}, body, { overwrite: true }));
+    }
     if (r.error) throw new Error(r.error);
-    const zips = (r.zips || []).map(z => '<div class="kv"><span>' + z.kind + '</span><b>' + z.sizeKB + ' KB · ' + z.files + ' archivos</b></div>').join('');
+    const notSaved = (r.results || []).filter(x => x.status === 'skipped' || x.status === 'error');
+    if (r.needsConfirm || notSaved.length) throw new Error('No se guardaron: ' + (notSaved.map(x => x.rel).join(', ') || 'archivos que ya existían'));
+    if (rev === editRev) clearDirty();
+    const zips = (r.zips || []).map(z => '<div class="kv"><span>' + esc(z.kind) + '</span><b>' + z.sizeKB + ' KB · ' + z.files + ' archivos</b></div>').join('');
     $('okbox').innerHTML = '<b style="color:var(--ok)">✓ ¡Pokémon creado!</b><div style="margin:8px 0">' + zips + '</div>' +
-      '<div class="hint" style="margin-bottom:8px">Carpeta: <code>' + r.root + '</code></div>' +
-      '<button class="btn" onclick="openFolder(\'' + r.root.replace(/\\/g, '\\\\') + '\')">📂 Abrir carpeta</button>' +
+      '<div class="hint" style="margin-bottom:8px">Carpeta: <code>' + esc(r.root) + '</code></div>' +
+      '<button class="btn" id="okopen">📂 Abrir carpeta</button>' +
       '<p class="hint" style="margin-top:10px">Mete el <b>_datapack.zip</b> en la carpeta <code>datapacks</code> del mundo y el <b>_resourcepack.zip</b> en <code>resourcepacks</code> (o ambos donde cargues packs de Cobblemon). Pruébalo en juego con <code>/pokespawn ' + r.species + '</code>.</p>';
+    $('okopen').onclick = () => openFolder(r.root);
     $('okbox').style.display = 'block';
     btn.textContent = '✓ Generado';
   } catch (e) { errMsg(e.message); btn.textContent = 'Generar pack'; }

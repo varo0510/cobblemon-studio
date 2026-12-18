@@ -105,9 +105,9 @@
 </div></div>
 
 <div class="ov" id="edOv"><div class="panel" style="max-width:820px">
-  <div class="h"><span>✏️</span><h2 id="edTitle">Editar archivo</h2><span class="x" onclick="$('edOv').classList.remove('open')">✕</span></div>
+  <div class="h"><span>✏️</span><h2 id="edTitle">Editar archivo</h2><span class="x" onclick="closeEd()">✕</span></div>
   <div class="b"><div id="edHint" class="note" style="display:none"></div><div id="edPath" style="font-size:10.5px;color:var(--faint);font-family:var(--font-mono);margin-bottom:6px;word-break:break-all"></div><div class="ed-wrap"><div id="edGutter" class="ed-gutter">1</div><div class="ed-stack"><div id="edMarks"></div><textarea id="edArea" spellcheck="false" wrap="off"></textarea></div></div></div>
-  <div class="f"><button class="btn small" onclick="$('edOv').classList.remove('open')">Cancelar</button><button class="btn small primary" id="edSave">💾 Guardar</button></div>
+  <div class="f"><button class="btn small" onclick="closeEd()">Cancelar</button><button class="btn small primary" id="edSave">💾 Guardar</button></div>
 </div></div>
 
 <div id="toaster"></div>
@@ -130,7 +130,7 @@ async function scan(){
   if(!PROJECT||!PROJECT.root){ body.innerHTML='<div class="dc-empty">No hay ningún pack abierto.<br>Abre o crea un pack desde el Inicio.</div>'; return; }
   body.innerHTML='<div class="dc-load"><span class="spinner"></span>Revisando tu pack…</div>';
   let r; try{ r=await csInvoke('pack_doctor',{path:PROJECT.root}); }catch(e){ body.innerHTML='<div class="dc-empty">No se pudo revisar el pack.<br><span class="sub">'+esc(e&&e.message||e)+'</span></div>'; return; }
-  if(!r||!r.exists){ body.innerHTML='<div class="dc-empty">No encontré el pack en disco.</div>'; return; }
+  if(!r||!r.exists){ body.innerHTML='<div class="dc-empty">'+(r&&r.error?'No se pudo revisar el pack: '+esc(r.error):'No encontré el pack en disco.')+'</div>'; return; }
   DATA=r; render();
 }
 
@@ -170,18 +170,22 @@ function render(){
       const sf=SAFE[f.safety]||SAFE.manual;
       html+='<div class="find"><div class="sev">'+(SEV[f.level]||'•')+'</div><div class="mid">'+
         '<div class="ti">'+esc(f.title)+'</div><div class="ms">'+esc(f.msg)+'</div>'+
-        (f.file?'<div class="fl" onclick="openFile(\''+esc(encodeURIComponent(f.file))+'\')">'+esc(f.file)+'</div>':'')+
+        (f.file?'<div class="fl" data-act="open" data-rel="'+esc(f.file)+'">'+esc(f.file)+'</div>':'')+
         (f.suggestion?'<div class="sugg">💡 '+esc(f.suggestion)+'</div>':'')+
         '</div><div class="side"><span class="chip '+sf[0]+'">'+sf[1]+'</span>'+
         (f.fix?'<button class="btn small primary" onclick="openFix('+f._i+')">🛠️ Arreglar</button>':'')+
-        (!f.fix&&f.file&&isTextFile(f.file)?'<button class="btn small primary" onclick="openEditFile(\''+esc(encodeURIComponent(f.file))+'\')">✏️ Editar aquí</button>':'')+
-        (!f.fix&&f.file?'<button class="btn small" onclick="openFile(\''+esc(encodeURIComponent(f.file))+'\')">Abrir en pack</button>':'')+
+        (!f.fix&&f.file&&isTextFile(f.file)?'<button class="btn small primary" data-act="edit" data-rel="'+esc(f.file)+'">✏️ Editar aquí</button>':'')+
+        (!f.fix&&f.file?'<button class="btn small" data-act="open" data-rel="'+esc(f.file)+'">Abrir en pack</button>':'')+
         '</div></div>';
     });
     html+='</div></div>';
   });
   $('body').innerHTML=html;
 }
+
+// los nombres del pack van en data-rel, nunca dentro del JS de un onclick (un apóstrofo lo rompía o ejecutaba código)
+document.addEventListener('click',e=>{ const el=e.target.closest&&e.target.closest('[data-act]'); if(!el) return; const a=el.dataset.act;
+  if(a==='open') openFile(el.dataset.rel); else if(a==='edit') openEditFile(el.dataset.rel); else if(a==='restore') restore(BACKUPS[+el.dataset.i]); });
 
 function opOf(f){ const x=f.fix; return {id:f.id, kind:x.kind, rel:x.rel||'', from:x.from||'', to:x.to||'', content:x.content||'', key:x.key||'', value:x.value||'', find:x.find||'', replace:x.replace||''}; }
 
@@ -211,7 +215,7 @@ function fixAllSafe(){
   if(!autos.length&&!confirmables.length){ toast('No hay arreglos automáticos','info'); return; }
   $('prevTitle').textContent='Arreglar todo lo seguro';
   let b='<div class="note">Se aplicarán los arreglos marcados. Antes guardaré una copia de seguridad en <b>_backup_doctor</b>.</div><div class="fixlist">';
-  autos.forEach((f,i)=>{ b+='<label><input type="checkbox" data-i="'+f._i+'" checked><span class="fx-lab">'+esc(f.fix.label||f.title)+'<div class="fx-file">'+esc(f.fix.rel||'')+'</div></span><span class="chip auto">Automático</span></label>'; });
+  autos.forEach((f)=>{ b+='<label><input type="checkbox" data-i="'+f._i+'" checked><span class="fx-lab">'+esc(f.fix.label||f.title)+'<div class="fx-file">'+esc(f.fix.rel||'')+'</div></span><span class="chip auto">Automático</span></label>'; });
   confirmables.forEach((f)=>{ b+='<label><input type="checkbox" data-i="'+f._i+'"><span class="fx-lab">'+esc(f.fix.label||f.title)+'<div class="fx-file">'+esc(f.fix.rel||'')+'</div></span><span class="chip confirmar">Necesita tu OK</span></label>'; });
   b+='</div>';
   $('prevBody').innerHTML=b;
@@ -224,34 +228,44 @@ async function applyFixes(ops){
   let r; try{ r=await csInvoke('doctor_apply_fixes',{path:PROJECT.root,fixes:ops}); }catch(e){ r={ok:false,error:(e&&e.message)||e}; }
   $('prevApply').disabled=false; closePrev();
   if(!r){ toast('No se pudo aplicar','err'); return; }
-  if(r.error){ toast('No se pudo aplicar: '+esc(r.error),'err'); return; }
+  if(r.error){ toast('No se pudo aplicar: '+r.error,'err'); return; }
   const nf=(r.failed&&r.failed.length)||0;
-  if(nf) toast('Apliqué '+r.applied+', fallaron '+nf+'. Copia en '+r.backupDir,'err');
+  if(nf) toast('Apliqué '+r.applied+', fallaron '+nf+': '+r.failed[0].error+(r.applied?'. Copia en '+r.backupDir:''),'err');
   else toast('✅ Listo ('+r.applied+'). Copia en '+r.backupDir,'ok');
   noteDirtyParent();
   scan();
 }
 
 // ---- deshacer ----
+let BACKUPS=[];
 async function openBackups(){
   let r; try{ r=await csInvoke('doctor_list_backups',{path:PROJECT.root}); }catch(e){ r={backups:[]}; }
-  const bks=(r&&r.backups)||[];
+  const bks=BACKUPS=(r&&r.backups)||[];
   let b=bks.length?'':'<div class="dc-empty" style="margin:10px 0">No hay copias de seguridad todavía.</div>';
-  bks.forEach(bk=>{ const d=new Date(parseInt(bk.timestamp,10)*1000); const when=isNaN(d.getTime())?bk.timestamp:d.toLocaleString();
-    b+='<div class="bkrow"><span class="nm"><b>'+esc(when)+'</b><br><span class="sub" style="font-size:11px">'+bk.count+' arreglo(s)</span></span><button class="btn small" onclick="restore(\''+esc(bk.timestamp)+'\')">↩️ Restaurar</button></div>'; });
+  bks.forEach((bk,i)=>{ const d=new Date(parseInt(bk.timestamp,10));   // ya viene en milisegundos
+    const when=isNaN(d.getTime())?bk.timestamp:d.toLocaleString();
+    b+='<div class="bkrow"><span class="nm"><b>'+esc(when)+'</b><br><span class="sub" style="font-size:11px">'+(bk.kind==='restore'?'Cómo estaba antes de deshacer · ':'')+(+bk.count||0)+' cambio(s)</span></span><button class="btn small" data-act="restore" data-i="'+i+'">↩️ Restaurar</button></div>'; });
   $('bkBody').innerHTML=b;
   $('bkOv').classList.add('open');
 }
-async function restore(ts){
-  if(!confirm('¿Restaurar esta copia? Devolverá tu pack al estado anterior a esos arreglos.')) return;
+async function restore(bk){
+  if(!bk) return; const ts=bk.timestamp, fl=bk.files||[];
+  if(!confirm('¿Restaurar esta copia? Estos archivos volverán a como estaban antes de esos cambios (los que no existían se quitarán):\n\n• '+fl.slice(0,10).join('\n• ')+(fl.length>10?'\n…y '+(fl.length-10)+' más':'')+'\n\nTambién se deshace lo que les hayas cambiado después. Antes guardaré otra copia de cómo están ahora.')) return;
   let r; try{ r=await csInvoke('doctor_restore_backup',{path:PROJECT.root,timestamp:ts}); }catch(e){ r={ok:false,error:(e&&e.message)||e}; }
-  if(!r||!r.ok){ toast('No se pudo restaurar: '+esc(r&&r.error||'error'),'err'); return; }
-  $('bkOv').classList.remove('open'); toast('↩️ Restaurado ('+r.restored+')','ok'); noteDirtyParent(); scan();
+  const bad=(r&&r.failed)||[];
+  if(!r||(!r.ok&&!r.restored)){ toast('No se pudo restaurar: '+((r&&r.error)||(bad[0]&&(bad[0].rel+': '+bad[0].error))||'error'),'err'); return; }
+  $('bkOv').classList.remove('open');
+  if(bad.length) toast('Restaurado a medias ('+r.restored+'); fallaron '+bad.length+': '+bad[0].rel+' ('+bad[0].error+')','err');
+  else toast('↩️ Restaurado ('+r.restored+')','ok'); noteDirtyParent(); scan();
 }
 
-function openFile(enc){ const rel=decodeURIComponent(enc); try{ if(window.parent&&window.parent.csEditFiles) { window.parent.csEditFiles([rel]); return; } }catch(e){} toast('Archivo: '+rel,'info'); }
+function openFile(rel){ try{ if(window.parent&&window.parent.csEditFiles) { window.parent.csEditFiles([rel]); return; } }catch(e){} toast('Archivo: '+rel,'info'); }
 function isTextFile(rel){ return /\.(json|mcmeta|txt|lang|geo|animation|properties|md|toml|cfg)$/i.test(String(rel||'')); }
-let edRel=null, edErrLines=[];
+let edRel=null, edErrLines=[], edOrig='';
+function edDirty(){ return $('edOv').classList.contains('open')&&!$('edArea').disabled&&$('edArea').value!==edOrig; }
+window.csFrameDirty=edDirty;   // la app avisa al cerrar si hay un archivo a medio editar
+function edNote(){ try{ if(window.parent&&window.parent.csNoteDirty) window.parent.csNoteDirty(); }catch(e){} }
+function closeEd(){ if(edDirty()&&!confirm('Hay cambios sin guardar en este archivo. ¿Cerrar y perderlos?')) return; $('edOv').classList.remove('open'); edNote(); }
 function updateEdGutter(){ const ta=$('edArea'), g=$('edGutter'); if(!ta||!g) return;
   const n=(ta.value.match(/\n/g)||[]).length+1; let s='';
   for(let i=1;i<=n;i++) s += (edErrLines.indexOf(i)>=0 ? '<span class="gerr">'+i+'</span>\n' : (i+'\n'));
@@ -272,14 +286,14 @@ function computeErrLines(rel){ const ta=$('edArea'); const out=[];
 }
 function gotoLine(ln){ const ta=$('edArea'); if(!ta||!(ln>0)) return; const lines=ta.value.split('\n'); let pos=0; for(let i=0;i<ln-1&&i<lines.length;i++) pos+=lines[i].length+1; const end=pos+((lines[ln-1]||'').length);
   ta.focus(); try{ ta.setSelectionRange(pos,end); }catch(e){} ta.scrollTop=Math.max(0,(ln-3)*19); updateEdGutter(); }
-async function openEditFile(enc){ const rel=decodeURIComponent(enc); edRel=rel; edErrLines=[];
+async function openEditFile(rel){ edRel=rel; edErrLines=[];
   $('edTitle').textContent='Editar · '+rel.split('/').pop(); $('edPath').textContent=rel;
   const ta=$('edArea'); ta.value='Cargando…'; ta.disabled=true; updateEdGutter(); $('edOv').classList.add('open');
   let r; try{ r=await csInvoke('read_pack_file',{path:PROJECT.root,rel}); }catch(e){ r={error:(e&&e.message)||String(e)}; }
-  if(!r||r.error||r.binary){ toast('No se puede editar este archivo'+(r&&r.error?': '+esc(r.error):''),'err'); $('edOv').classList.remove('open'); return; }
-  ta.value=r.text||''; ta.disabled=false;
+  if(!r||r.error||r.binary){ toast('No se puede editar este archivo'+(r&&r.error?': '+r.error:''),'err'); $('edOv').classList.remove('open'); return; }
+  ta.value=r.text||''; edOrig=ta.value; ta.disabled=false;
   computeErrLines(rel); updateEdGutter();
-  ta.oninput=updateEdGutter; ta.onscroll=()=>{ $('edGutter').scrollTop=ta.scrollTop; const m=$('edMarks'); if(m) m.style.top=(-ta.scrollTop)+'px'; };
+  ta.oninput=()=>{ updateEdGutter(); edNote(); }; ta.onscroll=()=>{ $('edGutter').scrollTop=ta.scrollTop; const m=$('edMarks'); if(m) m.style.top=(-ta.scrollTop)+'px'; };
   const fnds=(DATA&&DATA.findings||[]).filter(f=>f.file===rel);   // pista(s) del fallo
   const hint=$('edHint'); if(fnds.length){ hint.style.display=''; hint.innerHTML=fnds.map(f=>'⚠ '+esc(f.title)+' — '+esc(f.msg)).join('<br>'); } else hint.style.display='none';
   $('edSave').onclick=saveEditFile;
@@ -289,8 +303,8 @@ async function saveEditFile(){ if(!edRel) return; const text=$('edArea').value;
   $('edSave').disabled=true;
   let r; try{ r=await csInvoke('write_file',{path:PROJECT.root,rel:edRel,text}); }catch(e){ r={error:(e&&e.message)||String(e)}; }
   $('edSave').disabled=false;
-  if(!r||r.error){ toast('No se pudo guardar'+(r&&r.error?': '+esc(r.error):''),'err'); return; }
-  $('edOv').classList.remove('open'); toast('✅ Guardado','ok'); noteDirtyParent(); scan();   // re-revisa: si lo arreglaste, el aviso desaparece
+  if(!r||r.error){ toast('No se pudo guardar'+(r&&r.error?': '+r.error:''),'err'); return; }
+  $('edOv').classList.remove('open'); edNote(); toast('✅ Guardado','ok'); noteDirtyParent(); scan();   // re-revisa: si lo arreglaste, el aviso desaparece
 }
 function noteDirtyParent(){ try{ if(window.parent&&window.parent.refreshPackInfo) window.parent.refreshPackInfo(); }catch(e){} }
 

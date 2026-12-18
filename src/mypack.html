@@ -107,7 +107,7 @@ function toast(msg,type){ const h=$('toaster'); if(!h)return; const t=document.c
 const TYPES={
   pokemon:  {label:'Pokémon nuevos', icon:'🐲', intuitive:false},
   regional: {label:'Formas regionales / variantes', icon:'🧬', intuitive:true},
-  reskin:   {label:'Reskins / aspectos', icon:'🎨', intuitive:true},
+  reskin:   {label:'Reskins / aspectos', icon:'🎨', intuitive:false},
   cosmetic: {label:'Cosméticos', icon:'🎩', intuitive:true},
   spawn:    {label:'Apariciones (spawns)', icon:'🌿', intuitive:true},
   dexEntry: {label:'Entradas de Pokédex', icon:'📄', intuitive:true},
@@ -137,7 +137,7 @@ async function scan(){
     const findResolver=(sp,aspect)=>resolvers.find(r=>{ const rsp=((r.j.species||'').split(':').pop()||'').toLowerCase(); if(rsp!==sp.toLowerCase()) return false; return (r.j.variations||[]).some(v=>(v.aspects||[]).some(a=>a===aspect||a.startsWith(aspect+'-'))); });
 
     // --- Pokémon nuevos (species) ---
-    for(const f of (dp.species||[])){ const j=await readJ(f.rel); if(j) entities.push({type:'pokemon', title:(j.name||f.name), sub:[j.primaryType,j.secondaryType].filter(Boolean).join('/'), files:[f.rel], data:{species:j}}); }
+    for(const f of (dp.species||[])){ const j=await readJ(f.rel); if(j) entities.push({type:'pokemon', title:(j.name||f.name), sub:[j.primaryType,j.secondaryType].filter(Boolean).join('/'), files:[f.rel], data:{species:j, rel:f.rel, sp:f.rel.split('/').pop().replace(/\.json$/i,'').toLowerCase()}}); }   // id = nombre del archivo, no el nombre visible
 
     // --- Formas regionales / variantes (species_additions con forms) ---
     const claimed=new Set();
@@ -145,37 +145,37 @@ async function scan(){
       const sp=((j.target||'').split(':').pop()||'').toLowerCase(); const fm=j.forms[0];
       const aspect=Array.isArray(fm.aspects)?fm.aspects[0]:(fm.aspects||''); if(sp&&aspect) claimed.add(sp+'|'+aspect);
       const res=aspect?findResolver(sp,aspect):null; const folder=res?res.folder:'';
-      entities.push({type:'regional', title:sp+' · '+(fm.name||aspect), sub:[fm.primaryType,fm.secondaryType].filter(Boolean).join('/')||'forma', files:[f.rel].concat(res?[res.rel]:[]), data:{addition:j, sp, aspect, form:fm, folder, target:j.target||('cobblemon:'+sp)}}); }
+      entities.push({type:'regional', title:sp+' · '+(fm.name||aspect), sub:[fm.primaryType,fm.secondaryType].filter(Boolean).join('/')||'forma', files:[f.rel].concat(res?[res.rel]:[]), data:{addition:j, rel:f.rel, idx:0, resRel:res?res.rel:null, sp, aspect, form:fm, folder, target:j.target||('cobblemon:'+sp)}}); }
 
     // --- Cosméticos (cosmetic_items) ---
     for(const f of (dp.cosmetic||[])){ const j=await readJ(f.rel); if(!j) continue; const sp=(j.pokemon||[])[0]||''; const spn=(sp.split(':').pop()||sp); const items=j.cosmeticItems||[];
-      if(!items.length){ entities.push({type:'cosmetic', title:f.name, sub:spn, files:[f.rel], data:{cos:j, idx:0}}); continue; }
+      if(!items.length){ entities.push({type:'cosmetic', title:f.name, sub:spn, files:[f.rel], data:{cos:j, rel:f.rel, idx:0}}); continue; }
       items.forEach((ci,idx)=>{ const aspect=(ci.aspects||[])[0]||''; if(spn&&aspect) claimed.add(spn.toLowerCase()+'|'+aspect);
-        entities.push({type:'cosmetic', title:f.name+(items.length>1?(' · '+(ci.consumedItem||'').split(':').pop()):''), sub:spn+(ci.consumedItem?(' · '+ci.consumedItem.split(':').pop()):''), files:[f.rel], data:{cos:j, idx}}); }); }
+        entities.push({type:'cosmetic', title:f.name+(items.length>1?(' · '+(ci.consumedItem||'').split(':').pop()):''), sub:spn+(ci.consumedItem?(' · '+ci.consumedItem.split(':').pop()):''), files:[f.rel], data:{cos:j, rel:f.rel, idx}}); }); }
 
     // --- Reskins / aspectos (resolver override con textura+aspecto, no reclamados por forma/cosmético) ---
     for(const r of resolvers){ const sp=((r.j.species||'').split(':').pop()||'').toLowerCase(); if(!sp) continue;
       for(const v of (r.j.variations||[])){ const aspect=(v.aspects||[])[0]; if(!aspect) continue; if(!v.texture && !v.model) continue; if(claimed.has(sp+'|'+aspect)) continue;
-        entities.push({type:'reskin', title:sp+' · '+aspect, sub:'aspecto', files:[r.rel], data:{target:r.j.species, sp, aspect, folder:r.folder, texture:v.texture}}); break; } }
+        entities.push({type:'reskin', title:sp+' · '+aspect, sub:'aspecto', files:[r.rel], data:{rel:r.rel, idx:r.j.variations.indexOf(v), target:r.j.species, sp, aspect, folder:r.folder, texture:v.texture}}); break; } }
 
     // --- Spawns ---
-    for(const f of (dp.spawns||[])){ const j=await readJ(f.rel); if(!j||!Array.isArray(j.spawns)) continue; j.spawns.forEach((s,i)=>{ entities.push({type:'spawn', title:(s.pokemon||f.name)+(s.bucket?(' · '+s.bucket):''), sub:(s.level||''), files:[f.rel], data:{file:f.rel, spawn:s, idx:i}}); }); }
+    for(const f of (dp.spawns||[])){ const j=await readJ(f.rel); if(!j||!Array.isArray(j.spawns)) continue; j.spawns.forEach((s,i)=>{ entities.push({type:'spawn', title:(s.pokemon||f.name)+(s.bucket?(' · '+s.bucket):''), sub:(s.level||''), files:[f.rel], data:{file:f.rel, rel:f.rel, spawn:s, idx:i}}); }); }
 
     // --- Entradas de Pokédex ---
     for(const f of (dp.dexentries||[])){ const j=await readJ(f.rel); if(!j) continue; const reg=(f.rel.match(/dex_entries\/pokemon\/([^/]+)\//)||[])[1]||'';
-      entities.push({type:'dexEntry', title:(j.speciesId||f.name).split(':').pop(), sub:reg||'dex', files:[f.rel], data:{entry:j, region:reg}}); }
+      entities.push({type:'dexEntry', title:(j.speciesId||f.name).split(':').pop(), sub:reg||'dex', files:[f.rel], data:{entry:j, rel:f.rel, region:reg}}); }
 
     // --- Bayas ---
-    for(const f of (dp.berries||[])){ const j=await readJ(f.rel); if(!j) continue; entities.push({type:'berry', title:f.name, sub:(j.colour||'').toLowerCase(), files:[f.rel], data:{berry:j, name:f.name}}); }
+    for(const f of (dp.berries||[])){ const j=await readJ(f.rel); if(!j) continue; entities.push({type:'berry', title:f.name, sub:(j.colour||'').toLowerCase(), files:[f.rel], data:{berry:j, rel:f.rel, name:f.name}}); }
 
     // --- Marcas ---
     for(const f of (dp.marks||[])){ const j=await readJ(f.rel); if(!j) continue; const ns=(j.texture||'').split(':')[0]||'cobblemon';
-      entities.push({type:'mark', title:f.name, sub:'#'+(j.indexNumber!=null?j.indexNumber:'?'), files:[f.rel], data:{mark:j, name:f.name, ns, title:langMap['cobblemon.mark.'+f.name+'.title']||'', descText:langMap['cobblemon.mark.'+f.name+'.desc']||''}}); }
+      entities.push({type:'mark', title:f.name, sub:'#'+(j.indexNumber!=null?j.indexNumber:'?'), files:[f.rel], data:{mark:j, rel:f.rel, name:f.name, ns, title:langMap['cobblemon.mark.'+f.name+'.title']||'', descText:langMap['cobblemon.mark.'+f.name+'.desc']||''}}); }
 
     // verificador: adjunta avisos por archivo a cada caso
     try{ const ver=await csInvoke('pack_verify',{path:PROJECT.root}); const issues=(ver&&ver.issues)||[]; const norm=s=>String(s||'').replace(/\\/g,'/').toLowerCase(); const byFile={}; issues.forEach(is=>{ const k=norm(is.file); (byFile[k]=byFile[k]||[]).push(is); }); entities.forEach(e=>{ e.issues=[]; (e.files||[]).forEach(f=>{ const k=norm(f); if(byFile[k]) e.issues.push.apply(e.issues, byFile[k]); }); }); }catch(e){}
     render();
-  }catch(e){ body.innerHTML='<div class="mp-empty">No pude leer el pack: '+e.message+'</div>'; }
+  }catch(e){ body.innerHTML='<div class="mp-empty">No pude leer el pack: '+esc((e&&e.message)||e)+'</div>'; }
 }
 
 function render(){
@@ -183,7 +183,7 @@ function render(){
   const list=entities.filter(e=>!q||(e.title+' '+(e.sub||'')).toLowerCase().includes(q));
   $('count').textContent=entities.length?(entities.length+' casos'):'';
   if(!entities.length){ body.innerHTML='<div class="mp-empty">No detecté contenido editable en tu pack todavía.<br><span class="sub">Crea algo con los asistentes y volverá a aparecer aquí.</span></div>'; return; }
-  if(!list.length){ body.innerHTML='<div class="mp-empty">Sin resultados para «'+q+'».</div>'; return; }
+  if(!list.length){ body.innerHTML='<div class="mp-empty">Sin resultados para «'+esc(q)+'».</div>'; return; }
   let html='';
   for(const type of ORDER){ const items=list.filter(e=>e.type===type); if(!items.length) continue; const T=TYPES[type];
     html+='<div class="mp-group"><div class="mp-gh"><span>'+T.icon+' '+T.label+'</span>'+(T.intuitive?'<span class="badge">edición guiada</span>':'<span class="badge beta">edición por archivos</span>')+'<span class="cnt">'+items.length+'</span></div><div class="mp-grid">';
@@ -199,10 +199,10 @@ function render(){
   }
   body.innerHTML=html;
   fillMiniThumbs();
-  try{ const want=localStorage.getItem('cs_mypack_modal'); if(want){ localStorage.removeItem('cs_mypack_modal'); const parts=String(want).split('|'); const sp=normM(parts[0]), ty=parts[1]; let i=ty?entities.findIndex(e=>normM(speciesOf(e))===sp&&e.type===ty):-1; if(i<0) i=entities.findIndex(e=>normM(speciesOf(e))===sp); if(i>=0 && !$('editOv').classList.contains('open')) openEdit(i,true); } }catch(e){}   // «Editar a fondo» pendiente (frame recién abierto)
+  try{ const want=localStorage.getItem('cs_mypack_modal'); if(want){ localStorage.removeItem('cs_mypack_modal'); const parts=String(want).split('|'); const sp=normM(parts[0]), ty=parts[1]; let i=ty?findCase(sp,ty):-1; if(i<0) i=entities.findIndex(e=>normM(speciesOf(e))===sp); if(i>=0 && !$('editOv').classList.contains('open')) openEdit(i,true); } }catch(e){}   // «Editar a fondo» pendiente (frame recién abierto)
   csReady=true;
 }
-function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
+function esc(s){ return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])); }
 
 // ===== panel de edición de un caso (datos + diseño + añadir) =====
 let curEnt=null, panelAssets=[], repTarget=null, panelModelRel=null;
@@ -219,9 +219,11 @@ function gatherAssets(e){ const tex=new Set(),mdl=new Set(),anm=new Set(); const
   // si existe la variante shiny (<base>_shiny.png) como archivo aparte, mostrarla también
   for(const rel of [...tex]){ if(/_shiny\.png$/i.test(rel)) continue; const shiny=normRel(rel).replace(/\.png$/i,'_shiny.png'); if(allTex.has(shiny)) tex.add(shiny); }
   return { textures:[...tex], models:[...mdl], anims:[...anm] }; }
-function speciesOf(e){ const d=e.data||{}; if(d.sp) return d.sp; if(d.species&&d.species.name) return String(d.species.name).toLowerCase(); if(d.spawn&&d.spawn.pokemon) return String(d.spawn.pokemon).split(':').pop(); if(d.entry&&d.entry.speciesId) return String(d.entry.speciesId).split(':').pop(); if(d.cos&&(d.cos.pokemon||[])[0]) return String(d.cos.pokemon[0]).split(':').pop(); return ''; }
+function speciesOf(e){ const d=e.data||{}; if(d.sp) return d.sp; if(d.species&&d.species.name) return String(d.species.name).toLowerCase(); if(d.spawn&&d.spawn.pokemon) return String(d.spawn.pokemon).trim().split(/\s+/)[0].split(':').pop(); if(d.entry&&d.entry.speciesId) return String(d.entry.speciesId).split(':').pop(); if(d.cos&&(d.cos.pokemon||[])[0]) return String(d.cos.pokemon[0]).split(':').pop(); return ''; }
+function nsOf(e){ const d=e.data||{}; const m=d.species&&String(d.rel||'').match(/^data\/([^/]+)\//); if(m) return m[1]; const ref=String(d.target||(d.spawn&&d.spawn.pokemon)||(d.entry&&d.entry.speciesId)||(d.cos&&(d.cos.pokemon||[])[0])||''); return ref.includes(':')?ref.split(':')[0]:'cobblemon'; }
+function fichaRef(e){ const s=speciesOf(e), a=(e.type==='regional'||e.type==='reskin')&&e.data.aspect; return a?s+'|'+a:s; }   // la ficha abre ESTE aspecto, no el primero que encuentre
 function openEdit(i, forceModal){ const e=entities[i]; if(!e) return; const _sp=speciesOf(e);
-  if(!forceModal && _sp && (e.type==='pokemon'||e.type==='regional'||e.type==='reskin')){ const p=P(); if(p&&p.csOpenFicha){ p.csOpenFicha(_sp); return; } }   // solo estos tipos → ficha; cosmetic/spawn/dex usan su modal
+  if(!forceModal && _sp && (e.type==='pokemon'||e.type==='regional'||e.type==='reskin')){ const p=P(); if(p&&p.csOpenFicha){ p.csOpenFicha(fichaRef(e)); return; } }   // solo estos tipos → ficha; cosmetic/spawn/dex usan su modal
   curEnt=e; const T=TYPES[e.type];
   $('edIc').textContent=T.icon; $('edTitle').textContent=e.title;
   const A=gatherAssets(e); panelAssets=[]; panelModelRel=A.models[0]||null;   // modelo del caso (para dibujar islas UV al editar su textura)
@@ -235,7 +237,7 @@ function openEdit(i, forceModal){ const e=entities[i]; if(!e) return; const _sp=
   // 0) avisos del verificador
   if(e.issues&&e.issues.length){ html+='<div class="ed-sec"><h3>Avisos</h3>'+e.issues.map(is=>'<div class="ed-warn'+(is.level==='error'?' err':'')+'">'+(is.level==='error'?'⛔ ':'⚠ ')+esc(is.msg)+'</div>').join('')+'</div>'; }
   // 1) edición guiada de datos
-  if(T.intuitive){ html+='<div class="ed-sec"><h3>Editar datos</h3><button class="btn primary" onclick="guided()">✏️ Abrir editor guiado (asistente)</button><p class="ed-note">Abre el asistente con todo relleno; al guardar, sobrescribe.</p></div>'; }
+  if(T.intuitive){ html+='<div class="ed-sec"><h3>Editar datos</h3><button class="btn primary" onclick="guided()">✏️ Abrir editor guiado (asistente)</button><p class="ed-note">Abre el asistente con todo relleno; al guardar, solo cambia lo que toques.</p></div>'; }
   // 2) archivos de datos (JSON) — editar por campos o ver crudo
   if(dataFiles.length){ html+='<div class="ed-sec"><h3>Archivos de datos</h3>'+dataFiles.map(rel=>fileRow(rel,null,idx=>fldBtn(idx)+viewBtn(idx))).join('')+'</div>'; }
   // 3) diseño / resource pack
@@ -246,16 +248,18 @@ function openEdit(i, forceModal){ const e=entities[i]; if(!e) return; const _sp=
   html+='<div class="ed-sec"><h3>Diseño · Resource pack</h3>'+(dz||'<p class="ed-note">No detecté texturas/modelos para este caso.</p>')+'</div>';
   // 4) añadir cosas (asistentes pre-apuntados a la especie)
   const sp=speciesOf(e);
-  if(sp){ const ns='cobblemon:'+sp; html+='<div class="ed-sec"><h3>Añadir a «'+esc(sp)+'»</h3><div class="ed-add">'+
-    '<button class="btn small" onclick="add(\'aparezca\',\'.ws-mon\',\''+esc(sp)+'\')">🌿 Aparición</button>'+
-    '<button class="btn small" onclick="add(\'pokedex\',\'.e-species\',\''+ns+'\')">📄 Pokédex</button>'+
-    '<button class="btn small" onclick="add(\'variante\',\'.g-target\',\''+ns+'\')">🧬 Forma regional</button>'+
-    '<button class="btn small" onclick="add(\'aspecto\',\'.k-target\',\''+ns+'\')">🎨 Reskin/aspecto</button>'+
-    '<button class="btn small" onclick="add(\'complemento\',\'.wc-target\',\''+ns+'\')">🎩 Cosmético</button>'+
-    '<button class="btn small" onclick="goEvos(\''+esc(sp)+'\')">🔀 Evoluciones</button>'+
-    '<button class="btn small" onclick="goFicha(\''+esc(sp)+'\')">👁️ Ver ficha</button>'+
+  if(sp){ const ns=nsOf(e)+':'+sp; html+='<div class="ed-sec"><h3>Añadir a «'+esc(sp)+'»</h3><div class="ed-add">'+
+    '<button class="btn small" data-add="aparezca" data-sel=".ws-mon" data-val="'+esc(sp)+'">🌿 Aparición</button>'+
+    '<button class="btn small" data-add="pokedex" data-sel=".e-species" data-val="'+esc(ns)+'">📄 Pokédex</button>'+
+    '<button class="btn small" data-add="variante" data-sel=".g-target" data-val="'+esc(ns)+'">🧬 Forma regional</button>'+
+    '<button class="btn small" data-add="aspecto" data-sel=".k-target" data-val="'+esc(ns)+'">🎨 Reskin/aspecto</button>'+
+    '<button class="btn small" data-add="complemento" data-sel=".wc-target" data-val="'+esc(ns)+'">🎩 Cosmético</button>'+
+    '<button class="btn small" data-go="evos">🔀 Evoluciones</button>'+
+    '<button class="btn small" data-go="ficha">👁️ Ver ficha</button>'+
     '</div></div>'; }
-  $('edBody').innerHTML=html; $('editOv').classList.add('open');
+  $('edBody').innerHTML=html;
+  $('edBody').querySelectorAll('[data-add]').forEach(b=>b.onclick=()=>add(b.dataset.add,b.dataset.sel,b.dataset.val)); $('edBody').querySelectorAll('[data-go]').forEach(b=>b.onclick=()=>b.dataset.go==='evos'?goEvos(sp):goFicha(fichaRef(e)));   // sin meter texto del pack en el onclick
+  $('editOv').classList.add('open');
 }
 function closeEdit(){ $('editOv').classList.remove('open'); curEnt=null; }
 function guided(){ const e=curEnt; closeEdit(); const p=P(); if(p&&p.csEditEntity) p.csEditEntity(e.type,e); else toast('No disponible','err'); }
@@ -264,40 +268,51 @@ function goEvos(sp){ closeEdit(); const p=P(); if(p&&p.csOpenEvos) p.csOpenEvos(
 function goFicha(sp){ closeEdit(); const p=P(); if(p&&p.csOpenFicha) p.csOpenFicha(sp); else toast('No disponible','err'); }
 function viewAsset(idx){ const rel=panelAssets[idx]; if(!rel) return; const p=P(); if(p&&p.csEditFiles) p.csEditFiles([rel]); }
 function editTexture(idx){ const rel=panelAssets[idx]; if(!rel) return; const p=P(); if(p&&p.csEditTexture) p.csEditTexture(rel, panelModelRel); else toast('No disponible','err'); }
-function startReplace(idx){ repTarget=panelAssets[idx]||null; if(!repTarget) return; $('repInput').value=''; $('repInput').click(); }
+function startReplace(idx){ repTarget=panelAssets[idx]||null; if(!repTarget) return; $('repInput').accept=/\.png$/i.test(repTarget)?'.png':'.json'; $('repInput').value=''; $('repInput').click(); }
 function fileB64(file){ return new Promise(res=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).replace(/^data:[^,]+,/,'')); r.onerror=()=>res(null); r.readAsDataURL(file); }); }
 async function onReplace(input){ const f=input.files&&input.files[0]; if(!f||!repTarget) return; const rel=repTarget; repTarget=null;
-  try{ const isImg=/\.(png|jpe?g|webp)$/i.test(f.name)||/\.png$/i.test(rel);
-    if(isImg){ const b64=await fileB64(f); if(!b64){ toast('No pude leer la imagen','err'); return; } const r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:{mode:'existing',path:PROJECT.root},overwrite:true,items:[],rawFiles:[{rel,base64:b64}]})}).then(r=>r.json()).catch(e=>({error:e.message})); if(r.error) toast('Error: '+r.error,'err'); else toast('Textura reemplazada ✓','ok'); }
-    else { const text=await f.text(); const r=await fetch('/api/writefile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:PROJECT.root,rel,text})}).then(r=>r.json()).catch(e=>({error:e.message})); if(r&&r.error) toast('Error: '+r.error,'err'); else toast('Archivo reemplazado ✓','ok'); }
-  }catch(e){ toast('Error: '+e.message,'err'); } }
+  const bad=m=>toast(m+' No he cambiado nada.','err');
+  try{
+    if(/\.png$/i.test(rel)){ const b=new Uint8Array(await f.slice(0,8).arrayBuffer()); if(![137,80,78,71,13,10,26,10].every((x,i)=>b[i]===x)) return bad('«'+f.name+'» no es una imagen PNG.');
+      const b64=await fileB64(f); if(!b64||!await loadImgEl('data:image/png;base64,'+b64)) return bad('No pude leer la imagen.'); const r=await fetch('/api/generate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({target:{mode:'existing',path:PROJECT.root},overwrite:true,items:[],rawFiles:[{rel,base64:b64}]})}).then(r=>r.json()).catch(e=>({error:e.message})); const nw=((r&&r.results)||[]).find(x=>x.status!=='written'&&x.status!=='merged'); if(!r||r.error||nw) toast('Error: '+((r&&r.error)||(nw&&nw.error)||'no se guardó'),'err'); else toast('Textura reemplazada ✓','ok'); }
+    else { const text=(await f.text()).replace(/^\uFEFF/,''); let j=null; try{ j=JSON.parse(text); }catch(e){} if(!j||typeof j!=='object') return bad('«'+f.name+'» no es un JSON válido.');
+      if(/\.geo(\.json)?$/i.test(rel)&&!j['minecraft:geometry']) return bad('«'+f.name+'» no es un modelo .geo.json.'); if((/\.animation\.json$/i.test(rel)||/\/animations\//.test(rel))&&!j.animations) return bad('«'+f.name+'» no es un archivo de animaciones.');
+      const r=await fetch('/api/writefile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:PROJECT.root,rel,text})}).then(r=>r.json()).catch(e=>({error:e.message})); if(!r||r.error) toast('Error: '+((r&&r.error)||'no se guardó'),'err'); else toast('Archivo reemplazado ✓','ok'); }
+  }catch(e){ toast('Error: '+((e&&e.message)||e),'err'); } }
 
 // ===== editor por campos (edita el JSON en su sitio, sin regenerar nada) =====
 const FLD_LABELS={ name:'Nombre', primaryType:'Tipo 1', secondaryType:'Tipo 2', catchRate:'Captura', baseScale:'Escala', baseExperienceYield:'Exp. base', baseFriendship:'Amistad', experienceGroup:'Curva exp.', maleRatio:'Ratio ♂', eggCycles:'Ciclos huevo', eggGroups:'Grupos huevo', abilities:'Habilidades', moves:'Movimientos', labels:'Etiquetas', nationalPokedexNumber:'Nº Pokédex', baseStats:'Estadísticas base', hp:'PS', attack:'Ataque', defence:'Defensa', special_attack:'At. Esp.', special_defence:'Def. Esp.', speed:'Velocidad', colour:'Color', weight:'Peso', indexNumber:'Nº índice', chance:'Probabilidad', titleColor:'Color título', texture:'Textura', speciesId:'Especie', pokemon:'Pokémon', bucket:'Rareza', level:'Nivel', implemented:'Implementado', preferredBiomeTags:'Biomas preferidos' };
 function fLabel(k){ return FLD_LABELS[k]||k; }
 let fieldRel=null, fieldObj=null;
+function fldChanged(el){ return el.type==='checkbox'?el.checked!==el.defaultChecked:el.value!==el.defaultValue; }
+function fieldsDirty(){ return !!fieldRel&&[...$('fldBody').querySelectorAll('[data-path]')].some(fldChanged); }
+window.csFrameDirty=()=>fieldsDirty();   // lo consulta el padre (aviso al cerrar pestaña/app)
+function noteDirty(){ const p=P(); try{ if(p&&p.csNoteDirty) p.csNoteDirty(); }catch(e){} }
+['input','change'].forEach(t=>$('fldBody').addEventListener(t,noteDirty));
+const pathAttr=(...ks)=>esc(JSON.stringify(ks));   // ruta como lista: una clave puede llevar puntos o comillas
 function fieldsAsset(idx){ const rel=panelAssets[idx]; if(rel) openFields(rel); }
 async function openFields(rel){ const j=await readJG(rel); if(j==null){ fieldRel=null; fieldObj=null; toast('No pude leer el archivo (¿JSON inválido?)','err'); return; } fieldRel=rel; fieldObj=j; $('fldTitle').textContent='Editar campos · '+rel.split('/').pop(); renderFields(); $('fieldOv').classList.add('open'); }
-function closeFields(){ $('fieldOv').classList.remove('open'); fieldRel=null; fieldObj=null; }
+function closeFields(skip){ if(skip!==true&&fieldsDirty()&&!confirm('¿Descartar los cambios de este archivo?')) return; $('fieldOv').classList.remove('open'); fieldRel=null; fieldObj=null; noteDirty(); }
 function isScalar(v){ return v==null||typeof v==='string'||typeof v==='number'||typeof v==='boolean'; }
 function allScalar(o){ return o&&typeof o==='object'&&!Array.isArray(o)&&Object.keys(o).length&&Object.values(o).every(isScalar); }
 function scalarArr(a){ return Array.isArray(a)&&a.every(isScalar); }
 function inputFor(path,v){ if(typeof v==='boolean') return '<input type="checkbox" data-path="'+path+'" data-t="b"'+(v?' checked':'')+'>'; if(typeof v==='number') return '<input type="number" step="any" data-path="'+path+'" data-t="n" value="'+esc(v)+'">'; return '<input type="text" data-path="'+path+'" data-t="s" value="'+esc(v==null?'':v)+'">'; }
 function renderFields(){ const o=fieldObj||{}; let h=''; const adv=[];
   for(const k in o){ const v=o[k];
-    if(isScalar(v)) h+='<div class="fld-row"><label title="'+esc(k)+'">'+esc(fLabel(k))+'</label>'+inputFor(k,v)+'</div>';
-    else if(scalarArr(v)) h+='<div class="fld-row"><label title="'+esc(k)+'">'+esc(fLabel(k))+'</label><input type="text" data-path="'+k+'" data-t="as" data-at="'+(v.length&&v.every(x=>typeof x==='number')?'n':'s')+'" value="'+esc(v.join(', '))+'"></div>';
-    else if(allScalar(v)){ h+='<div class="fld-group"><div class="gl">'+esc(fLabel(k))+'</div>'; for(const sk in v) h+='<div class="fld-row"><label title="'+esc(sk)+'">'+esc(fLabel(sk))+'</label>'+inputFor(k+'.'+sk,v[sk])+'</div>'; h+='</div>'; }
+    if(isScalar(v)) h+='<div class="fld-row"><label title="'+esc(k)+'">'+esc(fLabel(k))+'</label>'+inputFor(pathAttr(k),v)+'</div>';
+    else if(scalarArr(v)) h+='<div class="fld-row"><label title="'+esc(k)+'">'+esc(fLabel(k))+'</label><input type="text" data-path="'+pathAttr(k)+'" data-t="as" data-at="'+(v.length&&v.every(x=>typeof x==='number')?'n':'s')+'" value="'+esc(v.join(', '))+'"></div>';
+    else if(allScalar(v)){ h+='<div class="fld-group"><div class="gl">'+esc(fLabel(k))+'</div>'; for(const sk in v) h+='<div class="fld-row"><label title="'+esc(sk)+'">'+esc(fLabel(sk))+'</label>'+inputFor(pathAttr(k,sk),v[sk])+'</div>'; h+='</div>'; }
     else adv.push(k);
   }
   if(adv.length) h+='<div class="fld-adv">Campos avanzados (se conservan tal cual; edítalos con «Ver» en JSON): '+adv.map(esc).join(', ')+'</div>';
   $('fldBody').innerHTML=h||'<p class="ed-note">Sin campos editables.</p>';
 }
-function setByPath(o,path,val){ const ps=path.split('.'); let t=o; for(let i=0;i<ps.length-1;i++){ if(t[ps[i]]==null||typeof t[ps[i]]!=='object') t[ps[i]]={}; t=t[ps[i]]; } t[ps[ps.length-1]]=val; }
-async function saveFields(){ if(!fieldObj||!fieldRel) return; const clone=JSON.parse(JSON.stringify(fieldObj));
-  $('fldBody').querySelectorAll('[data-path]').forEach(el=>{ const p=el.dataset.path,t=el.dataset.t; let val; if(t==='b') val=el.checked; else if(t==='n'){ val=el.value===''?null:Number(el.value); if(val!=null&&isNaN(val)) val=0; } else if(t==='as'){ val=el.value.split(',').map(s=>s.trim()).filter(Boolean); if(el.dataset.at==='n') val=val.map(Number); } else val=el.value; setByPath(clone,p,val); });
-  const r=await fetch('/api/writefile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:PROJECT.root,rel:fieldRel,text:JSON.stringify(clone,null,2)+'\n'})}).then(r=>r.json()).catch(e=>({error:e.message}));
-  if(r&&r.error) toast('Error: '+r.error,'err'); else { toast('Guardado ✓','ok'); closeFields(); }
+function setByPath(o,ps,val){ let t=o; for(let i=0;i<ps.length-1;i++){ if(t[ps[i]]==null||typeof t[ps[i]]!=='object') t[ps[i]]={}; t=t[ps[i]]; } t[ps[ps.length-1]]=val; }
+async function saveFields(){ if(!fieldObj||!fieldRel) return; const rel=fieldRel; const clone=await readJG(rel);   // releer: se aplican solo los campos tocados sobre lo que hay ahora en disco
+  if(clone==null){ toast('No pude releer el archivo; no he guardado nada','err'); return; }
+  $('fldBody').querySelectorAll('[data-path]').forEach(el=>{ if(!fldChanged(el)) return; const p=JSON.parse(el.dataset.path),t=el.dataset.t; let val; if(t==='b') val=el.checked; else if(t==='n'){ val=el.value===''?null:Number(el.value); if(val!=null&&isNaN(val)) val=0; } else if(t==='as'){ val=el.value.split(',').map(s=>s.trim()).filter(Boolean); if(el.dataset.at==='n') val=val.map(Number); } else val=el.value; setByPath(clone,p,val); });
+  const r=await fetch('/api/writefile',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({path:PROJECT.root,rel,text:JSON.stringify(clone,null,2)+'\n'})}).then(r=>r.json()).catch(e=>({error:e.message}));
+  if(r&&r.error) toast('Error: '+r.error,'err'); else { toast('Guardado ✓','ok'); closeFields(true); }
 }
 
 if(window.ctxMenu){ ctxMenu.fallback(()=>[ {icon:'↻',label:'Reescanear',action:scan} ]); }
@@ -335,7 +350,8 @@ function stillMon(sp,texRel){ const key=sp+'|'+(texRel||''); if(stillCacheM.has(
   stillCacheM.set(key,p); p.then(u=>{ if(u==null) stillCacheM.delete(key); }); return p; }
 async function fillMiniThumbs(){ const els=[...document.querySelectorAll('.mp-thumb[data-sp]')]; for(const el of els){ const url=await stillMon(el.dataset.sp, el.dataset.tex||''); if(!document.body.contains(el)) continue; el.innerHTML=url?'<img src="'+url+'" alt="">':'<span class="qm">❔</span>'; } }
 // puente: abrir el editor avanzado (modal) de un caso por especie, desde la ficha
-window.csOpenCaseBySpecies=function(sp,type){ sp=normM(sp); let i=-1; if(type) i=entities.findIndex(e=>normM(speciesOf(e))===sp&&e.type===type); if(i<0) i=entities.findIndex(e=>normM(speciesOf(e))===sp); if(i>=0){ try{ localStorage.removeItem('cs_mypack_modal'); }catch(e){} openEdit(i,true); return; } if(csReady){ toast('No encontré ese caso en tu pack','err'); return; } try{ localStorage.setItem('cs_mypack_modal', sp+(type?'|'+type:'')); }catch(e){} };
+function findCase(sp,type){ const a=type&&type.startsWith('*:')?type.slice(2):null; return entities.findIndex(e=>normM(speciesOf(e))===sp&&(a?((e.type==='reskin'||e.type==='regional')&&e.data.aspect===a):e.type===type)); }   // '*:navidad' = el caso de ese aspecto
+window.csOpenCaseBySpecies=function(sp,type){ sp=normM(sp); let i=-1; if(type) i=findCase(sp,type); if(i<0) i=entities.findIndex(e=>normM(speciesOf(e))===sp); if(i>=0){ try{ localStorage.removeItem('cs_mypack_modal'); }catch(e){} openEdit(i,true); return; } if(csReady){ toast('No encontré ese caso en tu pack','err'); return; } try{ localStorage.setItem('cs_mypack_modal', sp+(type?'|'+type:'')); }catch(e){} };
 (async function(){ await loadCatalog(); await scan(); })();
 </script>
 </body></html>

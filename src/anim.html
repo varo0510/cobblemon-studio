@@ -183,7 +183,7 @@ async function csInvoke(cmd,args){ const T=window.__TAURI__; const inv=T&&((T.co
 const loadTex=url=>new Promise(res=>{ if(!url) return res(null); new THREE.TextureLoader().load(url,t=>res(t),undefined,()=>res(null)); });
 function blobToB64(b){ return new Promise(res=>{ const r=new FileReader(); r.onload=()=>res(String(r.result).replace(/^data:[^,]+,/,'')); r.onerror=()=>res(null); r.readAsDataURL(b); }); }
 function toast(msg,type){ const h=$('toaster'); if(!h)return; const t=document.createElement('div'); t.className='toast'+(type?' '+type:''); t.textContent=msg; h.appendChild(t); const c=()=>{ if(!t.parentNode)return; t.classList.add('out'); setTimeout(()=>t.parentNode&&t.parentNode.removeChild(t),300); }; const tm=setTimeout(c,3800); t.onclick=()=>{clearTimeout(tm);c();}; }
-let dirty=false; function markDirty(){ dirty=true; try{ window.parent&&window.parent.csNoteDirty&&window.parent.csNoteDirty(); }catch(e){} }
+let dirty=false; function setDirty(v){ dirty=v; try{ window.parent&&window.parent.csNoteDirty&&window.parent.csNoteDirty(); }catch(e){} } let cambios=0; function markDirty(){ cambios++; setDirty(true); }
 window.csFrameDirty=()=>dirty;
 
 // ===== escena 3D =====
@@ -199,7 +199,7 @@ scene.add(amb,key,fill,back);
 const shadowCatcher=new THREE.Mesh(new THREE.PlaneGeometry(3000,3000), new THREE.ShadowMaterial({opacity:0.3,polygonOffset:true,polygonOffsetFactor:1,polygonOffsetUnits:1})); shadowCatcher.rotation.x=-Math.PI/2; shadowCatcher.receiveShadow=true; scene.add(shadowCatcher);
 let grid=new THREE.GridHelper(200,40,0x3a3026,0x2f261d); grid.position.y=0.02; scene.add(grid);
 function toggleGrid(){ grid.visible=!grid.visible; $('gridBtn').classList.toggle('on',grid.visible); }
-function resize3(){ const w=canvas.clientWidth,h=canvas.clientHeight; if(w&&h&&(canvas.width!==w||canvas.height!==h)){ renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); } }
+function resize3(){ const w=canvas.clientWidth,h=canvas.clientHeight; const pr=renderer.getPixelRatio(); if(w&&h&&(canvas.width!==Math.floor(w*pr)||canvas.height!==Math.floor(h*pr))){ renderer.setSize(w,h,false); camera.aspect=w/h; camera.updateProjectionMatrix(); } }
 function frameAll(){ if(!root) return; root.updateMatrixWorld(true); const b=new THREE.Box3().setFromObject(root); if(b.isEmpty())return; const c=b.getCenter(new THREE.Vector3()),s=b.getSize(new THREE.Vector3()),r=Math.max(s.x,s.y,s.z)||16; camera.position.set(c.x+r*0.6,c.y+s.y*0.1+r*0.5,c.z+r*1.9); controls.target.copy(c); controls.update(); }
 function camPreset(v){ if(!v||!root) return; root.updateMatrixWorld(true); const b=new THREE.Box3().setFromObject(root); if(b.isEmpty())return; const c=b.getCenter(new THREE.Vector3()),s=b.getSize(new THREE.Vector3()),r=Math.max(s.x,s.y,s.z)||16,cy=c.y+s.y*0.05; let p;
   if(v==='front')p=[c.x,cy,c.z+r*2]; else if(v==='back')p=[c.x,cy,c.z-r*2]; else if(v==='side')p=[c.x+r*2,cy,c.z]; else p=[c.x+r*1.4,c.y+s.y*0.45+r*0.4,c.z+r*1.6];
@@ -208,26 +208,33 @@ function camPreset(v){ if(!v||!root) return; root.updateMatrixWorld(true); const
 // ===== estado del editor (todo en espacio BEDROCK) =====
 let root=null, boneSet=[], EDIT=null, clip=null, needRecompile=false, selBone=null, clipboard=null, geoRel=null, packAnimRel=null;
 const activeDoc=()=> EDIT&&EDIT.anims[EDIT.activa];
-function fullKey(name){ return 'animation.'+(EDIT.modelo||'model')+'.'+(name||EDIT.activa); }
+// clave completa en el .animation.json: la que ya tenía, o animation.<grupo>.<nombre> si es nueva o se ha renombrado (a ella o al grupo)
+function fullKey(name){ const nm=name||EDIT.activa, d=EDIT.anims[nm]; if(d&&d._key&&(d._pref||!d._grupo||EDIT.modelo===EDIT.modeloOriginal)) return d._key; return 'animation.'+((d&&d._pref)||EDIT.modelo||'model')+'.'+nm; }
 
-function newAnimDoc(){ return { length:2, loop:true, bones:{}, _extra:{} }; }
-function blankEdit(modelo){ return { modelo, modeloOriginal:modelo, _importedKeys:[], _proc:{activas:{}}, anims:{ ground_idle:newAnimDoc() }, activa:'ground_idle', fps:20, t:0, playing:false, t0:0, jsonOriginal:null }; }
+function newAnimDoc(){ return { length:2, loop:true, bones:{}, _proc:{activas:{}} }; }
+function blankEdit(modelo){ return { modelo, modeloOriginal:modelo, anims:{ ground_idle:newAnimDoc() }, activa:'ground_idle', fps:20, t:0, playing:false, t0:0, jsonOriginal:null }; }
 
-// importar animations{} -> EDIT.anims (preserva MoLang y metadatos)
+// importar animations{} -> EDIT.anims. De cada animación y de cada canal se guarda el JSON original (_raw): lo que no se toca
+// se escribe TAL CUAL al guardar (curvas catmullrom, pre/post, fórmulas, efectos, y lo que este editor no conozca).
 function importAnims(animationJson, modelo){
   const e=blankEdit(modelo); e.anims={};
   const anims=(animationJson&&animationJson.animations)||null;
-  if(anims){ e.jsonOriginal=animationJson; e._importedKeys=Object.keys(anims);
-    for(const fk in anims){ const a=anims[fk]||{}; const m=fk.match(/^animation\.([^.]+)\.(.+)$/); const nm=m?m[2]:fk; if(m&&!e.modeloFromKey) e.modelo=m[1], e.modeloFromKey=true;
-      const doc={ length:+a.animation_length||2, loop:(a.loop===false?false:(a.loop==='hold_on_last_frame'?'hold_on_last_frame':true)), bones:{}, _extra:{} };
-      for(const k in a){ if(k!=='animation_length'&&k!=='loop'&&k!=='bones') doc._extra[k]=a[k]; }
-      const bs=a.bones||{};
-      for(const bn in bs){ const cb=bs[bn]||{}; const ob={ rotation:null, position:null, scale:null, _molang:{} };
-        for(const ch of ['rotation','position','scale']){ const raw=cb[ch]; if(raw===undefined) continue;
-          if(isMolang(raw)){ ob._molang[ch]=raw; continue; }
-          ob[ch]=reKey(toKfMap(raw)); }
+  if(anims){ e.jsonOriginal=animationJson;
+    const parte=fk=>fk.match(/^animation\.([^.]+)\.(.+)$/), grupos=Object.keys(anims).map(parte).filter(Boolean).map(m=>m[1]);
+    if(grupos.length) e.modelo=grupos.includes(modelo)?modelo:grupos[0];
+    for(const fk in anims){ const a=anims[fk]||{}; const m=parte(fk);
+      let nm=m?m[2]:fk; const otro=m&&m[1]!==e.modelo?m[1]:null; if(otro) nm=otro+'.'+nm; while(e.anims[nm]) nm+='_2';   // (un fichero puede traer dos grupos con los mismos nombres: raticate y raticate_alolan)
+      const doc=newAnimDoc(); doc._raw=a; doc._key=doc._key0=fk; doc._pref=otro; doc._grupo=!!m;
+      doc.loop=a.loop===true||a.loop==='true'?true:(a.loop==='hold_on_last_frame'?'hold_on_last_frame':false);   // sin `loop`, el juego no la repite
+      let ultimo=0; const bs=a.bones||{};
+      for(const bn in bs){ const cb=bs[bn]||{}; const ob={ rotation:null, position:null, scale:null, _molang:{}, _raw:cb, _ini:{} };
+        for(const ch of CANALES){ const raw=cb[ch]; if(raw===undefined||raw===null) continue;
+          if(isMolang(raw)) ob._molang[ch]=raw;
+          else { ob[ch]=toKfMap(raw); for(const k in ob[ch]) ultimo=Math.max(ultimo,+k); }
+          ob._ini[ch]=firma(ob,ch); }
         doc.bones[bn]=ob;
       }
+      doc.length=+a.animation_length||ultimo||2;
       e.anims[nm]=doc;
     }
     e.activa=Object.keys(e.anims)[0]||'ground_idle';
@@ -236,55 +243,69 @@ function importAnims(animationJson, modelo){
   e.modeloOriginal=e.modelo;
   return e;
 }
-function isMolang(raw){ if(typeof raw==='string') return true; if(Array.isArray(raw)) return raw.some(v=>typeof v==='string'); if(raw&&typeof raw==='object'){ for(const k in raw){ let v=raw[k]; if(typeof v==='string') return true; if(v&&!Array.isArray(v)&&typeof v==='object') v=v.post||v.pre||v.vector; if(Array.isArray(v)&&v.some(x=>typeof x==='string')) return true; } } return false; }
+const CANALES=['rotation','position','scale'];
+const firma=(b,ch)=>JSON.stringify([(b._molang&&b._molang[ch])||null,b[ch]||null]);   // para saber si un canal se ha tocado
+// fórmulas, y también formas que este editor no sabe editar: se enseñan con candado y se conservan
+function isMolang(raw){ if(typeof raw==='string') return true; if(Array.isArray(raw)) return raw.some(v=>typeof v!=='number'); if(raw&&typeof raw==='object'){ for(const k in raw){ if(!/^\s*-?(\d+\.?\d*|\.\d+)\s*$/.test(k)) return true; const v=raw[k]; if(typeof v==='number') continue; if(!v||typeof v!=='object') return true; for(const x of Array.isArray(v)?[v]:[v.post,v.pre,v.vector]){ if(x===undefined) continue; if(!Array.isArray(x)||x.some(n=>typeof n!=='number')) return true; } if(!Array.isArray(v)&&!v.post&&!v.pre&&!v.vector) return true; } } return false; }
+// cada fotograma es [x,y,z] con `_k` = cómo venía en el fichero ({key, raw, v})
 function toKfMap(raw){ const m={};
   if(Array.isArray(raw)){ m['0']=[num(raw[0]),num(raw[1]!=null?raw[1]:raw[0]),num(raw[2]!=null?raw[2]:0)]; return m; }
-  if(raw&&typeof raw==='object'){ for(const k in raw){ let v=raw[k]; if(v&&!Array.isArray(v)&&typeof v==='object') v=v.post||v.pre||v.vector||[0,0,0]; m[String(parseFloat(k))]=Array.isArray(v)?[num(v[0]),num(v[1]!=null?v[1]:v[0]),num(v[2]!=null?v[2]:0)]:[num(v),0,0]; } return m; }
+  if(raw&&typeof raw==='object'){ for(const k in raw){ let v=raw[k]; if(v&&!Array.isArray(v)&&typeof v==='object') v=v.post||v.pre||v.vector||[0,0,0]; const n=Array.isArray(v)?[num(v[0]),num(v[1]!=null?v[1]:v[0]),num(v[2]!=null?v[2]:0)]:[num(v),0,0]; n._k={key:k,raw:raw[k],v:n.slice()}; m[kstr(parseFloat(k))]=n; } return m; }
   if(typeof raw==='number'){ m['0']=[raw,raw,raw]; return m; }
   return null;
 }
-function reKey(m){ if(!m) return m; const out={}; for(const k in m) out[kstr(parseFloat(k))]=m[k]; return out;   // normaliza claves a forma canónica
-}
 const num=v=>{ const n=parseFloat(v); return isFinite(n)?n:0; };
+const igual=(a,b)=>!!a&&!!b&&a.length===b.length&&a.every((v,i)=>v===b[i]);
 
 // ===== AnimDoc -> JSON Bedrock =====
+// un fotograma: el original si no ha cambiado; si ha cambiado y era una curva o un salto, lo sigue siendo con el valor nuevo
+function kfToJson(v){ const k=v._k; if(!k) return v.map(R4); if(igual(v,k.v)) return k.raw;
+  if(!k.raw||Array.isArray(k.raw)||typeof k.raw!=='object') return v.map(R4);
+  const o=Object.assign({},k.raw), n=v.map(R4); if(o.post||!(o.pre||o.vector)){ if(igual(o.pre,o.post)) o.pre=n; o.post=n; } else if(o.pre) o.pre=n; else o.vector=n; return o; }
+function canalToJson(kf){ const times=Object.keys(kf).map(Number).sort((x,y)=>x-y); if(times.length===1) return kf[kstr(times[0])].map(R4);
+  const mm={}; for(const t of times){ const v=kf[kstr(t)], k=v._k; mm[k&&kstr(parseFloat(k.key))===kstr(t)?k.key:kstr(t)]=kfToJson(v); } return mm; }
 function bonesToJson(doc){ const out={};
-  for(const bn in doc.bones){ const b=doc.bones[bn]; const entry={};
-    for(const ch of ['rotation','position','scale']){
+  for(const bn in doc.bones){ const b=doc.bones[bn], raw=b._raw||null, entry={}; let tocado=!raw;
+    for(const ch of new Set([...Object.keys(raw||{}),...CANALES])){
+      if(!CANALES.includes(ch)){ entry[ch]=raw[ch]; continue; }
+      if(raw&&firma(b,ch)===(b._ini[ch]||'[null,null]')){ if(raw[ch]!==undefined) entry[ch]=raw[ch]; continue; }
+      tocado=true;
       if(b._molang&&b._molang[ch]!==undefined){ entry[ch]=b._molang[ch]; continue; }
-      const kf=b[ch]; if(!kf) continue; const times=Object.keys(kf).map(Number).sort((x,y)=>x-y); if(!times.length) continue;
+      const kf=b[ch]; if(!kf) continue; const times=Object.keys(kf); if(!times.length) continue;
       const def=ch==='scale'?[1,1,1]:[0,0,0];
-      const allDef=times.every(t=>kf[kstr(t)].every((v,i)=>Math.abs(v-def[i])<1e-4));
-      if(allDef) continue;
-      if(times.length===1) entry[ch]=kf[kstr(times[0])].map(R4);
-      else { const mm={}; for(const t of times) mm[kstr(t)]=kf[kstr(t)].map(R4); entry[ch]=mm; }
+      if(times.every(t=>kf[t].every((v,i)=>Math.abs(v-def[i])<1e-4)&&!(kf[t]._k&&kf[t]._k.raw&&kf[t]._k.raw.pre))) continue;
+      entry[ch]=canalToJson(kf);
     }
-    if(Object.keys(entry).length) out[bn]=entry;
+    if(Object.keys(entry).length||!tocado) out[bn]=entry;
   }
   return out;
 }
 const kstr=t=>{ let s=(+t).toFixed(5).replace(/0+$/,'').replace(/\.$/,''); return (s===''||s==='-0')?'0':s; };   // clave de tiempo CANÓNICA (idéntica al crear, exportar y recargar → sin deriva de precisión)
-function animObj(doc){ const o={ loop: doc.loop===false?false:(doc.loop==='hold_on_last_frame'?'hold_on_last_frame':true), animation_length: Math.max(0.1,+doc.length||2) }; Object.assign(o, doc._extra||{}); o.bones=bonesToJson(doc); return o; }
+// loop y duración solo se escriben si la animación es nueva o el usuario los ha cambiado: que falten también significa algo
+function animObj(doc){ const raw=doc._raw, o=Object.assign({},raw||{});
+  if(!raw||doc._loopT) o.loop=doc.loop===false?false:(doc.loop==='hold_on_last_frame'?'hold_on_last_frame':true);
+  if(!raw||doc._lenT) o.animation_length=Math.max(0.1,+doc.length||2);
+  const bs=bonesToJson(doc); if(!raw||raw.bones||Object.keys(bs).length) o.bones=bs; return o; }
+const tocada=doc=>!doc._raw||JSON.stringify(animObj(doc))!==JSON.stringify(doc._raw);
 function toJsonForPreview(){ const doc=activeDoc(); if(!doc) return null; const k=fullKey(); return { format_version:'1.8.0', animations:{ [k]: animObj(doc) } }; }
-function toFullJson(){ const animations={}; for(const nm in EDIT.anims){ animations[fullKey(nm)]=animObj(EDIT.anims[nm]); } return { format_version:'1.8.0', animations }; }
 
 function recompile(){ const j=toJsonForPreview(); clip = j? (window.buildAnimClip(j, fullKey())):null; needRecompile=false; }
 
-// ===== evaluación (réplica lineal de evalVec) para mostrar valores en t =====
-function evalCh(kf, t, def){ if(!kf) return def.slice(); const times=Object.keys(kf).map(Number).sort((a,b)=>a-b); if(!times.length) return def.slice();
-  if(t<=times[0]) return kf[kstr(times[0])].slice(); if(t>=times[times.length-1]) return kf[kstr(times[times.length-1])].slice();
-  let i=0; while(i<times.length-1 && times[i+1]<t) i++; const a=times[i],b=times[i+1],kk=(t-a)/((b-a)||1); const va=kf[kstr(a)],vb=kf[kstr(b)]; return [0,1,2].map(j=>va[j]+(vb[j]-va[j])*kk); }
+// ===== evaluación para mostrar valores en t (la misma cuenta que la vista: lineal, curva o salto) =====
+function evalCh(kf, t, def){ if(!kf||!Object.keys(kf).length) return def.slice(); return window.evalCanal(canalToJson(kf),t)||def.slice(); }
 function boneValAt(bone,ch,t){ const doc=activeDoc(); const def=ch==='scale'?[1,1,1]:[0,0,0]; const b=doc&&doc.bones[bone]; if(!b) return def.slice(); if(b._molang&&b._molang[ch]!==undefined) return null; return evalCh(b[ch],t,def); }
 
 // ===== edición de keyframes =====
 function snapT(t){ const fps=(EDIT&&EDIT.fps)||20; return Math.max(0, Math.min(activeDoc().length, Math.round(t*fps)/fps)); }
-function setKf(bone,ch,t,vec){ const doc=activeDoc(); if(!doc.bones[bone]) doc.bones[bone]={rotation:null,position:null,scale:null,_molang:{}}; const b=doc.bones[bone]; if(!b[ch]) b[ch]={}; b[ch][kstr(snapT(t))]=vec.map(R4); needRecompile=true; markDirty(); }
+// el instante donde editar: el fotograma que YA haya a menos de medio paso (los de Blockbench van a 24 por segundo y no caen en la rejilla), o la rejilla
+function tKf(bone,t){ const b=activeDoc().bones[bone], lim=0.5/((EDIT&&EDIT.fps)||20)+1e-6; let mejor=null; if(b) for(const ch of CANALES) for(const k in (b[ch]||{})){ const d=Math.abs(+k-t); if(d<=lim&&(mejor===null||d<Math.abs(mejor-t))) mejor=+k; } return mejor===null?snapT(t):mejor; }
+function setKf(bone,ch,t,vec){ const doc=activeDoc(); if(!doc.bones[bone]) doc.bones[bone]={rotation:null,position:null,scale:null,_molang:{}}; const b=doc.bones[bone]; if(!b[ch]) b[ch]={}; const k=kstr(t), n=vec.map(R4), ant=b[ch][k]; if(ant&&ant._k) n._k=ant._k; b[ch][k]=n; needRecompile=true; markDirty(); }
 function setBoneAxis(ch,axis,val){ if(!selBone||!activeDoc()) return; const b=activeDoc().bones[selBone]; if(b&&b._molang&&b._molang[ch]!==undefined){ toast('Este canal es una fórmula (no editable)','info'); return; }
-  pause(); const def=ch==='scale'?[1,1,1]:[0,0,0]; const cur=(boneValAt(selBone,ch,EDIT.t)||def).slice(); cur[axis]=+val; setKf(selBone,ch,EDIT.t,cur); renderTimeline(); }
-function addKeyframeAll(){ if(!selBone||!activeDoc()){ toast('Selecciona un hueso','info'); return; } pause(); for(const ch of ['rotation','position','scale']){ const b=activeDoc().bones[selBone]; if(b&&b._molang&&b._molang[ch]!==undefined) continue; const v=boneValAt(selBone,ch,EDIT.t)||(ch==='scale'?[1,1,1]:[0,0,0]); setKf(selBone,ch,EDIT.t,v); } renderBonePanel(); renderTimeline(); toast('Fotograma fijado','ok'); }
-function delKfAtHead(){ if(!selBone||!activeDoc())return; pause(); const b=activeDoc().bones[selBone]; if(!b)return; const tk=kstr(snapT(EDIT.t)); let any=false;
+  pause(); const def=ch==='scale'?[1,1,1]:[0,0,0]; const cur=(boneValAt(selBone,ch,EDIT.t)||def).slice(); cur[axis]=+val; setKf(selBone,ch,tKf(selBone,EDIT.t),cur); renderTimeline(); }
+function addKeyframeAll(){ if(!selBone||!activeDoc()){ toast('Selecciona un hueso','info'); return; } pause(); const tk=tKf(selBone,EDIT.t); for(const ch of ['rotation','position','scale']){ const b=activeDoc().bones[selBone]; if(b&&b._molang&&b._molang[ch]!==undefined) continue; const v=boneValAt(selBone,ch,EDIT.t)||(ch==='scale'?[1,1,1]:[0,0,0]); setKf(selBone,ch,tk,v); } renderBonePanel(); renderTimeline(); toast('Fotograma fijado','ok'); }
+function delKfAtHead(){ if(!selBone||!activeDoc())return; pause(); const b=activeDoc().bones[selBone]; if(!b)return; const tk=kstr(tKf(selBone,EDIT.t)); let any=false;
   for(const ch of ['rotation','position','scale']){ if(b[ch]&&b[ch][tk]!=null){ delete b[ch][tk]; if(!Object.keys(b[ch]).length) b[ch]=null; any=true; } }
-  if(any){ if(!b.rotation&&!b.position&&!b.scale&&!(b._molang&&Object.keys(b._molang).length)) delete activeDoc().bones[selBone]; needRecompile=true; markDirty(); renderBonePanel(); renderTimeline(); }
+  if(any){ if(!b._raw&&!b.rotation&&!b.position&&!b.scale&&!(b._molang&&Object.keys(b._molang).length)) delete activeDoc().bones[selBone]; needRecompile=true; markDirty(); renderBonePanel(); renderTimeline(); }
   else toast('No hay fotograma en este instante','info');
 }
 
@@ -292,28 +313,29 @@ function delKfAtHead(){ if(!selBone||!activeDoc())return; pause(); const b=activ
 function onNameSel(v){ const ci=$('animCustom'); if(v==='__custom'){ ci.style.display=''; ci.focus(); return; } ci.style.display='none'; setAnimName(v); }
 function setAnimName(raw){ const name=String(raw||'').toLowerCase().replace(/[^a-z0-9_]/g,'_').replace(/^_+|_+$/g,''); if(!name||!EDIT) return; const doc=activeDoc(); if(name===EDIT.activa) return;
   if(EDIT.anims[name]){ toast('Ya existe una animación llamada «'+name+'»','err'); syncAnimUI(); return; }   // no machacar otra animación
-  delete EDIT.anims[EDIT.activa]; EDIT.anims[name]=doc; EDIT.activa=name; markDirty(); renderAnimChips(); renderHints(); recompile(); }
-function setLen(v){ const d=activeDoc(); if(!d)return; d.length=Math.max(0.1,Math.min(30,+v||2)); needRecompile=true; markDirty(); renderTimeline(); }
-function setLoop(){ const d=activeDoc(); if(!d)return; d.loop = $('animHold').checked?'hold_on_last_frame':$('animLoop').checked; if($('animHold').checked) $('animLoop').checked=true; needRecompile=true; markDirty(); }
+  const viejo=EDIT.activa, orden={}; for(const k in EDIT.anims) orden[k===viejo?name:k]=EDIT.anims[k]; EDIT.anims=orden; doc._key=null; EDIT.activa=name; markDirty(); renderAnimChips(); renderHints(); recompile(); }
+function setLen(v){ const d=activeDoc(); if(!d)return; d.length=Math.max(0.1,Math.min(30,+v||2)); d._lenT=true; needRecompile=true; markDirty(); renderTimeline(); }
+function setLoop(){ const d=activeDoc(); if(!d)return; d.loop = $('animHold').checked?'hold_on_last_frame':$('animLoop').checked; if($('animHold').checked) $('animLoop').checked=true; d._loopT=true; needRecompile=true; markDirty(); }
 
 // ===== pose: copiar/pegar/cerrar bucle/plantillas =====
 function copyPose(){ const doc=activeDoc(); if(!doc)return; clipboard={}; for(const bn of boneSet){ clipboard[bn]={ rotation:boneValAt(bn,'rotation',EDIT.t), position:boneValAt(bn,'position',EDIT.t), scale:boneValAt(bn,'scale',EDIT.t) }; } toast('Pose copiada','ok'); }
-function pastePose(){ if(!clipboard){ toast('Primero copia una pose','info'); return; } pause(); for(const bn in clipboard){ const p=clipboard[bn]; for(const ch of ['rotation','position','scale']){ if(p[ch]) setKf(bn,ch,EDIT.t,p[ch]); } } renderBonePanel(); renderTimeline(); toast('Pose pegada','ok'); }
+function pastePose(){ if(!clipboard){ toast('Primero copia una pose','info'); return; } pause(); for(const bn in clipboard){ const p=clipboard[bn], tk=tKf(bn,EDIT.t); for(const ch of ['rotation','position','scale']){ if(p[ch]&&!molangLocked(bn,ch)&&(activeDoc().bones[bn]&&activeDoc().bones[bn][ch]||p[ch].some(v=>v!==(ch==='scale'?1:0)))) setKf(bn,ch,tk,p[ch]); } } renderBonePanel(); renderTimeline(); toast('Pose pegada','ok'); }
 function closeLoop(){ const doc=activeDoc(); if(!doc)return; const L=doc.length; pause(); for(const bn in doc.bones){ const b=doc.bones[bn]; for(const ch of ['rotation','position','scale']){ if(b[ch]&&Object.keys(b[ch]).length){ const v0=evalCh(b[ch],0,ch==='scale'?[1,1,1]:[0,0,0]); b[ch][kstr(L)]=v0.map(R4); } } } needRecompile=true; markDirty(); renderTimeline(); toast('Bucle cerrado (inicio = final)','ok'); }
 function molangLocked(bn,ch){ const b=activeDoc()&&activeDoc().bones[bn]; return !!(b&&b._molang&&b._molang[ch]!==undefined); }
 function tplBreath(){ const bn=selBone||boneSet.find(b=>/body|cuerpo|torso/i.test(b))||boneSet[0]; if(!bn){toast('Carga un modelo','info');return;} if(molangLocked(bn,'position')){toast('La posición de '+bn+' es una fórmula (no editable)','info');return;} const L=activeDoc().length; pause();
-  setKf(bn,'position',0,[0,0,0]); setKf(bn,'position',L/2,[0,0.5,0]); setKf(bn,'position',L,[0,0,0]); selBone=bn; renderBones(); renderBonePanel(); renderTimeline(); toast('Respiración añadida a '+bn,'ok'); }
+  setKf(bn,'position',0,[0,0,0]); setKf(bn,'position',snapT(L/2),[0,0.5,0]); setKf(bn,'position',L,[0,0,0]); selBone=bn; renderBones(); renderBonePanel(); renderTimeline(); toast('Respiración añadida a '+bn,'ok'); }
 function tplSway(){ const bn=selBone||boneSet[0]; if(!bn){toast('Carga un modelo','info');return;} if(molangLocked(bn,'rotation')){toast('La rotación de '+bn+' es una fórmula (no editable)','info');return;} const L=activeDoc().length; pause();
-  setKf(bn,'rotation',0,[0,0,-3]); setKf(bn,'rotation',L/2,[0,0,3]); setKf(bn,'rotation',L,[0,0,-3]); selBone=bn; renderBones(); renderBonePanel(); renderTimeline(); toast('Balanceo añadido a '+bn,'ok'); }
+  setKf(bn,'rotation',0,[0,0,-3]); setKf(bn,'rotation',snapT(L/2),[0,0,3]); setKf(bn,'rotation',L,[0,0,-3]); selBone=bn; renderBones(); renderBonePanel(); renderTimeline(); toast('Balanceo añadido a '+bn,'ok'); }
 
 // ===== reproducción =====
-function togglePlay(){ if(!EDIT)return; EDIT.playing=!EDIT.playing; if(EDIT.playing) EDIT.t0=performance.now()-EDIT.t*1000; $('playBtn').textContent=EDIT.playing?'⏸':'▶'; }
+function togglePlay(){ if(!EDIT)return; EDIT.playing=!EDIT.playing; if(EDIT.playing&&activeDoc().loop!==true&&EDIT.t>=activeDoc().length) EDIT.t=0;   // acabada y sin bucle: desde el principio
+  if(EDIT.playing) EDIT.t0=performance.now()-EDIT.t*1000; $('playBtn').textContent=EDIT.playing?'⏸':'▶'; }
 function pause(){ if(EDIT&&EDIT.playing){ EDIT.playing=false; $('playBtn').textContent='▶'; if(activeDoc()) EDIT.t=snapT(EDIT.t); } }   // re-snap al pausar para no anclar keyframes fuera de rejilla
 function stop(){ pause(); if(EDIT){ EDIT.t=0; } }
 function loop(){ requestAnimationFrame(loop); resize3();
-  if(EDIT){ if(needRecompile) recompile();
-    if(EDIT.playing){ const L=activeDoc().length, loopOn=activeDoc().loop!==false&&activeDoc().loop!=='hold_on_last_frame'; let tt=(performance.now()-EDIT.t0)/1000; EDIT.t=loopOn?(tt%L):Math.min(tt,L); }
-    if(root){ window.resetToRest(root); if(clip) window.applyAnimClip(root,clip,EDIT.t); }   // reset primero: los huesos sin keyframes (o tras borrarlos) vuelven a reposo
+  if(EDIT){ if(needRecompile) recompile(); let tv=EDIT.t;
+    if(EDIT.playing){ const L=activeDoc().length, loopOn=activeDoc().loop!==false&&activeDoc().loop!=='hold_on_last_frame'; let tt=(performance.now()-EDIT.t0)/1000; EDIT.t=loopOn?(tt%L):Math.min(tt,L); tv=clip&&clip.sinFin?tt:EDIT.t; }   // sin duración: sus fórmulas no se cortan
+    if(root){ window.resetToRest(root); if(clip) window.applyAnimClip(root,clip,tv,!EDIT.playing); }   // reset primero: los huesos sin keyframes (o tras borrarlos) vuelven a reposo
     updateTlHead();
   }
   controls.update(); renderer.render(scene,camera);
@@ -321,7 +343,7 @@ function loop(){ requestAnimationFrame(loop); resize3();
 
 // ===== UI: animaciones, huesos, panel de hueso =====
 function renderAnimChips(){ const el=$('animChips'); if(!EDIT){ el.innerHTML=''; return; } el.innerHTML='';
-  for(const nm in EDIT.anims){ const c=document.createElement('span'); c.className='anim-chip'+(nm===EDIT.activa?' on':''); c.textContent=nm.replace(/_/g,' '); c.onclick=()=>{ EDIT.activa=nm; EDIT.t=0; pause(); syncAnimUI(); recompile(); renderAnimChips(); renderBones(); renderBonePanel(); renderTimeline(); }; el.appendChild(c); }
+  for(const nm in EDIT.anims){ const c=document.createElement('span'); c.className='anim-chip'+(nm===EDIT.activa?' on':''); c.textContent=nm.replace(/_/g,' '); c.onclick=()=>{ pause(); EDIT.activa=nm; EDIT.t=0; syncAnimUI(); recompile(); renderAnimChips(); renderBones(); renderBonePanel(); renderTimeline(); if($('tplOv').classList.contains('open')){ curTpl=null; renderTpl(); } }; el.appendChild(c); }
 }
 function syncAnimUI(){ const d=activeDoc(); if(!d)return; const sel=$('animName'); const opt=[...sel.options].find(o=>o.value===EDIT.activa); if(opt){ sel.value=EDIT.activa; $('animCustom').style.display='none'; } else { sel.value='__custom'; $('animCustom').style.display=''; $('animCustom').value=EDIT.activa; }
   $('animLen').value=d.length; $('animHold').checked=(d.loop==='hold_on_last_frame'); $('animLoop').checked=(d.loop!==false); $('modelGroup').value=EDIT.modelo||''; renderHints(); }
@@ -355,7 +377,7 @@ function renderTimeline(){ const tk=$('tlTicks'); const doc=activeDoc(); if(!doc
   let h=''; for(let s=0;s<=Math.floor(L+0.001);s++){ const x=(s/L)*100; h+='<div class="tl-tick" style="left:'+x+'%"><span class="lab">'+s+'s</span></div>'; }
   // keyframes del hueso seleccionado (unión de canales)
   if(selBone&&doc.bones[selBone]){ const b=doc.bones[selBone]; const set=new Set(); ['rotation','position','scale'].forEach(c=>{ if(b[c]) Object.keys(b[c]).forEach(t=>set.add(+t)); });
-    for(const t of set){ const x=(t/L)*100; const onk=kstr(t)===kstr(snapT(EDIT.t)); h+='<div class="tl-kf'+(onk?' on':'')+'" style="left:'+x+'%" data-t="'+t+'" title="'+t.toFixed(2)+'s — clic para ir, arrastra para mover"></div>'; }
+    for(const t of set){ const x=(t/L)*100; const onk=kstr(t)===kstr(tKf(selBone,EDIT.t)); h+='<div class="tl-kf'+(onk?' on':'')+'" style="left:'+x+'%" data-t="'+t+'" title="'+t.toFixed(2)+'s — clic para ir, arrastra para mover"></div>'; }
   }
   tk.innerHTML=h;
   // listeners de keyframes (clic = ir, arrastre = mover)
@@ -371,29 +393,32 @@ $('tlTrack').addEventListener('pointerup',()=>{ scrubbing=false; renderBonePanel
 function scrubTo(e){ const doc=activeDoc(); if(!doc)return; const r=$('tlTrack').getBoundingClientRect(); const x=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)); EDIT.t=snapT(x*doc.length); updateTlHead(); }
 // arrastrar keyframe
 let kfDrag=null;
-function kfDown(e){ e.stopPropagation(); const t0=+e.target.dataset.t; kfDrag={el:e.target,from:t0}; EDIT.t=t0; pause(); renderBonePanel(); updateTlHead(); window.addEventListener('pointermove',kfMove); window.addEventListener('pointerup',kfUp); }
+function kfDown(e){ e.stopPropagation(); const t0=+e.target.dataset.t; kfDrag={el:e.target,from:t0}; pause(); EDIT.t=t0; renderBonePanel(); updateTlHead(); window.addEventListener('pointermove',kfMove); window.addEventListener('pointerup',kfUp); }
 function kfMove(e){ if(!kfDrag)return; const doc=activeDoc(); const r=$('tlTrack').getBoundingClientRect(); const x=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)); kfDrag.to=snapT(x*doc.length); kfDrag.el.style.left=((kfDrag.to/doc.length)*100)+'%'; }
 function kfUp(){ window.removeEventListener('pointermove',kfMove); window.removeEventListener('pointerup',kfUp); if(!kfDrag)return; const {from,to}=kfDrag; kfDrag=null; if(to==null||Math.abs(to-from)<1e-6){ EDIT.t=from; renderTimeline(); renderBonePanel(); return; }
-  const b=activeDoc().bones[selBone]; if(b){ for(const ch of ['rotation','position','scale']){ if(b[ch]&&b[ch][kstr(from)]!=null){ const v=b[ch][kstr(from)]; delete b[ch][kstr(from)]; b[ch][kstr(to)]=v; } } } EDIT.t=to; needRecompile=true; markDirty(); renderTimeline(); renderBonePanel(); }
+  const b=activeDoc().bones[selBone]; if(b){ for(const ch of ['rotation','position','scale']){ if(b[ch]&&b[ch][kstr(from)]!=null){ const v=b[ch][kstr(from)]; if(v._k) v._k=Object.assign({},v._k,{key:kstr(to)}); delete b[ch][kstr(from)]; b[ch][kstr(to)]=v; } } } EDIT.t=to; needRecompile=true; markDirty(); renderTimeline(); renderBonePanel(); }
 
 // ===== seleccionar hueso clicando en el modelo =====
 const ray=new THREE.Raycaster(), ndc=new THREE.Vector2();
 canvas.addEventListener('pointerdown',e=>{ if(e.button!==0||!root)return; const r=canvas.getBoundingClientRect(); ndc.x=((e.clientX-r.left)/r.width)*2-1; ndc.y=-((e.clientY-r.top)/r.height)*2+1; ray.setFromCamera(ndc,camera); const hits=ray.intersectObjects([root],true); if(!hits.length)return; let o=hits[0].object; while(o&&!(o.userData&&o.userData.rest&&o.name)) o=o.parent; if(o&&o.name&&boneSet.indexOf(o.name)>=0){ selBone=o.name; renderBones(); renderBonePanel(); renderTimeline(); } });
 
 // ===== carga de modelo =====
+function liberaRoot(g){ g.traverse(o=>{ if(o.isMesh){ o.geometry.dispose(); if(o.material.map) o.material.map.dispose(); o.material.dispose(); } }); }   // sin esto, cada modelo cargado seguía ocupando la GPU
+const dejarCambios=()=>!dirty||confirm('Hay cambios sin guardar en esta animación.\n¿Cargar otro modelo y perderlos?');
 async function loadModel(name, geoJson, texUrl, animationJson, gRel, aRel){
   const tex=await loadTex(texUrl);
   let inner; try{ inner=window.geoToThreeGroup(geoJson,tex); }catch(e){ toast('Modelo inválido: '+e.message,'err'); return; }
   inner.traverse(o=>{ if(o.isMesh){ o.castShadow=true; o.receiveShadow=true; } });
   inner.updateMatrixWorld(true); const bb=new THREE.Box3().setFromObject(inner),c=bb.getCenter(new THREE.Vector3()); inner.position.set(-c.x,-bb.min.y,-c.z);
-  if(root){ scene.remove(root); }
+  if(root){ scene.remove(root); liberaRoot(root); }
   root=new THREE.Group(); root.add(inner); scene.add(root);
   boneSet=[]; inner.traverse(o=>{ if(o.userData&&o.userData.rest&&o.name) boneSet.push(o.name); });
   geoRel=gRel||null; packAnimRel=aRel||null;
   const modelo=(geoJson&&geoJson['minecraft:geometry']&&geoJson['minecraft:geometry'][0]&&geoJson['minecraft:geometry'][0].description&&String(geoJson['minecraft:geometry'][0].description.identifier||'').replace(/^geometry\./,''))||name||'model';
   EDIT = animationJson ? importAnims(animationJson, modelo) : blankEdit(modelo);
   if(!EDIT.modelo) EDIT.modelo=modelo;
-  selBone=null; clipboard=null; dirty=false;
+  if(packAnimRel) for(const nm in EDIT.anims) EDIT.anims[nm]._guardada=EDIT.anims[nm]._key;   // lo que ya está en el fichero del pack
+  selBone=null; clipboard=null; setDirty(false); $('tplOv').classList.remove('open');
   $('emptyState').style.display='none'; $('modelName').textContent=(name||modelo).replace(/_/g,' ');
   syncAnimUI(); renderAnimChips(); renderBones(); renderBonePanel(); recompile(); renderTimeline(); frameAll();
   toast(animationJson?'Modelo y animación cargados':'Modelo cargado','ok');
@@ -407,27 +432,35 @@ function targetRel(){ // ruta de animación en el pack
   return 'assets/'+ns+'/bedrock/pokemon/animations/'+(EDIT.modelo||'model')+'.animation.json';
 }
 function badBones(){ const out=[]; for(const nm in EDIT.anims){ for(const bn in EDIT.anims[nm].bones){ if(boneSet.indexOf(bn)<0 && !out.includes(bn)) out.push(bn); } } return out; }
-function buildSaveJson(existing){ // merge sobre lo existente, purgando huérfanas de los modelos que gestiona este editor (conserva anims de OTROS modelos)
-  const base = existing || EDIT.jsonOriginal || { format_version:'1.8.0', animations:{} };
-  if(!base.format_version) base.format_version='1.8.0'; if(!base.animations) base.animations={};
-  const want=new Set(Object.keys(EDIT.anims).map(nm=>fullKey(nm)));
-  const managed=new Set(EDIT._importedKeys||[]);
-  for(const k of Object.keys(base.animations)){ const m=k.match(/^animation\.([^.]+)\./); const model=m?m[1]:null;
-    if((managed.has(k)||model===EDIT.modelo||model===EDIT.modeloOriginal)&&!want.has(k)) delete base.animations[k]; }   // borra renombradas/eliminadas/cambio-de-modelo
-  for(const nm in EDIT.anims){ base.animations[fullKey(nm)]=animObj(EDIT.anims[nm]); }
-  return base;
+// lo que hay en el fichero + las animaciones de este editor. Solo se borran las claves que este editor leyó o guardó AHÍ y ha
+// renombrado después (_guardada); cualquier otra animación del fichero se respeta.
+function buildSaveJson(existing){
+  const base=JSON.parse(JSON.stringify(existing||EDIT.jsonOriginal||{ format_version:'1.8.0' })); if(!base.animations||typeof base.animations!=='object') base.animations={};
+  const want=new Set(Object.keys(EDIT.anims).map(nm=>fullKey(nm))), prev=base.animations, out={}, ren={};
+  for(const nm in EDIT.anims){ const d=EDIT.anims[nm], g=existing?d._guardada:d._key0; if(g&&!want.has(g)) ren[g]=nm; }
+  const pon=nm=>{ const k=fullKey(nm), d=EDIT.anims[nm]; out[k]=existing&&prev[k]&&!tocada(d)?prev[k]:animObj(d); };   // sin tocar: manda lo que haya en el disco
+  const porClave={}; for(const nm in EDIT.anims) porClave[fullKey(nm)]=nm;
+  for(const k in prev){ const nm=porClave[k]||ren[k]; if(nm) pon(nm); else out[k]=prev[k]; }
+  for(const nm in EDIT.anims) if(!(fullKey(nm) in out)) pon(nm);
+  base.animations=out; return base;
 }
+const sinBom=t=>String(t).replace(/^\uFEFF/,'');
 async function saveInPack(){ if(!EDIT){ toast('Nada que guardar','info'); return; } if(!PROJECT||!PROJECT.root){ toast('No hay pack abierto — usa Guardar como…','info'); return saveAs(); }
   const bad=badBones(); if(bad.length) toast('Aviso: '+bad.length+' hueso(s) no existen en el modelo y el juego los ignorará: '+bad.slice(0,3).join(', '),'info');
-  const rel=targetRel(); let existing=null;
-  try{ const r=await csInvoke('read_pack_file',{path:PROJECT.root,rel}); if(r&&r.text){ try{ existing=JSON.parse(r.text); }catch(e){ toast('El .animation.json existente tiene errores; lo reescribo desde cero','info'); } } }catch(e){}
-  const json=buildSaveJson(existing); const text=JSON.stringify(json,null,2)+'\n';
+  const rel=targetRel(), ed=EDIT; let existing=null, r;
+  try{ r=await csInvoke('read_pack_file',{path:PROJECT.root,rel}); }catch(e){ r={error:(e&&e.message)||e}; }
+  if(r&&r.error&&r.error!=='no encontrado'){ toast('No se pudo leer el archivo del pack, no guardo para no pisarlo: '+r.error,'err'); return; }
+  if(r&&r.text!=null){ try{ existing=JSON.parse(sinBom(r.text)); if(!existing||typeof existing!=='object') throw 0; }catch(e){ existing=null; if(!confirm('El archivo '+rel+' ya existe pero tiene errores y no se puede leer.\n¿Sustituirlo entero por las animaciones de este editor?')) return; } }
+  if(existing&&!packAnimRel){ const pisa=Object.keys(ed.anims).filter(nm=>(existing.animations||{})[fullKey(nm)]&&tocada(ed.anims[nm])&&!ed.anims[nm]._guardada); if(pisa.length&&!confirm('Tu pack ya tiene estas animaciones en '+rel+':\n'+pisa.join(', ')+'\n¿Sustituirlas por las de este editor?')) return; }
+  const text=JSON.stringify(buildSaveJson(existing),null,2)+'\n', claves=Object.keys(ed.anims).map(nm=>[ed.anims[nm],fullKey(nm)]), grupo=ed.modelo, n0=cambios;
   let w; try{ w=await csInvoke('write_file',{path:PROJECT.root,rel,text}); }catch(e){ w={error:(e&&e.message)||e}; }
-  if(!w||w.error){ toast('No se pudo guardar: '+esc(w&&w.error||'error'),'err'); return; }
-  dirty=false; toast('✅ Guardado en '+rel,'ok');
+  if(!w||w.error){ toast('No se pudo guardar: '+(w&&w.error||'error'),'err'); return; }
+  for(const [d,k] of claves) d._guardada=k;
+  if(ed===EDIT){ packAnimRel=rel; if(n0===cambios) setDirty(false); }
+  toast('✅ Guardado en '+rel,'ok');
 }
-async function saveAs(){ if(!EDIT){ toast('Nada que guardar','info'); return; } const json=buildSaveJson(null); const b64=btoa(unescape(encodeURIComponent(JSON.stringify(json,null,2)+'\n')));
-  try{ const p=await csInvoke('save_export',{name:(EDIT.modelo||'model')+'.animation.json',b64}); if(p){ dirty=false; toast('Guardado en: '+p,'ok'); } else toast('Guardado cancelado','info'); }catch(e){ toast('No se pudo guardar: '+(e&&e.message||e),'err'); }
+async function saveAs(){ if(!EDIT){ toast('Nada que guardar','info'); return; } const json=buildSaveJson(null), n0=cambios; const b64=btoa(unescape(encodeURIComponent(JSON.stringify(json,null,2)+'\n')));
+  try{ const p=await csInvoke('save_export',{name:(EDIT.modelo||'model')+'.animation.json',b64}); if(p){ if(n0===cambios) setDirty(false); toast('Guardado en: '+p,'ok'); } else toast('Guardado cancelado','info'); }catch(e){ toast('No se pudo guardar: '+(e&&e.message||e),'err'); }
 }
 
 // ===== picker (Repositorio + Mi pack) =====
@@ -454,12 +487,12 @@ function renderPick(q){ const el=$('pkList'); q=(q||'').toLowerCase();
 async function openPicker(){ $('pickerOverlay').classList.add('open'); $('pkSearch').value=''; $('pkList').innerHTML='<div class="mrow full"><span class="spinner"></span>Cargando…</div>'; await loadPackModels(); renderPick(''); setTimeout(()=>$('pkSearch').focus(),30); }
 function closePicker(){ $('pickerOverlay').classList.remove('open'); }
 let _pt=null; function filterPick(){ clearTimeout(_pt); _pt=setTimeout(()=>renderPick($('pkSearch').value),200); }
-async function addRepoModel(m){ toast('Cargando '+m.name+'…','info'); try{ const r=await fetch('/api/preview/model?geo='+encodeURIComponent(m.geo)).then(r=>r.json()); if(r.error){ toast('Error: '+r.error,'err'); return; } await loadModel(m.name, r.geo, r.texture, r.animation, r.geoRel||m.geo, null); }catch(e){ toast('Error: '+(e&&e.message||e),'err'); } }
-async function addPackModel(m){ if(!PROJECT||!PROJECT.root)return; toast('Cargando '+m.label+'…','info'); try{
-  const gf=await csInvoke('read_pack_file',{path:PROJECT.root,rel:m.rel}); if(!gf||!gf.text){ toast('No se pudo leer el modelo','err'); return; } const geo=JSON.parse(gf.text);
+async function addRepoModel(m){ if(!dejarCambios()) return; toast('Cargando '+m.name+'…','info'); try{ const r=await fetch('/api/preview/model?geo='+encodeURIComponent(m.geo)).then(r=>r.json()); if(r.error){ toast('Error: '+r.error,'err'); return; } await loadModel(m.name, r.geo, r.texture, r.animation, r.geoRel||m.geo, null); }catch(e){ toast('Error: '+(e&&e.message||e),'err'); } }
+async function addPackModel(m){ if(!PROJECT||!PROJECT.root||!dejarCambios())return; toast('Cargando '+m.label+'…','info'); try{
+  const gf=await csInvoke('read_pack_file',{path:PROJECT.root,rel:m.rel}); if(!gf||!gf.text){ toast('No se pudo leer el modelo','err'); return; } const geo=JSON.parse(sinBom(gf.text));
   let texUrl=null; if(m.texRel){ const im=await csInvoke('read_pack_image',{path:PROJECT.root,rel:m.texRel}); if(im&&im.base64) texUrl='data:image/png;base64,'+im.base64; }
-  let anim=null; const aRel=m.animRel||m.rel.replace(/\.geo\.json$/i,'.animation.json'); try{ const af=await csInvoke('read_pack_file',{path:PROJECT.root,rel:aRel}); if(af&&af.text) anim=JSON.parse(af.text); }catch(e){}
-  await loadModel(m.label, geo, texUrl, anim, m.rel, anim?aRel:null);
+  let anim=null; const aRel=m.animRel||m.rel.replace(/\.geo\.json$/i,'.animation.json'); let hay=false; try{ const af=await csInvoke('read_pack_file',{path:PROJECT.root,rel:aRel}); if(af&&af.text){ hay=true; anim=JSON.parse(sinBom(af.text)); } }catch(e){ toast('La animación del pack tiene errores y no se puede leer: '+aRel,'err'); }
+  await loadModel(m.label, geo, texUrl, anim, m.rel, hay?aRel:null);
 }catch(e){ toast('Error: '+(e&&e.message||e),'err'); } }
 
 // ===== atajos =====
@@ -514,41 +547,48 @@ function autoMapRole(role){ let c=boneSet.filter(b=>role.match.test(b));
   return {bone, conf}; }
 function fillComp(comp,P){ if(typeof comp!=='string') return comp; return comp.replace(/\{([a-z0-9_]+)\}/gi,(m,k)=>{ const v=P[k]; return v==null?'0':String(Math.round(v*1e4)/1e4); }); }
 function molangOk(s){ s=String(s).toLowerCase().replace(/\bmath\.[a-z_0-9]+\s*\(/g,'M(').replace(/\b(q|query)\.(anim_time|life_time)\b/g,'(t)'); return /^[0-9eE.+\-*/%(),\sMa-z_]*$/.test(s)&&!/[=;\[\]{}`]/.test(s); }
-function armTemplate(id){ const tpl=TPLS.find(t=>t.id===id); if(!tpl||!EDIT) return; if(!EDIT._proc) EDIT._proc={activas:{}};
+function armTemplate(id){ const tpl=TPLS.find(t=>t.id===id); if(!tpl||!EDIT) return;
   const params={}; for(const k in (tpl.params||{})) params[k]=tpl.params[k].def;
   const mapping={}, conf={}; for(const role of tpl.roles){ const am=autoMapRole(role); mapping[role.id]= role.lado==='chain'?(am.bones||[]):(am.bone||null); conf[role.id]=am.conf; }
-  EDIT._proc.activas[id]={params,mapping,conf,written:[]}; pause(); applyTemplate(id); }
-function applyTemplate(id){ const tpl=TPLS.find(t=>t.id===id), st=EDIT._proc&&EDIT._proc.activas[id]; if(!tpl||!st) return; const doc=activeDoc();
-  for(const w of st.written){ const b=doc.bones[w.bone]; if(b&&b._molang) delete b._molang[w.ch]; } st.written=[];
+  activeDoc()._proc.activas[id]={params,mapping,conf,written:[],prev:{}}; pause(); applyTemplate(id); }
+const sinNada=doc=>!Object.values(doc.bones).some(b=>CANALES.some(ch=>b[ch]||(b._molang&&b._molang[ch]!==undefined)));   // (si ya hay algo animado, la plantilla no cambia la duración: lo cortaría)
+// deja cada canal como estaba antes de la plantilla. Si otra plantilla lo ha pisado después, es a ella a quien se le pasa lo que había
+function quitaCanales(doc,st){ for(const w of st.written){ const k=w.bone+'|'+w.ch, p=st.prev[k], b=doc.bones[w.bone]; if(!p) continue;
+    if(b&&b._molang&&b._molang[w.ch]===p.pone){ if(p.mol===undefined) delete b._molang[w.ch]; else b._molang[w.ch]=p.mol; b[w.ch]=p.kf; if(!p.habia&&!b.rotation&&!b.position&&!b.scale&&!Object.keys(b._molang).length) delete doc.bones[w.bone]; }
+    else for(const o of Object.values(doc._proc.activas)) if(o!==st&&o.prev[k]&&o.prev[k].mol===p.pone){ o.prev[k].mol=p.mol; o.prev[k].kf=p.kf; o.prev[k].habia=p.habia; }
+    delete st.prev[k]; } st.written=[]; }
+function applyTemplate(id){ const tpl=TPLS.find(t=>t.id===id), st=activeDoc()&&activeDoc()._proc.activas[id]; if(!tpl||!st) return; const doc=activeDoc();
+  quitaCanales(doc,st); const vacia=sinNada(doc);
   const periodo=st.params.periodo!=null?st.params.periodo:(tpl.lengthDef||4); const P0={speed:periodo>0?360/periodo:360}; for(const k in st.params) P0[k]=st.params[k];
   let bad=false;
   for(const role of tpl.roles){ const map=st.mapping[role.id]; const bones=role.lado==='chain'?(map||[]):(map?[map]:[]);
     bones.forEach((bn,idx)=>{ if(!bn||boneSet.indexOf(bn)<0) return; const P=Object.assign({i:idx}, P0, role.paramsRol||{});
       for(const ch of ['rotation','position','scale']){ const tc=role.channels[ch]; if(!tc) continue; const arr=tc.map(c=>fillComp(c,P));
         if(!molangOk(arr.join(','))){ bad=true; continue; }
+        const b0=doc.bones[bn], k=bn+'|'+ch; if(!st.prev[k]) st.prev[k]={ habia:!!b0, kf:b0?b0[ch]:null, mol:b0&&b0._molang?b0._molang[ch]:undefined, pone:arr }; else st.prev[k].pone=arr;
         if(!doc.bones[bn]) doc.bones[bn]={rotation:null,position:null,scale:null,_molang:{}}; if(!doc.bones[bn]._molang) doc.bones[bn]._molang={};
         doc.bones[bn]._molang[ch]=arr; doc.bones[bn][ch]=null; st.written.push({bone:bn,ch}); } }); }
-  const want=tpl.lengthDef||periodo; if(want&&!st._setLen){ doc.length=want; st._setLen=true; const el=$('animLen'); if(el) el.value=doc.length; }
+  const want=tpl.lengthDef||periodo; if(want&&!st._setLen&&vacia){ st.lenAntes=[doc.length,doc._lenT]; st.lenPone=want; doc.length=want; doc._lenT=true; st._setLen=true; const el=$('animLen'); if(el) el.value=doc.length; }
   needRecompile=true; markDirty(); renderBones(); if(bad) toast('Algunos valores no son válidos','err'); }
-function removeTemplate(id){ const st=EDIT._proc&&EDIT._proc.activas[id]; if(!st) return; const doc=activeDoc(); for(const w of st.written){ const b=doc.bones[w.bone]; if(b&&b._molang) delete b._molang[w.ch]; } delete EDIT._proc.activas[id]; needRecompile=true; markDirty(); renderBones(); }
-function bakeTemplate(id){ const st=EDIT._proc&&EDIT._proc.activas[id]; if(!st) return; const doc=activeDoc(); recompile(); if(!clip||!root){ toast('Nada que hornear','info'); return; }
-  const fps=EDIT.fps||20, L=doc.length, n=Math.round(L*fps), written=st.written.slice();
-  for(let f=0; f<=n; f++){ const t=f/fps; window.applyAnimClip(root,clip,t); const bm=root.userData.boneMap||{};
+function removeTemplate(id){ const st=activeDoc()&&activeDoc()._proc.activas[id]; if(!st) return; const doc=activeDoc(); quitaCanales(doc,st); if(st.lenAntes&&doc.length===st.lenPone){ [doc.length,doc._lenT]=st.lenAntes; $('animLen').value=doc.length; } delete activeDoc()._proc.activas[id]; needRecompile=true; markDirty(); renderBones(); }
+function bakeTemplate(id){ const st=activeDoc()&&activeDoc()._proc.activas[id]; if(!st) return; const doc=activeDoc(); recompile(); if(!clip||!root){ toast('Nada que hornear','info'); return; }
+  const fps=EDIT.fps||20, L=doc.length, n=Math.round(L*fps), written=st.written.filter(w=>{ const b=doc.bones[w.bone], p=st.prev[w.bone+'|'+w.ch]; return b&&b._molang&&p&&b._molang[w.ch]===p.pone; }); const hechos={};
+  for(let f=0; f<=n; f++){ const t=f/fps; window.resetToRest(root); window.applyAnimClip(root,clip,t,true); const bm=root.userData.boneMap||{};
     for(const w of written){ const g=bm[w.bone]; if(!g||!g.userData.rest) continue; const r=g.userData.rest; let v;
       if(w.ch==='rotation') v=[-(g.rotation.x-r.rx)/DEG, -(g.rotation.y-r.ry)/DEG, (g.rotation.z-r.rz)/DEG];
       else if(w.ch==='position') v=[-(g.position.x-r.px), (g.position.y-r.py), (g.position.z-r.pz)];
       else v=[g.scale.x,g.scale.y,g.scale.z];
-      setKf(w.bone,w.ch,t,v); } }
-  for(const w of written){ const b=doc.bones[w.bone]; if(b&&b._molang) delete b._molang[w.ch]; }
-  delete EDIT._proc.activas[id]; needRecompile=true; markDirty(); }
+      const k=w.bone+'|'+w.ch; (hechos[k]||(hechos[k]={}))[kstr(Math.min(t,L))]=v.map(R4); } }
+  for(const w of written){ const b=doc.bones[w.bone]; if(b&&b._molang){ delete b._molang[w.ch]; b[w.ch]=hechos[w.bone+'|'+w.ch]||null; } }
+  delete activeDoc()._proc.activas[id]; needRecompile=true; markDirty(); }
 // UI del panel de plantillas
 let curTpl=null;
 function openTplModal(){ if(!EDIT){ toast('Carga un modelo primero','info'); return; } curTpl=null; $('tplOv').classList.add('open'); renderTpl(); }
-function renderTpl(){ const g=$('tplGallery'); g.innerHTML=TPLS.map(t=>{ const on=EDIT._proc&&EDIT._proc.activas[t.id]; return '<div class="tpl-card'+(on?' on':'')+'" onclick="pickTpl(\''+t.id+'\')"><div class="ic">'+t.icon+'</div><div class="tn">'+esc(t.nombre)+'</div><div class="td">'+esc(t.desc)+'</div><div class="ts">'+t.slot+'</div></div>'; }).join('');
+function renderTpl(){ const g=$('tplGallery'); g.innerHTML=TPLS.map(t=>{ const on=activeDoc()&&activeDoc()._proc.activas[t.id]; return '<div class="tpl-card'+(on?' on':'')+'" onclick="pickTpl(\''+t.id+'\')"><div class="ic">'+t.icon+'</div><div class="tn">'+esc(t.nombre)+'</div><div class="td">'+esc(t.desc)+'</div><div class="ts">'+t.slot+'</div></div>'; }).join('');
   $('tplConfig').innerHTML = curTpl? tplConfigHtml(curTpl) : '<div class="muted" style="padding:10px 2px">Elige una plantilla: se aplica al instante y la ves en la preview. Para una respiración: pulsa «Respiración» y listo.</div>'; }
-function pickTpl(id){ if(!(EDIT._proc&&EDIT._proc.activas[id])) armTemplate(id); curTpl=id; renderTpl(); }
+function pickTpl(id){ if(!(activeDoc()&&activeDoc()._proc.activas[id])) armTemplate(id); curTpl=id; renderTpl(); }
 function confClass(c){ return c>=0.8?'hi':(c>=0.5?'mid':'lo'); }
-function tplConfigHtml(id){ const tpl=TPLS.find(t=>t.id===id), st=EDIT._proc.activas[id]; if(!tpl||!st) return '';
+function tplConfigHtml(id){ const tpl=TPLS.find(t=>t.id===id), st=activeDoc()._proc.activas[id]; if(!tpl||!st) return '';
   let h='<div class="row2" style="justify-content:space-between;align-items:center"><b>'+esc(tpl.nombre)+'</b><button class="btn small danger" onclick="removeTpl(\''+id+'\')">Quitar</button></div>';
   h+='<label class="pl">Enlazar huesos</label>';
   for(const role of tpl.roles){ const map=st.mapping[role.id], c=st.conf[role.id]||0;
@@ -559,8 +599,8 @@ function tplConfigHtml(id){ const tpl=TPLS.find(t=>t.id===id), st=EDIT._proc.act
   h+='<div class="row2" style="margin-top:8px;gap:6px"><button class="btn small primary" onclick="$(\'tplOv\').classList.remove(\'open\')">✔ Hecho</button><button class="btn small" onclick="bakeTpl(\''+id+'\')">⏬ Hornear a fotogramas</button></div>';
   h+='<div class="muted" style="font-size:11px;margin-top:5px">Se guarda como fórmula (suave y diminuta), editable con estos ajustes. «Hornear» la convierte en fotogramas editables uno a uno.</div>';
   return h; }
-function setRoleBone(id,roleId,bone){ EDIT._proc.activas[id].mapping[roleId]=bone||null; EDIT._proc.activas[id].conf[roleId]=bone?1:0; applyTemplate(id); renderTpl(); }
-function setTplParam(id,k,v,inp){ EDIT._proc.activas[id].params[k]=+v; if(inp){ const n=inp.parentElement.querySelector('.nv'); if(n) n.textContent=(+v); } applyTemplate(id); }
+function setRoleBone(id,roleId,bone){ activeDoc()._proc.activas[id].mapping[roleId]=bone||null; activeDoc()._proc.activas[id].conf[roleId]=bone?1:0; applyTemplate(id); renderTpl(); }
+function setTplParam(id,k,v,inp){ activeDoc()._proc.activas[id].params[k]=+v; if(inp){ const n=inp.parentElement.querySelector('.nv'); if(n) n.textContent=(+v); } applyTemplate(id); }
 function removeTpl(id){ removeTemplate(id); curTpl=null; renderTpl(); renderBonePanel(); }
 function bakeTpl(id){ bakeTemplate(id); curTpl=null; $('tplOv').classList.remove('open'); renderBones(); renderBonePanel(); renderTimeline(); toast('Horneado a fotogramas','ok'); }
 
