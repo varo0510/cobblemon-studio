@@ -22,7 +22,7 @@
   const HALO = 'varying vec2 vUv; uniform sampler2D a,b,c; void main(){ gl_FragColor=vec4(texture2D(a,vUv).rgb*.85+texture2D(b,vUv).rgb*.6+texture2D(c,vUv).rgb*.35,1.); }';
   // el fondo se calcula aquí (no en la escena): así es igual en la vista, en la foto y en cada trozo de una foto gigante
   const COMPONE = `varying vec2 vUv; uniform sampler2D img,halo,nitido,foto; uniform vec4 trozo; uniform int tipo; uniform vec3 c1,c2,ojo;
-    uniform float brillo,formaFoto,forma; uniform mat4 rayo; uniform vec2 px;
+    uniform float brillo,formaFoto,forma,marca; uniform mat4 rayo; uniform vec2 px;
     float azar(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }
     void main(){
       vec4 m=texture2D(img,vUv); vec2 u=trozo.xy+vUv*trozo.zw; vec3 f=c1; float a=1.;
@@ -36,7 +36,7 @@
       if(brillo>0.){
         vec3 n=texture2D(nitido,u).rgb, h=texture2D(halo,u).rgb; float fuera=1.-min(1.,max(n.r,max(n.g,n.b))/.55);
         h=clamp(h*smoothstep(.03,.1,max(h.r,max(h.g,h.b)))*brillo*fuera,0.,1.); c=c+h-c*h; al=max(al,1.-(1.-al)*(1.-max(h.r,max(h.g,h.b)))); }
-      gl_FragColor=vec4(clamp(c,0.,1.),clamp(al,0.,1.)); }`;
+      gl_FragColor=vec4(clamp(c,0.,1.),marca>0.&&m.a<.02?(tipo==1?253.:254.)/255.:clamp(al,0.,1.)); }`;   // marca: el GIF necesita saber qué es fondo (liso 253, degradado 254)
 
   Estudio.creaMotor = function (canvas, opc = {}) {
     const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, alpha: true, powerPreference: 'high-performance' });
@@ -60,7 +60,7 @@
     const mBorron = sh(BORRON, { img: u(null), paso: u(new THREE.Vector2()), s: u(2) });
     const mHalo = sh(HALO, { a: u(null), b: u(null), c: u(null) });
     const mCompone = sh(COMPONE, { img: u(null), halo: u(negro1), nitido: u(negro1), foto: u(negro1), trozo: u(new THREE.Vector4(0, 0, 1, 1)), tipo: u(1), c1: u(new THREE.Color()), c2: u(new THREE.Color()),
-      brillo: u(0), formaFoto: u(1), forma: u(1), rayo: u(new THREE.Matrix4()), ojo: u(V(0, 0, 0)), px: u(new THREE.Vector2(1, 1)) });
+      brillo: u(0), formaFoto: u(1), forma: u(1), marca: u(0), rayo: u(new THREE.Matrix4()), ojo: u(V(0, 0, 0)), px: u(new THREE.Vector2(1, 1)) });
     const pasada = (mat, destino) => { plano.material = mat; renderer.setRenderTarget(destino); renderer.render(capa, ojoPlano); };
 
     const rt = (w, h, o) => new THREE.WebGLRenderTarget(w, h, Object.assign({ minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter, depthBuffer: false, stencilBuffer: false }, o));
@@ -129,6 +129,7 @@
       const d = a.def, P = posturaDe(a), clips = P ? P.clips : [], gesto = d.anim && (Estudio.Skin.accion(a.skin, P, d.anim.split('.').pop()) || {}).tipo === 'add';
       let D = d.anim && a.clips[d.anim] && !gesto ? deltas(a, [[d.anim, t, !a.corre]]) : deltas(a, clips.map(n => [n, t + 1000]).concat(gesto ? [[d.anim, t]] : []));
       if (d.base && a.clips[d.base]) D = Object.assign(deltas(a, [[d.base, d.baseT || 0, true]]), D);   // la base, congelada y por debajo: se nota en lo que la otra no mueve
+      if (d.cara && a.clips[d.cara]) D = Object.assign({}, D, deltas(a, [[d.cara, (a.clips[d.cara].length || 0) * 0.5, true]]));   // la expresión manda en los huesos de la cara
       window.resetToRest(a.modelo);
       for (const bn in D) { const g = a.huesos[bn], r = g.userData.rest, x = D[bn]; g.rotation.set(r.rx + x[0], r.ry + x[1], r.rz + x[2]); g.position.set(r.px + x[3], r.py + x[4], r.pz + x[5]); g.scale.set(x[6], x[7], x[8]); }
       for (const bn in d.pose || {}) { const g = a.huesos[bn], p = d.pose[bn]; if (g) { g.rotation.x += p[0] * DEG; g.rotation.y += p[1] * DEG; g.rotation.z += p[2] * DEG; } }
@@ -169,11 +170,11 @@
       const dir = v => V(0, v[1], 0).addScaledVector(der, v[0]).addScaledVector(fondo, v[2]).normalize();
       const L = [[sol, S], [relleno, F], [contra, C]].map(([l, d]) => { const n = dir(d.dir); l.target.position.copy(centro); l.target.updateMatrixWorld(); l.position.copy(centro).addScaledVector(n, R * 8); return { l, n, c: tinte(d.color), i: +d.i }; });
       const hA = tinte(H.arriba), hB = tinte(H.abajo);
-      // la exposición: la cara de los cubos (son casi todas rectas) que MÁS luz recibe queda en el tope; lo que pase, lo recoge `hombro`
-      let tope = 1e-4; const g0 = ((e0 => (e0 && e0.giro) || 0)(estado && estado.actores.find(d => d.id === estado.elegido) || (estado && estado.actores[0]))) * DEG, cg = Math.cos(g0), sg = Math.sin(g0);
-      for (const n of [V(0, 1, 0), V(0, -1, 0), V(cg, 0, -sg), V(-cg, 0, sg), V(sg, 0, cg), V(-sg, 0, -cg)]) for (const ch of ['r', 'g', 'b']) {
-        let v = H.i * (hB[ch] + (hA[ch] - hB[ch]) * (0.5 * n.y + 0.5)); for (const x of L) v += x.i * x.c[ch] * Math.max(0, n.dot(x.n)); tope = Math.max(tope, v); }
-      const k = 1.12 / tope * (e.expo != null ? e.expo : 1);
+      // la exposición: lo que recibe la cara mejor orientada, mirando en todas las direcciones. Como las luces van con la cámara,
+      // no cambia al girar (ni la vista ni un GIF de una vuelta parpadean); lo que se pase del tope lo recoge `hombro`
+      let tope = 1e-4; for (let n = 0; n < 220; n++) { const y = 1 - 2 * (n + 0.5) / 220, r = Math.sqrt(1 - y * y), f = n * 2.399963 + giro, v = V(Math.cos(f) * r, y, Math.sin(f) * r), w = 0.5 * y + 0.5;
+        for (const ch of ['r', 'g', 'b']) { let q = H.i * (hB[ch] + (hA[ch] - hB[ch]) * w); for (const x of L) q += x.i * x.c[ch] * Math.max(0, v.dot(x.n)); tope = Math.max(tope, q); } }
+      const k = 1.3 / tope * (e.expo != null ? e.expo : 1);
       cielo.color.copy(hA); cielo.groundColor.copy(hB); cielo.intensity = H.i * k; cielo.position.set(0, 1, 0);
       for (const x of L) { x.l.color.copy(x.c); x.l.intensity = x.i * k; }   // (siempre encendidas, aunque valgan 0: apagarlas recompila los materiales)
       const som = e.sombra != null ? e.sombra : E.sombra; suelo.visible = som > 0 && S.i > 0; suelo.material.opacity = som; suelo.scale.setScalar(R * 40); suelo.position.y = piso - 0.01;
@@ -190,7 +191,9 @@
 
     // ---------------------------------------------------------------- cámara
     const ochoDe = b => { const v = []; for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) v.push(V(x, y, z)); return v; };
-    const esquinas = solo => { const ps = []; for (const a of actores.values()) { if (solo && a !== solo) continue; for (const m of a.mallas) { const v = ochoDe(m.geometry.boundingBox).map(p => p.applyMatrix4(m.matrixWorld)); if (v[0].distanceToSquared(v[7]) > 1e-6) ps.push(...v); } } return ps; };   // (lo que la animación esconde con escala 0 no cuenta)
+    const cabezaDe = a => Object.keys(a.huesos).find(n => n === 'head') || Object.keys(a.huesos).find(n => /^head(_ai)?\d*$/.test(n));
+    const bajo = (m, g) => { for (let o = m; o; o = o.parent) if (o === g) return true; return false; };
+    const esquinas = (solo, hueso) => { const ps = []; for (const a of actores.values()) { if (solo && a !== solo) continue; for (const m of a.mallas) { if (hueso && !bajo(m, a.huesos[hueso])) continue; const v = ochoDe(m.geometry.boundingBox).map(p => p.applyMatrix4(m.matrixWorld)); if (v[0].distanceToSquared(v[7]) > 1e-6) ps.push(...v); } } return ps; };   // (lo que la animación esconde con escala 0 no cuenta)
     const caja = () => { const b = new THREE.Box3().setFromPoints(esquinas()); return b.isEmpty() ? new THREE.Box3(V(-8, 0, -8), V(8, 16, 8)) : b; };
     const mide = () => { const b = caja(); R = Math.max(1e-3, b.getSize(V()).length() / 2); b.getCenter(centro); piso = Math.min(0, b.min.y); };   // (quien baja del suelo, como Gyarados, lo lleva consigo: la sombra cae a sus pies)
     const ejes = (giro, elev) => { const az = giro * DEG, el = elev * DEG, atras = V(Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)), ad = atras.clone().negate(), der = V().crossVectors(ad, V(0, 1, 0)).normalize(); return { atras, der, arr: V().crossVectors(der, ad).normalize() }; };
@@ -201,8 +204,9 @@
       camara.updateProjectionMatrix(); camara.updateMatrixWorld();
     }
     // todo el modelo, proyectado, cabe en la fracción `frac` del cuadro, y la silueta queda centrada
-    function calculaEncuadre({ giro = -32, elev = 6, frac = 0.8, fov = 32, forma, actor, puntos } = {}) {
-      const ps = puntos || esquinas(actor), { atras, der, arr } = ejes(giro, elev), tan = Math.tan(fov * DEG / 2), ty = tan * frac, tx = tan * (forma || camara.aspect) * (frac > 1 ? frac : Math.min(0.92, frac * 1.1));
+    function calculaEncuadre({ giro = -32, elev = 6, frac = 0.8, fov = 32, forma, actor, cabeza } = {}) {
+      const c0 = cabeza && (actor || actores.get(estado && estado.elegido) || actores.values().next().value), h0 = c0 && cabezaDe(c0);
+      const ps = h0 ? esquinas(c0, h0) : esquinas(actor), { atras, der, arr } = ejes(giro, elev), tan = Math.tan(fov * DEG / 2), ty = tan * frac, tx = tan * (forma || camara.aspect) * (frac > 1 ? frac : Math.min(0.92, frac * 1.1));
       const q = (ps.length ? ps : ochoDe(caja())).map(p => [p.dot(der), p.dot(arr), p.dot(atras)]);
       const med = k => { let a = 1e9, b = -1e9; for (const p of q) { a = Math.min(a, p[k]); b = Math.max(b, p[k]); } return (a + b) / 2; }, c = [med(0), med(1), med(2)]; let d = 0;
       for (let it = 0; it < 12; it++) {
@@ -211,6 +215,12 @@
         c[0] += (x0 + x1) / 2 * d; c[1] += (y0 + y1) / 2 * d; if (Math.abs(x0 + x1) + Math.abs(y0 + y1) < 1e-4) break;
       }
       const o = V(0, 0, 0).addScaledVector(der, c[0]).addScaledVector(arr, c[1]).addScaledVector(atras, c[2]); return { giro, elev, dist: Math.max(1e-3, d), centro: o.toArray(), fov };
+    }
+    // para dar la vuelta: gire como gire, cabe, y el eje queda quieto
+    function encuadreVuelta({ giro = -32, elev = 8, frac = 0.84, fov = 32, forma } = {}) {
+      const b = caja(), c = b.getCenter(V()), tan = Math.tan(fov * DEG / 2), ps = esquinas().map(p => p.sub(c)); let d = 1e-3;
+      for (let g = 0; g < 360; g += 15) { const { atras, der, arr } = ejes(g, elev); for (const p of ps) d = Math.max(d, Math.abs(p.dot(der)) / (tan * (forma || 1) * Math.min(0.94, frac * 1.1)) + p.dot(atras), Math.abs(p.dot(arr)) / (tan * frac) + p.dot(atras)); }
+      return { giro, elev, dist: d, centro: c.toArray(), fov };
     }
 
     // ---------------------------------------------------------------- pintar
@@ -235,9 +245,9 @@
       const otro = 1 - J.cual, U = mSuma.uniforms; U.antes.value = J.s[J.cual].texture; U.nueva.value = J.p.texture; U.k.value = 1 / (J.n + 1); pasada(mSuma, J.s[otro]); J.cual = otro; J.n++;
     }
     const fondo = { tipo: 1, c1: '#2b2f3a', c2: '#101218', foto: null, url: null, forma: 1 };
-    function compone(J, T, brillo, destino, transparente) {
+    function compone(J, T, brillo, destino, transparente, opaco, marca) {
       const U = mCompone.uniforms; camara.aspect = T.W / T.H; camara.updateProjectionMatrix();
-      U.img.value = J.s[J.cual].texture; U.trozo.value.set(T.x / T.W, 1 - (T.y + J.h) / T.H, J.w / T.W, J.h / T.H); U.tipo.value = transparente ? 0 : fondo.tipo; U.c1.value.set(fondo.c1); U.c2.value.set(fondo.c2);
+      U.img.value = J.s[J.cual].texture; U.trozo.value.set(T.x / T.W, 1 - (T.y + J.h) / T.H, J.w / T.W, J.h / T.H); U.tipo.value = transparente ? 0 : opaco && !fondo.tipo ? 1 : fondo.tipo; U.marca.value = marca ? 1 : 0; U.c1.value.set(fondo.tipo ? fondo.c1 : colorAuto()); U.c2.value.set(fondo.c2);
       U.foto.value = fondo.foto || negro1; U.formaFoto.value = fondo.forma; U.forma.value = T.W / T.H; U.px.value.set(1 / T.W, 1 / T.H); U.rayo.value.multiplyMatrices(camara.matrixWorld, camara.projectionMatrixInverse); U.ojo.value.copy(camara.position);
       U.brillo.value = brillo ? nivelHalo() : 0; U.halo.value = brillo ? halos.s.texture : negro1; U.nitido.value = brillo ? halos.n.texture : negro1; pasada(mCompone, destino); renderer.setRenderTarget(null);
     }
@@ -265,12 +275,12 @@
 
     // ---------------------------------------------------------------- la foto
     const leeRT = (d, w, h) => { const b = new Uint8Array(w * h * 4); renderer.readRenderTargetPixels(d, 0, 0, w, h, b); return b; };
-    function copia(b, w, h, im, X, Y) {   // del revés (WebGL empieza por abajo) y con el color sin multiplicar por el alfa
+    function copia(b, w, h, im, X, Y, tal) {   // del revés (WebGL empieza por abajo) y con el color sin multiplicar por el alfa
       const W = im.width, o = im.data;
-      for (let y = 0; y < h; y++) { const s = (h - 1 - y) * w * 4, d = ((Y + y) * W + X) * 4; o.set(b.subarray(s, s + w * 4), d);
+      for (let y = 0; y < h; y++) { const s = (h - 1 - y) * w * 4, d = ((Y + y) * W + X) * 4; o.set(b.subarray(s, s + w * 4), d); if (tal) continue;
         for (let i = d; i < d + w * 4; i += 4) { const a = o[i + 3]; if (a && a < 255) { o[i] = o[i] * 255 / a; o[i + 1] = o[i + 1] * 255 / a; o[i + 2] = o[i + 2] * 255 / a; } } }
     }
-    async function foto({ ancho, alto, muestras = MAX_MUESTRAS, transparente = false, señal, progreso, sinPausas }) {
+    async function foto({ ancho, alto, muestras = MAX_MUESTRAS, transparente = false, opaco, marca, señal, progreso, sinPausas }) {
       const im = new ImageData(ancho, alto), xs = [], lado = Math.min(TROZO, renderer.capabilities.maxTextureSize);
       for (let y = 0; y < alto; y += lado) for (let x = 0; x < ancho; x += lado) xs.push([x, y, Math.min(lado, ancho - x), Math.min(lado, alto - y)]);
       camara.aspect = ancho / alto; luz(); aplicaCamara(estado.camara); const br = pintaHalo(ancho / alto); let J = null, fin = null, hecho = 0, t = performance.now();
@@ -282,7 +292,7 @@
             if (señal && señal.cancelada) throw new Error('cancelado'); muestra(J, muestras === 1 ? 0 : k, T); hecho++;
             if (!sinPausas && performance.now() - t > 40) { if (progreso) progreso(hecho / (xs.length * muestras)); await respira(); t = performance.now(); }
           }
-          compone(J, T, br, fin, transparente); copia(leeRT(fin, w, h), w, h, im, x, y);
+          compone(J, T, br, fin, transparente, opaco, marca); copia(leeRT(fin, w, h), w, h, im, x, y, marca);
         }
       } finally { suelta(); renderer.setRenderTarget(null); if (vivo) camara.aspect = vivo.w / vivo.h; }
       return im;
@@ -306,14 +316,15 @@
       for (const [id, a] of nuevos) { actores.set(id, a); escena.add(a.grupo); }
       for (const d of e.actores) {
         const a = actores.get(d.id), x = a.def; a.def = d; a.corre = corre && !!d.animado;
-        a.rehaz = !x || x.anim !== d.anim || x.postura !== d.postura || x.x !== d.x || x.z !== d.z || x.particulas !== d.particulas;
+        a.rehaz = !x || x.anim !== d.anim || x.cara !== d.cara || x.postura !== d.postura || x.x !== d.x || x.z !== d.z || x.particulas !== d.particulas;
         if (!x || !a.corre || x.t !== d.t || x.anim !== d.anim) a.t = d.t != null ? d.t : 0; lleva(a, a.t);
       }
       estado = e; mide(); const f = e.fondo || {};
       if (img || (!f.url && fondo.foto)) { if (fondo.foto) fondo.foto.dispose(); fondo.foto = null; fondo.url = null; }
       if (img) { img.minFilter = img.magFilter = THREE.LinearFilter; img.generateMipmaps = false; if (f.tipo === 'pano' && gl2) img.wrapS = THREE.RepeatWrapping; fondo.foto = img; fondo.forma = img.image.width / img.image.height; fondo.url = f.url; }
       fondo.tipo = TIPOS[f.tipo] != null ? TIPOS[f.tipo] : 1; fondo.c1 = f.tipo === 'auto' || !f.color ? colorAuto() : f.color; fondo.c2 = f.color2 || '#101218';
-      if (!e.camara) { if (tamaño()) camara.aspect = vivo.w / vivo.h; e.camara = calculaEncuadre(); } ensucia();
+      // sin cámara, o con una que pide reencuadre (cambió la pose o la forma y el usuario no la ha movido): se calcula
+      const c = e.camara; if (!c || c.pide) { if (tamaño()) camara.aspect = vivo.w / vivo.h; e.camara = Object.assign({ auto: true }, calculaEncuadre(c ? { giro: c.giro, elev: c.elev, fov: c.fov, frac: c.frac, cabeza: c.cabeza } : {}), c ? { frac: c.frac, cabeza: c.cabeza } : {}); } ensucia();
     }
     async function pon(e) {   // gana la última petición; si la carga falla, la escena se queda como estaba
       const yo = ++turno; let c; try { c = await prepara(e); } catch (x) { if (yo !== turno) return; throw x; }
@@ -351,6 +362,18 @@
       tiempo: id => { const a = actores.get(id); return a ? a.t : 0; }, duracion: (id, clip) => { const a = actores.get(id), c = a && a.clips[clip]; return c ? c.length || 0 : 0; },
       encuadra(o = {}) { const c = calculaEncuadre(Object.assign({}, o, { actor: o.id != null ? actores.get(o.id) : undefined })); M.ponCamara(Object.assign({}, estado.camara, c)); return estado.camara; },
       ponCamara(c) { estado.camara = c; aplicaCamara(c); ensucia(); },
+      cabeza: id => { const a = actores.get(id); return a ? cabezaDe(a) || null : null; }, encuadreVuelta,
+      mueve(id, d) { const a = actores.get(id); if (!a) return; Object.assign(a.def, d); a.grupo.position.set(a.def.x || 0, a.def.y || 0, a.def.z || 0); a.grupo.updateMatrixWorld(true); ensucia(); },   // en vivo, mientras se arrastra
+      // fotograma a fotograma, a su ritmo exacto (no al de la pantalla). La vuelta gira la cámara CON sus luces: es como girar al Pokémon
+      graba: (o, cada) => enCola(async () => {
+        const ts = [...actores.values()].map(a => [a, a.t]), cam = estado.camara, N = Math.max(1, Math.round(o.segundos * o.fps));
+        try { for (let i = 0; i < N; i++) {
+          if (o.señal && o.señal.cancelada) throw new Error('cancelado');
+          for (const [a, t] of ts) { a.corre = !!a.def.animado; lleva(a, a.corre ? t + i / o.fps : t); }
+          estado.camara = Object.assign({}, cam, { giro: cam.giro + (o.vuelta ? 360 * i / N : o.vaiven ? o.vaiven * Math.sin(2 * Math.PI * i / N) : 0) });
+          await cada(await foto(Object.assign({}, o, { progreso: null, sinPausas: true })), i, N); if (o.progreso) o.progreso((i + 1) / N); await respira(); } }
+        finally { estado.camara = cam; aplicaCamara(cam); for (const [a, t] of ts) lleva(a, t); }
+      }),
       toca(x, y) {
         const ms = []; for (const a of actores.values()) ms.push(...a.mallas); const h = apunta(x, y).intersectObjects(ms, false).find(opaco); if (!h) return null;
         let o = h.object; while (o && !(o.userData.rest && o.name)) o = o.parent; let g = h.object; while (g.parent && g.parent !== escena) g = g.parent;

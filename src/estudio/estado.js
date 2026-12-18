@@ -1,14 +1,14 @@
 // ============================================================================
 // ESTADO — la escena es un objeto que se puede guardar; todo cambio pasa por el historial, y de ahí sale el deshacer.
 // {v:1, actores:[{id, fuente, shiny, x, y, z, giro, escala, postura, anim, t, animado, base, baseT, pose}], elegido,
-//  luz:{estilo, …}, fondo:{tipo, color, color2, url}, camara:{giro, elev, dist, centro, fov, forma}, texto, logo}
+//  luz:{estilo, …}, fondo:{tipo, color, color2, url}, camara:{giro, elev, dist, centro, fov, auto}, forma, texto:{titulo, sub, x, y, tam, color, letra}, logo:{url, x, y, tam, op}}
 // ============================================================================
 'use strict';
 (function () {
   const Estudio = window.Estudio = window.Estudio || {};
   const copia = x => JSON.parse(JSON.stringify(x));
   Estudio.copia = copia;
-  Estudio.estadoVacio = () => ({ v: 1, actores: [], elegido: null, luz: { estilo: 'estudio' }, fondo: { tipo: 'auto' }, camara: null, texto: { titulo: '', sub: '' }, logo: null });
+  Estudio.estadoVacio = () => ({ v: 1, actores: [], elegido: null, luz: { estilo: 'estudio' }, fondo: { tipo: 'auto' }, camara: null, forma: null, texto: { titulo: '', sub: '', x: 0.5, y: 0.87, tam: 1, color: '#ffffff', letra: 'din' }, logo: null });
 
   // `junta`: los cambios seguidos con la misma clave (arrastrar un deslizador, girar la cámara) son un solo paso
   Estudio.creaHistorial = function (inicial, tope = 300) {
