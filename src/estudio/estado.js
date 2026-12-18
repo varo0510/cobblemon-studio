@@ -23,6 +23,8 @@
         if (!(junta && junta === clave && atras.length)) { atras.push({ estado: actual, etiqueta }); if (atras.length > tope) atras.shift(); }
         clave = junta || null; actual = nuevo; delante.length = 0; avisa('cambia'); return true;
       },
+      // otra escena: empieza sin nada que deshacer
+      carga(e) { atras.length = delante.length = 0; clave = null; actual = copia(e); avisa('carga'); },
       suelta() { clave = null; },   // acabó el arrastre: el siguiente ya es otro paso
       // lo que no es una decisión del usuario (la cámara que calcula el encuadre) se apunta sin crear un paso
       anota(fn) { fn(actual); },

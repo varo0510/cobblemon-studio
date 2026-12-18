@@ -15,24 +15,25 @@
     d = { x, y, w, h, c: Estudio.copia(c), movido: false, que: 'gira' };
     if (ev.button === 1 || ev.button === 2 || ev.shiftKey) d.que = 'desplaza';
     else { const r = rotuloEn(x, y, w, h); if (r) { const o = H.estado[r]; Object.assign(d, { que: r, ox: o.x, oy: o.y }); }
-      else { const t = M.toca(x, y); if (t) { const a = H.estado.actores.find(q => q.id === t.actor); Object.assign(d, { que: 'pokemon', id: t.actor, ax: a.x, az: a.z, u: 2 * Math.tan(c.fov * DEG / 2) * M.camara.position.distanceTo(t.punto) / h }); } } }
+      else { const t = M.toca(x, y), mano = t && ui.manos.agarra(t); if (mano) Object.assign(d, { que: 'parte', mano }); else if (t) { const a = H.estado.actores.find(q => q.id === t.actor); Object.assign(d, { que: 'pokemon', id: t.actor, ax: a.x, az: a.z, u: 2 * Math.tan(c.fov * DEG / 2) * M.camara.position.distanceTo(t.punto) / h }); } } }
   });
   L.addEventListener('pointermove', ev => {
     const [x, y, w, h] = pos(ev);
-    if (!d) { L.style.cursor = !H.estado.actores.length ? '' : rotuloEn(x, y, w, h) ? 'move' : M.toca(x, y) ? 'move' : 'grab'; return; }
+    if (!d) { const r = rotuloEn(x, y, w, h), t = r ? null : M.toca(x, y), gira = !r && ui.manos.sobre(t); L.style.cursor = !H.estado.actores.length ? '' : r || (t && !gira) ? 'move' : 'grab'; return; }
     const dx = x - d.x, dy = y - d.y; if (!d.movido && Math.hypot(dx, dy) < 4) return; d.movido = true; L.style.cursor = 'grabbing'; const c = d.c, g = c.giro * DEG;
     if (d.que === 'gira') { d.n = Object.assign({}, c, { giro: c.giro + dx * 0.35, elev: lim(c.elev + dy * 0.3, -40, 89) }); M.ponCamara(Estudio.copia(d.n)); }
     else if (d.que === 'desplaza') { const u = 2 * Math.tan(c.fov * DEG / 2) * c.dist / h, E = c.elev * DEG, der = [-Math.cos(g), 0, -Math.sin(g)], arr = [-Math.sin(g) * Math.sin(E), Math.cos(E), Math.cos(g) * Math.sin(E)]; d.n = Object.assign({}, c, { centro: c.centro.map((v, i) => v - der[i] * dx * u + arr[i] * dy * u) }); M.ponCamara(Estudio.copia(d.n)); }
+    else if (d.que === 'parte') d.mano.mueve(dx, dy);
     else if (d.que === 'pokemon') { const f = dy * d.u * 2; d.n = { x: +(d.ax - Math.cos(g) * dx * d.u + Math.sin(g) * f).toFixed(2), z: +(d.az - Math.sin(g) * dx * d.u - Math.cos(g) * f).toFixed(2) }; M.mueve(d.id, d.n); }   // (arrastrar hacia abajo lo trae hacia la cámara)
     else { const k = d.que; H.cambia(e => { e[k].x = lim(d.ox + dx / w, 0, 1); e[k].y = lim(d.oy + dy / h, 0, 1); }, 'mover ' + (k === 'logo' ? 'el logo' : 'el texto'), { junta: 'mueve-' + k }); }
   });
   const acaba = () => {
     const q = d; d = null; if (!q) return; H.suelta();
     if (!q.movido) { if (q.que === 'pokemon' && H.estado.elegido !== q.id) { H.anota(e => { e.elegido = q.id; }); ui.refresca(); } return; }
-    if (q.que === 'gira') ponCam(q.n, 'girar la cámara'); else if (q.que === 'desplaza') ponCam(q.n, 'desplazar la cámara');
+    if (q.que === 'parte') q.mano.acaba(); else if (q.que === 'gira') ponCam(q.n, 'girar la cámara'); else if (q.que === 'desplaza') ponCam(q.n, 'desplazar la cámara');
     else if (q.que === 'pokemon') H.cambia(e => { Object.assign(e.actores.find(a => a.id === q.id), q.n); e.elegido = q.id; }, 'mover un Pokémon');
   };
-  L.addEventListener('pointerup', acaba); L.addEventListener('pointercancel', acaba); L.addEventListener('contextmenu', e => e.preventDefault());
+  L.addEventListener('pointerup', acaba); L.addEventListener('pointercancel', acaba); L.addEventListener('pointerleave', () => { if (!d) ui.manos.fuera(); }); L.addEventListener('contextmenu', e => e.preventDefault());
   L.addEventListener('wheel', ev => { ev.preventDefault(); const c = H.estado.camara; if (!c || H.cerrado) return; ponCam(Object.assign({}, c, { dist: c.dist * Math.exp(lim(ev.deltaY, -400, 400) * 0.001) }), 'acercar', 'rueda'); }, { passive: false });
   L.addEventListener('dblclick', ev => { if (H.cerrado) return; const [x, y] = pos(ev), t = M.toca(x, y); ui.encuadra(t ? t.actor : null); });
   const escribiendo = () => { const a = document.activeElement; return a && (a.tagName === 'SELECT' || a.tagName === 'INPUT' && !/^(range|checkbox|color)$/.test(a.type)); };

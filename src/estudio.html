@@ -35,7 +35,7 @@
     <button class="icono" id="deshacer" disabled aria-label="Deshacer"><svg viewBox="0 0 22 22"><use href="#i-deshacer"/></svg></button>
     <button class="icono" id="rehacer" disabled aria-label="Rehacer"><svg viewBox="0 0 22 22"><use href="#i-rehacer"/></svg></button>
   </div>
-  <h1 id="nombre"></h1>
+  <h1><button id="nombre" title="Mis escenas" aria-expanded="false"></button></h1>
   <div class="grupo fin">
     <button class="llano" id="taller" title="Crear Pokémon, editores, apariciones, recetas…">Taller</button>
     <button class="principal" id="guardar" disabled>Guardar</button>
@@ -46,10 +46,13 @@
   <main id="escenario">
     <canvas id="lienzo" tabindex="0" aria-label="La foto. Flechas para girar la cámara, más y menos para acercar, F para encuadrar, espacio para parar o animar"></canvas>
     <canvas id="rotulo" aria-hidden="true"></canvas>
+    <div id="luces" hidden></div>
+    <div id="pieza" class="rotulin" hidden></div>
     <button id="reproduce" class="flota" aria-label="Parar o animar"></button>
     <div id="espera" hidden><i></i><span></span></div>
   </main>
   <aside id="ajustes" class="lado" aria-label="Ajustar" hidden></aside>
+  <aside id="escenas" class="lado" aria-label="Mis escenas" hidden></aside>
   <aside id="salida" class="lado" aria-label="Guardar" hidden></aside>
 </div>
 
@@ -80,8 +83,10 @@
 <script src="/estudio/rotulo.js"></script>
 <script src="/estudio/interfaz.js"></script>
 <script src="/estudio/apartados.js"></script>
+<script src="/estudio/manos.js"></script>
 <script src="/estudio/raton.js"></script>
 <script src="/estudio/guardar.js"></script>
+<script src="/estudio/escenas.js"></script>
 <script>Estudio.ui.arranca();</script>
 </body>
 </html>

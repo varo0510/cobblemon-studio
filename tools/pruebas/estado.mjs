@@ -33,7 +33,7 @@ await prueba('/estudio.html', async p => {
   const c = await p.ev(`const a=Estudio.ui.historial.estado.actores;return [a.length,Math.abs(a[0].x-a[1].x)>=12,document.querySelectorAll('.enescena li').length]`); ok('añadir otro lo pone al lado, sin meterlo dentro', c[0] === 2 && c[1] && c[2] === 2, c);
   await p.clic('.enescena li:last-child [data-hace=duplica]'); await p.hasta(`document.querySelectorAll('.enescena li').length===3`, 'duplicar'); ok('duplicar', true);
   await p.clic('.enescena li:last-child [data-hace=quita]'); await p.hasta(`document.querySelectorAll('.enescena li').length===2`, 'quitar'); ok('quitar', true);
-  ok('con cambios hechos, avisa al cerrar', await p.ev(`return csFrameDirty()`));
+  ok('un cambio recién hecho avisaría al cerrar', await p.ev(`Estudio.ui.historial.cambia(e=>{e.luz={estilo:'noche'}},'x');return csFrameDirty()`));
 
   const d = await p.ev(`const t=new DataTransfer(),geo=${JSON.stringify(JSON.stringify(modelo('#fff').geo))},k=document.createElement('canvas');k.width=k.height=16;k.getContext('2d').fillRect(0,0,16,16);const png=await new Promise(r=>k.toBlob(r));
     t.items.add(new File([geo],'mi dragon.geo.json'));t.items.add(new File([png],'mi dragon.png',{type:'image/png'}));t.items.add(new File(['{"animations":{"animation.d.ground_idle":{"loop":true,"bones":{}}}}'],'mi dragon.animation.json'));
