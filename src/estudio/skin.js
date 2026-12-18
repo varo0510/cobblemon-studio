@@ -6,7 +6,7 @@
 (function () {
   const Estudio = window.Estudio = window.Estudio || {};
   // órdenes nativas (Tauri); en un iframe puede estar solo en la ventana de fuera
-  Estudio.invoca = Estudio.invoca || (async (orden, args) => { let T = window.__TAURI__; try { T = T || (window.parent && window.parent.__TAURI__); } catch (e) {} const f = T && ((T.core && T.core.invoke) || T.invoke); if (!f) throw new Error('sin la app'); return f(orden, args || {}); });
+  Estudio.invoca = Estudio.invoca || (async (orden, args) => { let T = window.__TAURI__; try { T = T || (window.parent && window.parent.__TAURI__); } catch (e) {} const f = T && ((T.core && T.core.invoke) || T.invoke); if (!f) throw new Error('sin la app'); try { return await f(orden, args || {}); } catch (e) { throw e instanceof Error ? e : new Error(String(e)); } });   // (Tauri rechaza con un texto, no con un Error)
   const S = Estudio.Skin = {};
   // ---------------------------------------------------------------- FUENTES (de dónde se leen los ficheros del pack)
   // rutas relativas a assets/<ns>/ (p. ej. 'bedrock/pokemon/resolvers/0937_ceruledge/10_x.json')
