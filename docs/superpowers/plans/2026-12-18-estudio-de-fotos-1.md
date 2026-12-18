@@ -43,7 +43,7 @@ serializable con historial, y la interfaz encima. `photo.html` queda solo para l
 
 ---
 
-### Tarea 1: la app abre en el estudio y el resto es Taller
+### Task 1: la app abre en el estudio y el resto es Taller
 **Files:** Create `src/estudio.html`, `src/estudio/estudio.css`, `tools/pruebas/arnes.mjs`, `tools/pruebas/casa.mjs`. Modify `src/index.html`, `package.json`.
 
 **Interfaces — Produces:**
@@ -55,7 +55,7 @@ serializable con historial, y la interfaz encima. `photo.html` queda solo para l
 - [ ] Implementar. En `modo-estudio` se ocultan cabecera, pestañas y menú lateral, y `#updBanner` va arriba y centrado. «Modo foto» del menú lateral llama a `irEstudio()`.
 - [ ] Ejecutar → PASA. Commit.
 
-### Tarea 2: lector de skins y partículas sin globales
+### Task 2: lector de skins y partículas sin globales
 **Files:** Create `src/estudio/skin.js`, `src/estudio/particulas.js`, `src/estudio/gif.js`, `tools/pruebas/consola.mjs`. Modify `src/foto-pro.js`, `src/photo.html`, `src-tauri/src/lib.rs`.
 
 **Interfaces — Produces:**
@@ -70,7 +70,7 @@ serializable con historial, y la interfaz encima. `photo.html` queda solo para l
 - [ ] Prueba `deModelo` con: sin animación, sin textura, textura rota. No lanza; `skin.avisos` trae `sin-animacion`, `sin-textura`.
 - [ ] Mover el código; `foto-pro.js` pasa a usar los tres módulos. Ejecutar todo → PASA. Commit.
 
-### Tarea 3: el motor
+### Task 3: el motor
 **Files:** Create `src/estudio/motor.js`, `tools/pruebas/motor.mjs`.
 
 **Interfaces — Consumes:** Tarea 2. **Produces:** `Estudio.creaMotor(canvas)` →
@@ -91,7 +91,7 @@ Pintado: materiales como en Pro (solo cara delantera, recorte de alfa 0,5, emisi
   - cargar y quitar 10 modelos deja `renderer.info.memory` como al principio.
 - [ ] Ejecutar → FALLA. Implementar. Ejecutar → PASA. Commit.
 
-### Tarea 4: estado, historial y elegir Pokémon
+### Task 4: estado, historial y elegir Pokémon
 **Files:** Create `src/estudio/estado.js`, `src/estudio/ajustes.js`, `src/estudio/interfaz.js`, `tools/pruebas/estado.mjs`. Modify `src/estudio.html`, `src/estudio/estudio.css`.
 
 **Interfaces — Produces:**
@@ -103,7 +103,7 @@ Pintado: materiales como en Pro (solo cara delantera, recorte de alfa 0,5, emisi
 - [ ] Implementar. Primera vez: un Pokémon de muestra ya en escena y el buscador abierto. En «Pokémon» se elige de Cobblemon, de una carpeta o pack (sin abrirlo como proyecto) o arrastrando; varios a la vez; shiny; quitar y duplicar.
 - [ ] Ejecutar → PASA. Commit. **Parada: enseñar al user capturas de la pantalla y ajustar el aspecto antes de seguir.**
 
-### Tarea 5: Pose, Luz y Fondo con miniaturas
+### Task 5: Pose, Luz y Fondo con miniaturas
 **Files:** Modify `src/estudio/ajustes.js`, `src/estudio/interfaz.js`, `src/estudio/estudio.css`. Create `tools/pruebas/apartados.mjs`.
 
 **Interfaces — Consumes:** `motor.miniatura`, `historial.cambia`. **Produces:** `Estudio.LUCES`, `Estudio.FONDOS` (`{id, nombre, ajustes}`), `Estudio.poses(skin)` → `[{id, nombre, anim, t}]`.
@@ -112,14 +112,14 @@ Pintado: materiales como en Pro (solo cara delantera, recorte de alfa 0,5, emisi
 - [ ] Implementar. Luces: las ocho de hoy rehechas para el motor, sin quemar blancos (la prueba de la Tarea 3, para todas). Fondos: liso acorde a la skin por defecto (`fondoAuto`), lisos, degradado, foco, imagen propia, 360, sin fondo, y «Mis fondos» (la base `bg` de hoy). En «Ajustar» de Pose: animación, fotograma, reproducir, animación base y su fotograma, y la pose por huesos que hay hoy.
 - [ ] Ejecutar → PASA. Commit.
 
-### Tarea 6: Cámara, Texto y mover Pokémon
+### Task 6: Cámara, Texto y mover Pokémon
 **Files:** Modify `src/estudio/interfaz.js`, `src/estudio/ajustes.js`, `src/estudio/motor.js`. Create `tools/pruebas/camara.mjs`.
 
 - [ ] Pruebas: arrastrar sobre el vacío gira la cámara y sobre un Pokémon lo mueve por el suelo; rueda acerca; doble clic encuadra; `Supr` quita, `Ctrl+Z`/`Ctrl+Y` deshacen; cada forma (libre, 1:1, 4:5, 16:9, 9:16) enseña su recorte; el texto y el logo arrastrados salen en la misma posición relativa en la foto (±1 %).
 - [ ] Implementar. Seis vistas con miniatura, cerca/lejos, profundidad, plana. Girar, tamaño y altura del Pokémon en «Ajustar».
 - [ ] Ejecutar → PASA. Commit.
 
-### Tarea 7: Guardar
+### Task 7: Guardar
 **Files:** Create `src/estudio/guardar.js`, `tools/pruebas/guardar.mjs`. Modify `src/estudio/interfaz.js`.
 
 **Interfaces — Consumes:** `motor.captura`, `Estudio.Gif`, órdenes nativas `save_export`, `save_files`, `pick_folder`. **Produces:** `Estudio.TAMAÑOS`:
@@ -136,7 +136,7 @@ Pintado: materiales como en Pro (solo cara delantera, recorte de alfa 0,5, emisi
 - [ ] Implementar foto, GIF (vuelta, vaivén o animación), vídeo WebM, galería de ángulos y «Sesión completa» (`FP.tomasPorDefecto` con el motor nuevo). Un aviso con «Abrir carpeta» al terminar.
 - [ ] Ejecutar → PASA. Commit.
 
-### Tarea 8: acabado y app real
+### Task 8: acabado y app real
 **Files:** Modify `src/index.html` (guía), `README.md`, `src/estudio/*`. Create `tools/pruebas/app.mjs`.
 
 - [ ] Repasar la lista «Todo lo que hace el modo foto se conserva» del diseño, una a una, en el estudio.
