@@ -108,7 +108,7 @@
           const L = Array.isArray(v) ? v : (v.offset || [0, 0, 0]), q = b.pivot || [0, 0, 0], G = (!Array.isArray(v) && v.rotation) || [0, 0, 0], g = a.huesos[b.name]; if (!g) continue;
           const o = new THREE.Object3D(); o.position.set(-L[0] + q[0], L[1] - q[1], L[2] - q[2]); o.rotation.order = 'ZYX'; o.rotation.set(-G[0] * DEG, -G[1] * DEG, G[2] * DEG); g.add(o); a.locs[n] = o; }
         if (Object.keys(skin.particulas).length) { a.ps = Estudio.Particulas.crea({ escena }); await a.ps.carga(skin); a.ps.reset(); }
-        a.libera = () => { escena.remove(a.grupo); for (const o of mallas) o.geometry.dispose(); [a.mat, a.negro, ...a.capas].forEach(m => m.dispose()); basura.forEach(t => t.dispose()); if (a.ps) a.ps.libera(); };
+        a.libera = () => { escena.remove(a.grupo); for (const o of mallas) o.geometry.dispose(); [a.mat, a.negro, a.claro, ...a.capas].forEach(m => m && m.dispose()); basura.forEach(t => t.dispose()); if (a.ps) a.ps.libera(); };
         return a;
       } catch (e) { basura.forEach(t => t.dispose()); if (a.ps) a.ps.libera(); throw e; }
     }
@@ -270,10 +270,10 @@
       if (oculto || ocupado || !estado || !tamaño()) return;
       const anim = animados(); for (const a of actores.values()) { a.corre = corre && !!a.def.animado; if (a.corre) { a.t += dt; lleva(a, a.t); } }
       const T = enteroDe(vivo);
-      if (sucio || anim) { sucio = false; vivo.fino = false; vivo.n = 0; luz(); aplicaCamara(estado.camara); haloVivo = pintaHalo(vivo.w / vivo.h); muestra(vivo, 0, T); compone(vivo, T, haloVivo, null, false); avisa('cuadro'); return; }
+      if (sucio || anim) { sucio = false; vivo.fino = false; vivo.n = 0; luz(); aplicaCamara(estado.camara); haloVivo = pintaHalo(vivo.w / vivo.h); conResalte(() => muestra(vivo, 0, T)); compone(vivo, T, haloVivo, null, false); avisa('cuadro'); return; }
       if (ahora - tSucio < REPOSO || (alDia() && vivo.n >= MAX_MUESTRAS)) return;
       if (!alDia()) { vivo.fino = true; vivo.tS = tSucio; vivo.n = 0; }
-      muestra(vivo, vivo.n + 1, T); compone(vivo, T, haloVivo, null, false); avisa('muestra', vivo.n);
+      conResalte(() => muestra(vivo, vivo.n + 1, T)); compone(vivo, T, haloVivo, null, false); avisa('muestra', vivo.n);
     }
 
     // ---------------------------------------------------------------- la foto
@@ -299,6 +299,23 @@
         }
       } finally { suelta(); renderer.setRenderTarget(null); if (vivo) camara.aspect = vivo.w / vivo.h; }
       return im;
+    }
+    // ---------------------------------------------------------------- manos: partes del cuerpo
+    const DETALLE = /eye|pupil|lid|iris|brow|teeth|tooth|fang|tongue|mouth|cheek|nostril|expression|_ai\d*$/i, padreDe = (a, h) => { let o = a.huesos[h] && a.huesos[h].parent; while (o && !(o.userData.rest && o.name)) o = o.parent; return o ? o.name : null; };
+    // lo señalado se aclara, pero solo en la vista: se cambia el material justo mientras se pinta, y la foto ni se entera
+    let luce = null;
+    function conResalte(f) {
+      const a = luce && actores.get(luce.id), g = a && a.huesos[luce.hueso]; if (!g) return f();
+      if (!a.claro) { a.claro = a.mat.clone(); if (window.uvCentroid) window.uvCentroid(a.claro); hombro(a.claro); } a.claro.map = a.mat.map; a.claro.emissive.set(luce.color).convertSRGBToLinear().multiplyScalar(0.16);
+      const ms = a.mallas.filter(m => bajo(m, g)); for (const m of ms) m.material = a.claro; try { return f(); } finally { for (const m of ms) m.material = a.mat; }
+    }
+    // gira un hueso como una bola que se empuja: de lado, alrededor de la vertical; arriba y abajo, alrededor del eje horizontal de la cámara
+    function agarra(id, h) {
+      const a = actores.get(id), g = a.huesos[h], qw = g.getWorldQuaternion(new THREE.Quaternion()), qp = g.parent.getWorldQuaternion(new THREE.Quaternion()).invert(), p = (a.def.pose || {})[h] || [0, 0, 0], base = ['x', 'y', 'z'].map((k, i) => g.rotation[k] - p[i] * DEG), { der } = ejes(estado.camara.giro, estado.camara.elev);
+      const corto = v => ((v + 180) % 360 + 360) % 360 - 180;
+      return { gira(dx, dy) { const q = new THREE.Quaternion().setFromAxisAngle(V(0, 1, 0), dx * 0.01).multiply(new THREE.Quaternion().setFromAxisAngle(der, dy * 0.01)), e = new THREE.Euler().setFromQuaternion(qp.clone().multiply(q).multiply(qw), 'ZYX');
+        // (los mismos giros se pueden escribir de dos maneras: la de números más pequeños, para que los deslizadores no den saltos)
+        const c = [[e.x, e.y, e.z], [e.x + Math.PI, Math.PI - e.y, e.z + Math.PI]].map(v => v.map((x, i) => +corto((x - base[i]) / DEG).toFixed(1))), t = v => v.reduce((s, x) => s + Math.abs(x), 0); return t(c[0]) <= t(c[1]) ? c[0] : c[1]; } };
     }
     // una cosa cada vez: capturas, miniaturas y cambios de escena hacen cola, y la vista espera
     let cola = Promise.resolve();
@@ -365,6 +382,12 @@
       tiempo: id => { const a = actores.get(id); return a ? a.t : 0; }, duracion: (id, clip) => { const a = actores.get(id), c = a && a.clips[clip]; return c ? c.length || 0 : 0; },
       encuadra(o = {}) { const c = calculaEncuadre(Object.assign({}, o, { actor: o.id != null ? actores.get(o.id) : undefined })); M.ponCamara(Object.assign({}, estado.camara, c)); return estado.camara; },
       ponCamara(c) { estado.camara = c; aplicaCamara(c); ensucia(); },
+      agarra, posaViva(id, h, p) { const a = actores.get(id); if (!a) return; a.def.pose = Object.assign({}, a.def.pose, { [h]: p }); posa(a, a.t); ensucia(); },
+      huesoBueno(id, h) { const a = actores.get(id); while (DETALLE.test(h)) { const p = padreDe(a, h); if (!p) break; h = p; } return h; },   // un párpado o la boca llevan a la cabeza
+      padre: (id, h) => { const a = actores.get(id); return a ? padreDe(a, h) : null; }, dentro: (id, h, mayor) => { const a = actores.get(id); return !!a && bajo(a.huesos[h], a.huesos[mayor]); },
+      resalta(id, hueso, color) { const n = id == null ? null : { id, hueso, color }; if (JSON.stringify(n) === JSON.stringify(luce)) return; luce = n; ensucia(); },
+      // dónde cae en pantalla (−1…1) un punto del modelo pegado a un hueso
+      puntoDe(id, h, p) { const g = actores.get(id).huesos[h], q = g.userData.bone.pivot || [0, 0, 0]; return g.localToWorld(V(-(p[0] - q[0]), p[1] - q[1], p[2] - q[2])).project(camara).toArray(); },
       cabeza: id => { const a = actores.get(id); return a ? cabezaDe(a) || null : null; }, encuadreVuelta,
       mueve(id, d) { const a = actores.get(id); if (!a) return; Object.assign(a.def, d); a.grupo.position.set(a.def.x || 0, a.def.y || 0, a.def.z || 0); a.grupo.updateMatrixWorld(true); ensucia(); },   // en vivo, mientras se arrastra
       // fotograma a fotograma, a su ritmo exacto (no al de la pantalla). La vuelta gira la cámara CON sus luces: es como girar al Pokémon
@@ -389,7 +412,7 @@
         try { return await foto(o); } finally { if (o.t != null && !o.sigue) for (const [a, t] of ts) lleva(a, t); }
       }),
       vista: () => enCola(async () => {
-        if (!tamaño()) throw new Error('sin lienzo'); const J = vivo, T = enteroDe(J); luz(); aplicaCamara(estado.camara); const br = pintaHalo(J.w / J.h); if (!alDia() || !J.n) { J.n = 0; J.fino = false; muestra(J, 0, T); }
+        if (!tamaño()) throw new Error('sin lienzo'); const J = vivo, T = enteroDe(J); luz(); aplicaCamara(estado.camara); const br = pintaHalo(J.w / J.h); if (!alDia() || !J.n) { J.n = 0; J.fino = false; conResalte(() => muestra(J, 0, T)); }
         const f = rt(J.w, J.h), im = new ImageData(J.w, J.h); compone(J, T, br, f, false); copia(leeRT(f, J.w, J.h), J.w, J.h, im, 0, 0); f.dispose(); return im;
       }),
       miniatura: (e, lado = 160, o = {}) => enCola(async () => {

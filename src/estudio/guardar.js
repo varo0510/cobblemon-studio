@@ -22,7 +22,7 @@
   // si la forma de la foto ya no es la del tamaño elegido (la cambiaste, o deshiciste), manda lo que se ve
   const revisa = () => { const t = Estudio.TAMAÑOS.find(x => x[0] === op.tam)[2]; if (t && Math.abs((H.estado.forma || 0) - t[0] / t[1]) > 0.005) op.tam = 'vista'; };
   async function guarda(blob, archivo) { cancelada(); const r = await Estudio.invoca('save_export', { name: archivo, b64: await aB64(blob) }); if (r) hecho('Guardado: ' + r.split(/[\\/]/).pop(), r.replace(/[\\/][^\\/]*$/, '')); return r; }
-  function hecho(txt, carpeta) { ui.guardada(); ui.avisa(txt, { accion: 'Abrir carpeta', hace: () => Estudio.invoca('open_folder', { path: carpeta }).catch(x => ui.avisa('No se pudo abrir la carpeta: ' + x.message, { mal: true })) }); }
+  function hecho(txt, carpeta) { ui.avisa(txt, { accion: 'Abrir carpeta', hace: () => Estudio.invoca('open_folder', { path: carpeta }).catch(x => ui.avisa('No se pudo abrir la carpeta: ' + x.message, { mal: true })) }); }
 
   // ---------------------------------------------------------------- movimiento
   const tamMovil = mayor => { const l = $('lienzo'), f = H.estado.forma || l.clientWidth / l.clientHeight; return (f >= 1 ? [mayor, mayor / f] : [mayor * f, mayor]).map(x => 2 * Math.round(x / 2)); };

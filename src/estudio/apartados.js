@@ -12,6 +12,7 @@
   // ---------------------------------------------------------------- pose
   let huesoSel = '';
   const bonitoHueso = b => Estudio.legible(b).replace(/\bl(eft)?\b/gi, 'izq.').replace(/\br(ight)?\b/gi, 'der.').replace(/\bhead\b/i, 'Cabeza').replace(/\bbody\b/i, 'Cuerpo').replace(/\btorso\b/i, 'Torso').replace(/\barm\b/i, 'brazo').replace(/\bleg\b/i, 'pierna').replace(/\bwing\b/i, 'ala').replace(/\btail\b/i, 'Cola').replace(/\bear\b/i, 'oreja').replace(/\bjaw\b/i, 'Mandíbula').replace(/^\S/, c => c.toUpperCase());
+  ui.bonitoHueso = bonitoHueso; ui.eligeHueso = h => { huesoSel = h; ui.refrescaAjustes(); };
   apartado('pose', 'Pose', 'pose', conTira('pose', {
     items(e) { const a = enMotor(e); if (!a) return []; const c = Estudio.caras(a.skin); return [...Estudio.poses(a.skin), ...c.map((x, i) => Object.assign(x, { grupo: i === 0 }))]; },
     elegido(e) { const s = sel(e); return s ? [s.anim || (s.postura === 'battle' ? 'combate' : 'pie'), s.cara ? 'cara:' + s.cara : ''] : []; },

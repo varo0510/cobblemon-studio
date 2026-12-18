@@ -39,8 +39,6 @@
   const enteroDe = f => { const q = quien(f); return q.nombre + (q.forma ? ' ' + q.forma : ''); };
 
   // ---------------------------------------------------------------- del historial a la pantalla
-  let guardado = JSON.stringify(H.estado), tocado = false;
-  const firma = e => JSON.stringify(Object.assign({}, e, { elegido: null }));
   // se compara con lo último PEDIDO, no con lo último pintado: así, deshacer antes de que termine de cargar también llega al motor
   let pedida = ''; const deMotor = e => JSON.stringify(Object.assign({}, e, { texto: null, logo: null }));
   async function pinta(que) {
@@ -51,14 +49,15 @@
       catch (x) { if (pedida !== k) return false; avisa(x.message, { mal: true }); pedida = ''; bien = false; if (que === 'deshaz') H.rehaz(); else if (que === 'rehaz') H.deshaz(); else if (que === 'cambia') H.descarta(); return false; }
       if (pedida === k) { if (pedia && e.camara && !e.camara.pide) { H.anota(s => { if (!s.camara || s.camara.pide) s.camara = Estudio.copia(e.camara); }); pedida = deMotor(H.estado); } viste(); }
     }
-    alDeshacer = que === 'deshaz' || que === 'rehaz' || que === 'descarta'; refresca(); alDeshacer = false; return bien;
+    alDeshacer = que === 'deshaz' || que === 'rehaz' || que === 'carga' || que === 'descarta'; refresca(); alDeshacer = false; return bien;
   }
-  let alDeshacer = false;
+  let alDeshacer = false; const alRefrescar = [], alColocar = [];
   // tras cambiar la pose o la forma: si el usuario no ha movido la cámara, que el encuadre se ajuste solo
   const reencuadra = e => { if (e.camara && e.camara.auto) e.camara.pide = true; };
   function viste() {   // la interfaz se tiñe del Pokémon
     const c = M.colorAuto(), n = [1, 3, 5].map(i => parseInt(c.slice(i, i + 2), 16) / 255), mx = Math.max(...n), mn = Math.min(...n), d = mx - mn;
     let h = d ? (mx === n[0] ? (n[1] - n[2]) / d : mx === n[1] ? 2 + (n[2] - n[0]) / d : 4 + (n[0] - n[1]) / d) * 60 : 220; h = Math.round((h + 360) % 360); const s = d / mx > 0.3 ? 1 : 0.35, r = document.documentElement.style;
+    Estudio.ui.acento = '#' + new THREE.Color().setHSL(h / 360, 0.82 * s, 0.73).getHexString();
     r.setProperty('--acento', `hsl(${h} ${Math.round(82 * s)}% 73%)`); r.setProperty('--tinte', `hsl(${h} ${Math.round(17 * s)}% 10.5%)`);
   }
   function refresca() {
@@ -66,11 +65,10 @@
     if (a) { const q = quien(a.fuente), otros = e.actores.length - 1; n.append(q.nombre); if (q.forma || otros) n.append(el('small', {}, [q.forma, otros ? 'y ' + otros + ' más' : ''].filter(Boolean).join(' '))); }
     $('deshacer').disabled = !H.puedeDeshacer; $('rehacer').disabled = !H.puedeRehacer; $('deshacer').title = H.puedeDeshacer ? 'Deshacer: ' + H.deshara + ' (Ctrl+Z)' : 'Nada que deshacer'; $('rehacer').title = H.puedeRehacer ? 'Rehacer: ' + H.rehara + ' (Ctrl+Y)' : 'Nada que rehacer';
     $('guardar').disabled = !e.actores.length; const va = e.actores.some(x => x.animado); $('reproduce').replaceChildren(icono(va ? 'para' : 'anda')); $('reproduce').title = va ? 'Parar (espacio)' : 'Animar (espacio)'; $('reproduce').hidden = !e.actores.length;
-    if (abierto && APARTADOS[abierto].refresca) APARTADOS[abierto].refresca(); pintaAjustes(); if (lado === 'salida') Estudio.guardar.pinta();
+    if (abierto && APARTADOS[abierto].refresca) APARTADOS[abierto].refresca(); pintaAjustes(); if (lado === 'salida') Estudio.guardar.pinta(); for (const f of alRefrescar) f();
   }
   let pintando = Promise.resolve();
-  H.on(que => { tocado = true; pintando = pinta(que); try { parent.csNoteDirty && parent !== window && parent.csNoteDirty(); } catch (e) {} });
-  window.csFrameDirty = () => tocado && firma(H.estado) !== guardado;
+  H.on(que => { pintando = pinta(que); });
   window.alMostrar = si => M.muestra(si);
 
   // ---------------------------------------------------------------- poner Pokémon
@@ -78,7 +76,7 @@
   function medioAncho(skin) {   // lo que ocupa a lo ancho sin posar, para no meter un Pokémon dentro de otro
     let m = 4; for (const b of skin.geo['minecraft:geometry'][0].bones) for (const c of b.cubes || []) if (c.origin && c.size) m = Math.max(m, Math.abs(c.origin[0]), Math.abs(c.origin[0] + c.size[0])); return Math.min(m, 60);
   }
-  const actor = (fuente, mas) => Object.assign({ id: nuevoId++, fuente, shiny: false, x: 0, y: 0, z: 0, giro: 0, escala: 1, postura: 'standing', anim: null, t: 0.6, animado: true, cara: null, base: null, baseT: 0, pose: {} }, mas);
+  const actor = (fuente, mas) => Object.assign({ id: (nuevoId = Math.max(nuevoId, ...H.estado.actores.map(a => a.id + 1))), fuente, shiny: false, x: 0, y: 0, z: 0, giro: 0, escala: 1, postura: 'standing', anim: null, t: 0.6, animado: true, cara: null, base: null, baseT: 0, pose: {} }, mas);
   async function ponPokemon(fuente, { junto, callado } = {}) {   // primero se carga; si falla, la escena ni se entera. Gana el último clic
     if (H.cerrado) return false; if (fuente.raiz) Estudio.Skin.olvida(fuente);
     const yo = ++peticion, nombre = enteroDe(fuente), tarda = setTimeout(() => { if (yo === peticion) espera('Trayendo a ' + nombre); }, 180);
@@ -159,7 +157,7 @@
       const k = JSON.stringify(a.fuente) + a.shiny, nombre = enteroDe(a.fuente), act = M.actores().find(x => x.id === a.id), conShiny = !!(act && act.skin.texturaShiny), b = (hace, ico, txt, f, mas) => el('button', Object.assign({ 'data-hace': hace, 'aria-label': txt, title: txt, onclick: f }, mas), icono(ico));
       return el('li', { class: a.id === e.elegido ? 'on' : null }, retratos.has(k) ? el('img', { src: retratos.get(k), alt: '' }) : el('span', { class: 'sinfoto', 'data-k': k }), el('button', { class: 'elige', title: nombre, onclick: () => { H.anota(s => { s.elegido = a.id; }); pinta(); } }, nombre),
         el('span', { class: 'hace' }, b('shiny', 'shiny', conShiny ? 'Shiny' : 'No tiene shiny', () => H.cambia(s => { const x = s.actores.find(y => y.id === a.id); x.shiny = !x.shiny; }, 'shiny'), { 'aria-pressed': String(!!a.shiny), disabled: !conShiny }),
-          b('duplica', 'duplica', 'Duplicar', () => { const c = M.caja(); H.cambia(s => { const x = Estudio.copia(s.actores.find(y => y.id === a.id)); x.id = nuevoId++; x.x = Math.round(c.max.x + 10); x.sitio = [x.x, x.z]; s.actores.push(x); s.elegido = x.id; s.camara = null; }, 'duplicar a ' + nombre); }),
+          b('duplica', 'duplica', 'Duplicar', () => { const c = M.caja(); H.cambia(s => { const x = Estudio.copia(s.actores.find(y => y.id === a.id)); x.id = Math.max(...s.actores.map(y => y.id)) + 1; x.x = Math.round(c.max.x + 10); x.sitio = [x.x, x.z]; s.actores.push(x); s.elegido = x.id; s.camara = null; }, 'duplicar a ' + nombre); }),
           b('quita', 'quita', 'Quitar', () => H.cambia(s => { s.actores = s.actores.filter(y => y.id !== a.id); if (s.elegido === a.id) s.elegido = s.actores.length ? s.actores[0].id : null; s.camara = null; }, 'quitar a ' + nombre))));
     }));
     tandaRetratos.cancelada = true; const t = tandaRetratos = { cancelada: false };
@@ -210,10 +208,10 @@
   let abierto = null, lado = null;
   function abre(id) {   // el mismo botón lo cierra: la foto gana sitio
     if (abierto && APARTADOS[abierto].cierra) APARTADOS[abierto].cierra(); abierto = id === abierto ? null : id; for (const k in APARTADOS) caja(k).hidden = k !== abierto; for (const b of $('barra').children) b.setAttribute('aria-expanded', String(b.dataset.id === abierto));
-    if (lado === 'ajustes') alLado(abierto && APARTADOS[abierto].ajustes ? 'ajustes' : null); coloca(); if (abierto) { const a = APARTADOS[abierto]; if (a.abre) a.abre(); if (a.refresca) a.refresca(); }
+    if (lado === 'ajustes') alLado(abierto && APARTADOS[abierto].ajustes ? 'ajustes' : null); coloca(); if (abierto) { const a = APARTADOS[abierto]; if (a.abre) a.abre(); if (a.refresca) a.refresca(); } for (const f of alRefrescar) f();
   }
   function alLado(que) {   // la columna de la derecha: «Ajustar» o «Guardar», una cada vez
-    lado = que; $('ajustes').hidden = que !== 'ajustes'; $('salida').hidden = que !== 'salida'; $('guardar').setAttribute('aria-expanded', String(que === 'salida')); for (const b of document.querySelectorAll('.ajustar')) b.setAttribute('aria-expanded', String(que === 'ajustes')); pintaAjustes(); coloca(); if (que === 'salida' && Estudio.guardar) Estudio.guardar.pinta();
+    lado = que; $('ajustes').hidden = que !== 'ajustes'; $('salida').hidden = que !== 'salida'; $('escenas').hidden = que !== 'escenas'; $('nombre').setAttribute('aria-expanded', String(que === 'escenas')); $('guardar').setAttribute('aria-expanded', String(que === 'salida')); for (const b of document.querySelectorAll('.ajustar')) b.setAttribute('aria-expanded', String(que === 'ajustes')); pintaAjustes(); coloca(); if (que === 'salida' && Estudio.guardar) Estudio.guardar.pinta(); if (que === 'escenas') Estudio.escenas.pinta();
   }
   function pintaAjustes() { const a = lado === 'ajustes' && abierto && APARTADOS[abierto]; if (!a || !a.ajustes) return; if ($('ajustes')._de !== abierto) { $('ajustes')._de = abierto; $('ajustes')._firma = null; $('ajustes').scrollTop = 0; } controles($('ajustes'), a.ajustes(H.estado)); }
   const botonAjustar = () => el('button', { class: 'ajustar', 'aria-expanded': 'false', onclick: () => alLado(lado === 'ajustes' ? null : 'ajustes') }, icono('ajustar'), 'Ajustar');
@@ -223,14 +221,14 @@
   // ---------------------------------------------------------------- la foto en su sitio, con la forma elegida
   function coloca() {
     const z = $('escenario'), W = z.clientWidth - 28, A = z.clientHeight, f = H.estado.forma; let w = W, h = A; if (f) { w = Math.min(W, A * f); h = w / f; }
-    for (const c of [$('lienzo'), $('rotulo')]) Object.assign(c.style, { left: 14 + (W - w) / 2 + 'px', top: (A - h) / 2 + 'px', width: w + 'px', height: h + 'px' }); Object.assign($('reproduce').style, { left: 28 + (W - w) / 2 + 'px', bottom: (A - h) / 2 + 14 + 'px' }); rotula();
+    for (const c of [$('lienzo'), $('rotulo')]) Object.assign(c.style, { left: 14 + (W - w) / 2 + 'px', top: (A - h) / 2 + 'px', width: w + 'px', height: h + 'px' }); Object.assign($('reproduce').style, { left: 28 + (W - w) / 2 + 'px', bottom: (A - h) / 2 + 14 + 'px' }); rotula(); for (const f of alColocar) f();
   }
   function rotula() { const c = $('rotulo'), k = Math.min(devicePixelRatio || 1, 2), w = Math.round(c.clientWidth * k), h = Math.round(c.clientHeight * k); if (!w || !h) return; if (c.width !== w || c.height !== h) { c.width = w; c.height = h; } const g = c.getContext('2d'); g.clearRect(0, 0, w, h); Estudio.rotulo.pinta(g, w, h, H.estado, rotula); }
   let relojTam = 0, formaVista = 0;
   new ResizeObserver(() => { coloca(); clearTimeout(relojTam); relojTam = setTimeout(() => { const l = $('lienzo'), f = l.clientWidth / Math.max(1, l.clientHeight), cambia = formaVista && Math.abs(f / formaVista - 1) > 0.01; formaVista = f; if (cambia && !H.cerrado && H.estado.camara && H.estado.camara.auto) { H.anota(reencuadra); pintando = pinta(); } }, 120); }).observe($('escenario'));
 
   // mientras se guarda, la escena no se toca: ni con el ratón, ni con el teclado, ni desde las bandejas
-  function bloquea(si) { H.cerrado = si; for (const q of ['#bandeja', '#barra', '#ajustes', '#arriba .grupo:first-child', '#reproduce']) document.querySelector(q).inert = si; document.body.classList.toggle('ocupada', si); }
+  function bloquea(si) { H.cerrado = si; for (const q of ['#bandeja', '#barra', '#ajustes', '#escenas', '#arriba .grupo:first-child', '#nombre', '#reproduce', '#pieza', '#luces']) document.querySelector(q).inert = si; document.body.classList.toggle('ocupada', si); }
   // ---------------------------------------------------------------- mandos
   // parar deja cada Pokémon en el instante en que se ve; animar lo retoma desde ahí
   function reproduce() { const va = H.estado.actores.some(a => a.animado); H.cambia(e => { for (const a of e.actores) { if (a.animado) a.t = +M.tiempo(a.id).toFixed(3); a.animado = !va; } }, va ? 'parar' : 'animar'); }
@@ -247,15 +245,18 @@
     return { nombre: 'bola', geo: { 'minecraft:geometry': [{ description: { texture_width: 16, texture_height: 16 }, bones: [{ name: 'body', pivot: [0, n, 0], cubes: cubos }] }] }, textura: k.toDataURL() };
   }
 
-  Estudio.ui = { bloquea, abre, ponPokemon, avisa, espera, el, icono, tira, controles, apartado, caja, botonAjustar, alLado, coloca, rotula, reencuadra, reproduce, enteroDe, abierto: () => abierto, refresca, refrescaAjustes: pintaAjustes, refrescaApartado(id) { if (abierto === id) APARTADOS[id].refresca(); }, pon(id, d) { Object.assign(APARTADOS[id], d); }, alDia: () => pintando, rotulos: () => Estudio.rotulo.mide($('rotulo').width, $('rotulo').height, H.estado), motor: M, historial: H, lista: false, guardada() { guardado = firma(H.estado); tocado = false; try { parent !== window && parent.csNoteDirty && parent.csNoteDirty(); } catch (e) {} } };
+  Estudio.ui = { bloquea, abre, ponPokemon, avisa, espera, el, icono, tira, controles, apartado, caja, botonAjustar, alLado, coloca, rotula, reencuadra, reproduce, enteroDe, abierto: () => abierto, refresca, refrescaAjustes: pintaAjustes, refrescaApartado(id) { if (abierto === id) APARTADOS[id].refresca(); }, pon(id, d) { Object.assign(APARTADOS[id], d); }, alDia: () => pintando, rotulos: () => Estudio.rotulo.mide($('rotulo').width, $('rotulo').height, H.estado), motor: M, historial: H, lista: false, alRefrescar, alColocar, primero };
   Estudio.ui.arranca = async () => {
     document.querySelector('.escena').append(botonAjustar());
     const ORDEN = ['pokemon', 'pose', 'luz', 'fondo', 'camara', 'texto'];
     $('barra').append(...ORDEN.map(id => el('button', { 'data-id': id, 'aria-expanded': 'false', onclick: () => abre(id) }, icono(APARTADOS[id].ico), APARTADOS[id].nombre)));
     try { const r = await Estudio.invoca('list_models'); catalogo = (r.models || []).map(deIndice).sort((a, b) => (a.num || 9999) - (b.num || 9999) || a.forma.length - b.forma.length); } catch (x) { avisa('No se pudo leer la lista de Pokémon: ' + (x.message || x), { mal: true }); }
+    if (!await Estudio.escenas.sigue()) await primero();
+    abre('pokemon'); Estudio.ui.lista = true;
+  };
+  async function primero() {   // algo en escena desde el primer momento
     const c = catalogo.find(x => x.fuente.nombre === 'charizard') || catalogo[0];
     try { if (!c) throw new Error('sin lista'); await ponPokemon(c.fuente, { callado: true }); }
     catch (x) { Estudio.archivos.bola = bola(); try { await ponPokemon({ tipo: 'archivo', clave: 'bola', nombre: 'Poké Ball' }, { callado: true }); } catch (y) {} }
-    abre('pokemon'); Estudio.ui.lista = true;
-  };
+  }
 })();
