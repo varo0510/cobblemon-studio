@@ -26,6 +26,7 @@ export async function prueba(pagina, f, o = {}) {
     if (rel === '/_inv') { const c = []; for await (const d of q) c.push(d); const { orden, args } = JSON.parse(Buffer.concat(c)); llamadas.push([orden, args]);
       let s; try { if (!invoke[orden]) throw new Error('orden desconocida: ' + orden); s = { v: (await invoke[orden](args || {})) ?? null }; } catch (e) { s = { e: String(e.message || e) }; }
       r.writeHead(200, { 'Content-Type': 'application/json' }); return r.end(JSON.stringify(s)); }
+    if (rel === '/vacia.html') { r.writeHead(200, { 'Content-Type': TIPOS['.html'] }); return r.end('<!DOCTYPE html><html><head></head><body></body></html>'); }   // para probar módulos sueltos
     const p = path.join(SRC, rel); if (!p.startsWith(SRC) || !fs.existsSync(p) || !fs.statSync(p).isFile()) { r.writeHead(404); return r.end(); }
     r.writeHead(200, { 'Content-Type': TIPOS[path.extname(p)] || 'application/octet-stream', 'Cache-Control': 'no-store' }); r.end(fs.readFileSync(p));
   });

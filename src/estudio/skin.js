@@ -176,4 +176,20 @@
     else { S.poserDeSerie(skin, ns); if (!skin.poser) { const [, x, ...y] = ns[0].split('.'); skin.poser = { poses: { standing: { poseTypes: ['STAND', 'NONE'], animations: ["q.bedrock('" + x + "','" + y.join('.') + "')"] } } }; } }
     return skin;
   };
+
+  // DE DÓNDE SALE UN POKÉMON: {tipo:'cobblemon', geo, nombre} · {tipo:'pack', raiz, especie, aspecto} · {tipo:'archivo', clave}
+  // (los archivos sueltos se dejan en Estudio.archivos[clave], que puede ser una promesa)
+  Estudio.archivos = Estudio.archivos || {};
+  const abiertas = new Map();
+  S.abre = function (f, shiny) {
+    const k = JSON.stringify(f) + (shiny && f.tipo === 'pack' ? '*' : ''), ya = abiertas.get(k); if (ya) return ya;
+    const p = (async () => {
+      if (f.tipo === 'pack') { const fu = S.fuenteCarpeta(f.raiz), o = { especie: f.especie, aspecto: f.aspecto }, s = await S.lee(fu, o); return shiny && s.shinyAparte ? S.lee(fu, Object.assign({ shiny: true }, o)) : s; }
+      if (f.tipo === 'cobblemon') { const r = await Estudio.invoca('get_model', { geo: f.geo }); if (r && r.error) throw new Error(r.error); return S.deModelo({ geo: r.geo, textura: r.texture, shiny: r.shiny, capas: r.capas, animacion: r.animation, nombre: f.nombre || r.name }); }
+      const d = await Estudio.archivos[f.clave]; if (!d) throw new Error('El modelo ya no está: vuelve a añadirlo'); return S.deModelo(d);
+    })();
+    abiertas.set(k, p); p.catch(() => abiertas.delete(k));   // (un fallo no se recuerda: «Reintentar» vuelve a pedirlo)
+    if (abiertas.size > 12) abiertas.delete(abiertas.keys().next().value);
+    return p;
+  };
 })();

@@ -3,7 +3,7 @@ import fs from 'node:fs'; import { prueba, ok, fin } from './arnes.mjs';
 const carga = `for(const u of ['/vendor/three.min.js','/geo-three-reference.js','/anim-bedrock.js','/estudio/skin.js','/estudio/particulas.js','/estudio/gif.js'])await new Promise((r,j)=>{const s=document.createElement('script');s.src=u;s.onload=r;s.onerror=()=>j(new Error('no carga '+u));document.head.appendChild(s)});
  window.png=(c,w=16,h=16)=>{const k=document.createElement('canvas');k.width=w;k.height=h;const g=k.getContext('2d');g.fillStyle=c;g.fillRect(0,0,w,h);return k.toDataURL()};
  window.geo={'minecraft:geometry':[{description:{texture_width:16,texture_height:16},bones:[{name:'head',pivot:[0,0,0],cubes:[{origin:[-4,0,-4],size:[8,8,8],uv:[0,0]}]}]}]};`;
-await prueba('/estudio.html', async p => {
+await prueba('/vacia.html', async p => {
   await p.ev(carga);
   const s = await p.ev(`const s=await Estudio.Skin.deModelo({geo,textura:png('#f00'),shiny:png('#00f'),capas:[{frames:[png('#0f0'),png('#ff0')],shiny:null}],animacion:{animations:{'animation.x.ground_idle':{loop:true,bones:{}},'animation.x.battle_idle':{loop:true,bones:{}},'animation.x.cry':{bones:{}}}},nombre:'x_male'});
     const i=await Estudio.Skin.cargaTex(await s.fuente.imagen(s.textura.frames[0]));
@@ -21,7 +21,7 @@ await prueba('/estudio.html', async p => {
     await P.carga(s);P.reset();P.emite('chispa',()=>new THREE.Vector3(),null,0,'a');P.avanza(0,.1);const v=P.vivas.length;P.avanza(.1,2);const c=new THREE.PerspectiveCamera();P.dibuja(c);const fin=P.vivas.length,en=e.children.length;P.libera();return [v,fin,en,e.children.length]`); ok('partículas en su propia escena: nacen, mueren y se liberan', q.join() === '5,0,1,0', q);
 });
 const PACK = 'D:/Kyobble2/herramientas/skins/acogedor/espeon_acogedor/pack';
-if (fs.existsSync(PACK)) await prueba('/estudio.html', async p => {
+if (fs.existsSync(PACK)) await prueba('/vacia.html', async p => {
   await p.ev(carga);
   const r = await p.ev(`const f=Estudio.Skin.fuenteCarpeta(${JSON.stringify(PACK)}),a=await Estudio.Skin.aspectos(f),s=await Estudio.Skin.lee(f,a[0]);return {a,e:s.especie,pie:!!Estudio.Skin.postura(s,'standing'),t:s.textura.frames[0],capas:s.capas.length}`);
   ok('skin de un pack real', r.a[0].especie === 'espeon' && r.a[0].aspecto === 'acogedor' && r.e === 'espeon' && r.pie && /\.png$/.test(r.t) && r.capas > 0, r);
