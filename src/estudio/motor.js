@@ -87,7 +87,7 @@
       const serie = t => t ? Promise.all(t.frames.map(async f => { const x = await Estudio.Skin.cargaTex(await skin.fuente.imagen(f)); basura.push(x); return x; })) : Promise.resolve(null);
       const aviso = q => { skin.avisos = skin.avisos || []; if (!skin.avisos.includes(q)) skin.avisos.push(q); };
       // una skin de un pack puede nombrar una textura que no está, o no nombrar ninguna: se ve en gris y se avisa. Una capa rota se quita
-      const capaO = c => serie(c).catch(() => null), juegoTex = async (t, cs) => ({ base: await serie(t), fps: t.fps, capas: await Promise.all(cs.map(capaO)), capasFps: cs.map(c => c.fps) });
+      const capaO = async c => { try { const t = await serie(c); return t && t.length === 1 && Estudio.Skin.vacia(t[0]) ? null : t; } catch (e) { return null; } }, juegoTex = async (t, cs) => ({ base: await serie(t), fps: t.fps, capas: await Promise.all(cs.map(capaO)), capasFps: cs.map(c => c.fps) });
       const normal = async () => { try { if (skin.textura) return await juegoTex(skin.textura, skin.capas); aviso('sin-textura'); } catch (e) { aviso(/no está/.test(e.message) ? 'sin-textura' : 'textura-rota'); } const x = await Estudio.Skin.cargaTex(Estudio.Skin.relleno(skin.geo)); basura.push(x); return { base: [x], fps: 0, capas: skin.capas.map(() => null), capasFps: skin.capas.map(() => 0) }; };
       const a = { skin, fuente: def.fuente, tex: {}, capas: [], locs: {}, clips: {}, auto: {}, t: 0, tPrev: null };
       try {
@@ -98,10 +98,11 @@
         if (!a.mat) a.mat = new THREE.MeshLambertMaterial({ map: a.tex.normal.base[0] });
         hombro(a.mat); a.mat.side = THREE.FrontSide; a.mat.shadowSide = THREE.FrontSide;   // como el juego (`entityCutout`): no se dibujan las caras vistas por detrás
         // lo que brilla: mallas hijas con su color a plena luz, encima (desplazamiento de profundidad mínimo: con más, los párpados escondidos asoman)
-        a.capas = capasV.map((c, i) => { const m = new THREE.MeshBasicMaterial({ map: a.tex.normal.capas[i][0], transparent: true, depthWrite: false, side: THREE.FrontSide, alphaTest: c.translucida ? 0.02 : 0.5, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -2 });
-          if (window.uvCentroid) window.uvCentroid(m); return m; });
+        // y lo que no brilla (cristales, velos), igual pero con la luz de la escena
+        a.capas = capasV.map((c, i) => { const m = new (c.brilla ? THREE.MeshBasicMaterial : THREE.MeshLambertMaterial)({ map: a.tex.normal.capas[i][0], transparent: true, depthWrite: false, side: THREE.FrontSide, alphaTest: c.translucida ? 0.02 : 0.5, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -2 });
+          if (window.uvCentroid) window.uvCentroid(m); if (!c.brilla) hombro(m); m.userData.brilla = c.brilla; return m; }); a.velos = [];
         a.negro = new THREE.MeshBasicMaterial({ color: 0x000000, map: a.tex.normal.base[0], alphaTest: 0.5, side: THREE.FrontSide });
-        for (const o of mallas) { o.castShadow = true; o.userData.plano = esPlano(o); for (const m of a.capas) { const e = new THREE.Mesh(o.geometry, m); e.userData.emisiva = true; e.renderOrder = 2; o.add(e); } }
+        for (const o of mallas) { o.castShadow = true; o.userData.plano = esPlano(o); for (const m of a.capas) { const e = new THREE.Mesh(o.geometry, m); e.userData.emisiva = true; e.renderOrder = m.userData.brilla ? 2 : 3; o.add(e); if (!m.userData.brilla) a.velos.push(e); } }
         for (const n of Object.keys(skin.anim.animations)) a.clips[n] = window.buildAnimClip(skin.anim, n);
         // los localizadores (de donde salen las partículas), colgados de su hueso
         for (const b of skin.geo['minecraft:geometry'][0].bones || []) for (const [n, v] of Object.entries(b.locators || {})) {
@@ -151,7 +152,7 @@
       return out.sort((x, y) => x.t - y.t);
     }
     function lleva(a, t) {   // el Pokémon y sus partículas, al instante t
-      const de = a.tPrev; a.tPrev = t;
+      const de = a.tPrev; a.tPrev = t; if (a.ps) a.ps.escala = a.def.escala || 1;
       if (!a.ps || a.def.particulas === false) { if (a.ps) a.ps.reset(); posa(a, t); return; }
       const tramo = (t0, t1) => { posa(a, t1);
         for (const x of disparos(a, t0, t1)) { const L = a.locs[x.e.locator]; a.ps.emite(Estudio.Skin.quitaNs(x.e.effect), () => L.getWorldPosition(V()), () => L.getWorldQuaternion(new THREE.Quaternion()), x.t, x.s); }
@@ -227,7 +228,7 @@
     }
 
     // ---------------------------------------------------------------- pintar
-    const hayBrillo = () => [...actores.values()].some(a => a.capas.length || (a.ps && a.ps.vivas.some(p => p.E.d.aditivo)));
+    const hayBrillo = () => [...actores.values()].some(a => a.capas.some(m => m.userData.brilla) || (a.ps && a.ps.vivas.some(p => p.E.d.aditivo)));
     const nivelHalo = () => { const b = luzDe().brillo; return b != null ? b : 0.6; };
     function pintaHalo(forma) {   // todo negro menos lo que brilla, difuminado a tres radios
       if (nivelHalo() <= 0 || !hayBrillo()) return false;
@@ -235,7 +236,7 @@
       if (!halos) { const f = { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter };
         halos = { w, n: rt(w, h, Object.assign({ depthBuffer: true, encoding: THREE.sRGBEncoding }, f)), t: rt(w, h, f), b: [0, 1, 2].map(() => rt(w, h, f)), s: rt(w, h, Object.assign({ type: conFloat ? THREE.HalfFloatType : THREE.UnsignedByteType }, f)) };
         halos.todos = [halos.n, halos.t, ...halos.b, halos.s]; }
-      const sv = suelo.visible, cambia = on => { for (const a of actores.values()) { for (const m of a.mallas) m.material = on ? a.negro : a.mat; if (a.ps) { if (on) a.ps.dibuja(camara); a.ps.soloBrillo(on); } } };
+      const sv = suelo.visible, cambia = on => { for (const a of actores.values()) { for (const m of a.mallas) m.material = on ? a.negro : a.mat; for (const v of a.velos) v.visible = !on; if (a.ps) { if (on) a.ps.dibuja(camara); a.ps.soloBrillo(on); } } };
       camara.clearViewOffset(); camara.aspect = forma; camara.updateProjectionMatrix(); suelo.visible = false; cambia(true); renderer.setClearColor(0x000000, 1);
       renderer.setRenderTarget(halos.n); renderer.render(escena, camara); renderer.setClearColor(0x000000, 0); cambia(false); suelo.visible = sv;
       const U = mBorron.uniforms; [2, 5, 11].forEach((s, i) => { U.s.value = s; U.img.value = halos.n.texture; U.paso.value.set(1 / w, 0); pasada(mBorron, halos.t); U.img.value = halos.t.texture; U.paso.value.set(0, 1 / h); pasada(mBorron, halos.b[i]); });
@@ -336,7 +337,7 @@
       for (const [id, a] of nuevos) { actores.set(id, a); escena.add(a.grupo); }
       for (const d of e.actores) {
         const a = actores.get(d.id), x = a.def; a.def = d; a.corre = corre && !!d.animado;
-        a.rehaz = !x || x.anim !== d.anim || x.cara !== d.cara || x.postura !== d.postura || x.x !== d.x || x.z !== d.z || x.particulas !== d.particulas;
+        a.rehaz = !x || x.anim !== d.anim || x.cara !== d.cara || x.postura !== d.postura || x.x !== d.x || x.z !== d.z || x.escala !== d.escala || x.particulas !== d.particulas;
         if (!x || !a.corre || x.t !== d.t || x.anim !== d.anim) a.t = d.t != null ? d.t : 0; lleva(a, a.t);
       }
       estado = e; mide(); const f = e.fondo || {};

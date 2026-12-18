@@ -59,7 +59,9 @@
     // «vudu + mega»; con «vudu + mega», sí, y pisa a la normal)
     const junta = shiny => { const tiene = new Set([asp, ...extras, ...(shiny ? ['shiny'] : [])]), out = {};
       for (const v of vars) { const a = v.aspects || []; if ((!a.length && asp) || !a.every(x => tiene.has(x))) continue;
-        for (const k of ['model', 'poser', 'texture', 'layers']) if (v[k] != null) out[k] = v[k]; } return out; };
+        for (const k of ['model', 'poser', 'texture']) if (v[k] != null) out[k] = v[k];
+        // (las capas van por NOMBRE: una variación cambia solo las que nombra, y las demás siguen)
+        if (v.layers) { const m = new Map((out.layers || []).map((l, i) => [l.name || 'capa' + i, l])); v.layers.forEach((l, i) => m.set(l.name || 'capa' + i, l)); out.layers = [...m.values()]; } } return out; };
     // (una shiny con MODELO PROPIO —la ropa de invierno de Frieren y Fern— no es otra textura sobre el mismo modelo: con
     // `o.shiny` se lee la variación shiny entera, y `shinyAparte` avisa a la receta de que sus tomas van con esa)
     const N0 = junta(false), conS = junta(true), N = o.shiny ? conS : N0;   // (no llamarla S: taparía al módulo)
@@ -83,9 +85,11 @@
     else throw new Error(mod ? 'No encuentro el modelo ' + N.model : 'La variación ' + [asp, ...extras].join('+') + ' no tiene modelo');
     // texturas (fijas o animadas) y capas emisivas
     const tex = t => t == null ? null : (typeof t === 'string' ? { fps: 0, frames: [quitaNs(t)] } : { fps: t.fps || 8, frames: (t.frames || []).map(quitaNs) });
-    const capas = ls => (ls || []).filter(l => l.emissive && l.texture).map(l => Object.assign(tex(l.texture), { translucida: !!l.translucent }));
+    // las que no brillan (un cristal translúcido, una prenda) también se pintan, con la luz de la escena; si su archivo no está, se dejan fuera
+    const capas = ls => (ls || []).filter(l => l.texture && l.enabled !== false).map((l, i) => Object.assign(tex(l.texture), { nombre: l.name || 'capa' + i, translucida: !!l.translucent, brilla: !!l.emissive })).filter(c => c.frames.length && (c.brilla || todos.includes(c.frames[0])));
+    const alinea = (de, con) => de.map(c => con.find(x => x.nombre === c.nombre) || c);   // (las shiny, en el mismo orden que las normales)
     skin.textura = tex(N.texture); skin.capas = capas(N.layers);
-    if (conS.texture && conS.texture !== N.texture) { skin.texturaShiny = tex(conS.texture); skin.capasShiny = capas(conS.layers || N.layers); }
+    if (conS.texture && conS.texture !== N.texture) { skin.texturaShiny = tex(conS.texture); skin.capasShiny = alinea(skin.capas, capas(conS.layers || N.layers)); }
     else if (skin.textura) { const sh = skin.textura.frames.map(f => f.replace(/(_\d+)?\.png$/, (m, n) => '_shiny' + (n || '') + '.png')); if (todos.includes(sh[0])) { skin.texturaShiny = { fps: skin.textura.fps, frames: sh }; skin.capasShiny = skin.capas; } }
     // el poser
     const pos = quitaNs(N.poser || '');
@@ -171,7 +175,7 @@
     const serie = (fs, tr) => ({ fps: fs.length > 1 ? 8 : 0, frames: fs.map(pon), translucida: !!tr }), buenas = [];
     for (const c of capas || []) { if (!(await Promise.all(c.frames.map(vale))).every(Boolean)) continue; buenas.push(Object.assign({}, c, { shiny: c.shiny && (await Promise.all(c.shiny.map(vale))).every(Boolean) ? c.shiny : null })); }
     const skin = { especie: nombre || 'modelo', aspecto: '', extras: [], avisos, geo, particulas: {}, poser: null, anim: { animations: (animacion && animacion.animations) || {} },
-      fuente: { imagen: async k => imgs[k] }, textura: serie([textura]), capas: buenas.map(c => serie(c.frames, true)) };
+      fuente: { imagen: async k => imgs[k] }, textura: serie([textura]), capas: buenas.map(c => Object.assign(serie(c.frames, true), { brilla: true })) };
     if (shiny) { skin.texturaShiny = serie([shiny]); skin.capasShiny = buenas.map((c, i) => c.shiny ? serie(c.shiny, true) : skin.capas[i]); }
     const ns = Object.keys(skin.anim.animations).filter(n => n.split('.').length > 2);
     if (!ns.length) { avisos.push('sin-animacion'); skin.poser = { poses: { standing: { poseTypes: ['STAND', 'NONE'], animations: [] } } }; }
@@ -189,6 +193,8 @@
     const an = busca(new RegExp('^' + esc + '\\.animation\\.json$')); let animacion = null; try { if (an) animacion = json5(await fu.texto(an)); } catch (e) {}
     const em = await img(busca(new RegExp('^' + esc + '(_emissive|_e)\\.png$'))); return S.deModelo({ nombre: n, geo: json5(await fu.texto(rel)), animacion, textura: await img(busca(new RegExp('^' + esc + '\\.png$'))), shiny: await img(busca(new RegExp('^' + esc + '_shiny\\.png$'))), capas: em ? [{ frames: [em], shiny: null }] : [] });
   }
+  // una textura sin nada pintado (los ojos alfa que no se usan): no merece dibujarse
+  S.vacia = t => { const im = t.image, c = document.createElement('canvas'); c.width = im.width; c.height = im.height; const g = c.getContext('2d'); g.drawImage(im, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4) if (d[i]) return false; return true; };
   // DE DÓNDE SALE UN POKÉMON: {tipo:'cobblemon', geo, nombre} · {tipo:'pack', raiz, especie, aspecto} · {tipo:'suelto', raiz, rel} · {tipo:'archivo', clave}
   // (los archivos sueltos se dejan en Estudio.archivos[clave], que puede ser una promesa)
   Estudio.archivos = Estudio.archivos || {};
