@@ -1,0 +1,179 @@
+// ============================================================================
+// SKIN — lee una skin de un pack como lo hace Cobblemon (resolver → modelo, texturas, capas; poser → posturas y
+// acciones), o un modelo suelto. Sin globales: lo usan el estudio y foto-pro.js (consola).
+// ============================================================================
+'use strict';
+(function () {
+  const Estudio = window.Estudio = window.Estudio || {};
+  // órdenes nativas (Tauri); en un iframe puede estar solo en la ventana de fuera
+  Estudio.invoca = Estudio.invoca || (async (orden, args) => { let T = window.__TAURI__; try { T = T || (window.parent && window.parent.__TAURI__); } catch (e) {} const f = T && ((T.core && T.core.invoke) || T.invoke); if (!f) throw new Error('sin la app'); return f(orden, args || {}); });
+  const S = Estudio.Skin = {};
+  // ---------------------------------------------------------------- FUENTES (de dónde se leen los ficheros del pack)
+  // rutas relativas a assets/<ns>/ (p. ej. 'bedrock/pokemon/resolvers/0937_ceruledge/10_x.json')
+  S.fuenteHTTP = function (base, urlLista) {
+    let lista = null;
+    return { lista: async () => lista || (lista = await fetch(urlLista).then(r => r.json())),
+      texto: async rel => { const r = await fetch(base + '/' + rel); if (!r.ok) throw new Error('no está: ' + rel); return r.text(); },
+      imagen: async rel => base + '/' + rel };
+  };
+  S.fuenteCarpeta = function (root) {   // el proyecto abierto en la app (Tauri)
+    const inv = Estudio.invoca;
+    let cache = null;
+    return { lista: async () => { if (cache) return cache;
+        try { const l = await inv('list_pack_files', { path: root, sub: 'assets/cobblemon' }); if (Array.isArray(l)) return (cache = l); } catch (e) {}
+        // (versiones de la app sin list_pack_files: la lista del explorador, que no trae las partículas)
+        const d = await inv('pack_detail', { path: root }); const out = [];
+        for (const g of Object.values(d.groups || {})) for (const it of Object.values(g)) for (const f of it) if (/^assets\/cobblemon\//.test(f.rel)) out.push(f.rel.slice(17));
+        return (cache = out); },
+      texto: async rel => { const r = await inv('read_pack_file', { path: root, rel: 'assets/cobblemon/' + rel }); if (!r || r.error || r.text == null) throw new Error('no está: ' + rel); return r.text; },
+      imagen: async rel => { const r = await inv('read_pack_image', { path: root, rel: 'assets/cobblemon/' + rel }); if (!r || !r.base64) throw new Error('no está: ' + rel); return 'data:image/png;base64,' + r.base64; },
+      deSerie: async especie => { try { const l = ((await inv('list_models', {})) || {}).models || [], m = l.find(x => x.name === especie); return m ? await inv('get_model', { geo: m.geo }) : null; } catch (e) { return null; } } };   // (modelo y animaciones de Cobblemon)
+  };
+  const quitaNs = s => String(s || '').replace(/^[a-z0-9_.-]+:/, '');
+  const json5 = t => JSON.parse(String(t).replace(/^﻿/, ''));
+
+  // ---------------------------------------------------------------- LA SKIN (resolver, modelo, poser, animaciones)
+  // Busca en el pack el resolver de la especie con ese aspecto y todo lo que cuelga de él.
+  Object.assign(S, { quitaNs, json5, partePoser });
+  S.lee = async function (fuente, o) {
+    o = Object.assign({}, o || {});
+    if (o.aspecto && o.aspecto.includes('+')) { const [a, ...ex] = o.aspecto.split('+'); o.aspecto = a; o.extras = (o.extras || []).concat(ex); }
+    const extras = o.extras || [];
+    const todos = await fuente.lista();
+    const resolvers = todos.filter(r => /^bedrock\/(pokemon\/resolvers|species)\/.+\.json$/.test(r));
+    let elegido = null;
+    for (const rel of resolvers) {
+      const r = json5(await fuente.texto(rel));
+      if (o.especie && quitaNs(r.species) !== o.especie) continue;
+      for (const v of r.variations || []) {
+        const asp = (v.aspects || []).filter(a => a !== 'shiny');
+        if (!asp.length || (o.aspecto && !asp.includes(o.aspecto))) continue;
+        if (!v.model && !v.texture) continue;
+        elegido = { res: r, rel, aspecto: o.aspecto || asp[0] }; break;
+      }
+      if (elegido) break;
+    }
+    if (!elegido) throw new Error('No encuentro un resolver' + (o.especie ? ' de ' + o.especie : '') + (o.aspecto ? ' con el aspecto «' + o.aspecto + '»' : '') + ' en el pack');
+    const asp = elegido.aspecto, vars = elegido.res.variations || [];
+    // (Cobblemon aplica, en orden, cada variación cuyos aspectos tenga TODOS el Pokémon: con «vudu» no entra la de
+    // «vudu + mega»; con «vudu + mega», sí, y pisa a la normal)
+    const junta = shiny => { const tiene = new Set([asp, ...extras, ...(shiny ? ['shiny'] : [])]), out = {};
+      for (const v of vars) { const a = v.aspects || []; if (!a.length || !a.every(x => tiene.has(x))) continue;
+        for (const k of ['model', 'poser', 'texture', 'layers']) if (v[k] != null) out[k] = v[k]; } return out; };
+    // (una shiny con MODELO PROPIO —la ropa de invierno de Frieren y Fern— no es otra textura sobre el mismo modelo: con
+    // `o.shiny` se lee la variación shiny entera, y `shinyAparte` avisa a la receta de que sus tomas van con esa)
+    const N0 = junta(false), S = junta(true), N = o.shiny ? S : N0;
+    const skin = { especie: quitaNs(elegido.res.species), aspecto: asp, extras, fuente,
+      shinyAparte: !o.shiny && !!(S.model && N0.model && S.model !== N0.model) };
+    // (una skin que solo cambia la TEXTURA no dice el modelo: es el de la especie, que está en la variación sin aspectos del
+    // pack o, si el pack no la trae, en el propio Cobblemon)
+    if (!N.model) {
+      for (const rel of resolvers) { let r = null; try { r = json5(await fuente.texto(rel)); } catch (e) { continue; }
+        if (quitaNs(r.species) !== skin.especie) continue;
+        for (const v of r.variations || []) if (!(v.aspects || []).length) for (const k of ['model', 'poser', 'texture']) if (N[k] == null && v[k] != null) N[k] = v[k]; }
+    }
+    const deserie = async () => skin._serie || (skin._serie = fuente.deSerie ? await fuente.deSerie(skin.especie) : null);
+    // el modelo: por nombre de fichero (cobblemon:x.geo → .../x.geo.json) o por identificador
+    const mod = quitaNs(N.model || '').replace(/\.geo$/, '');
+    const geos = todos.filter(r => /^bedrock\/pokemon\/models\/.+\.geo\.json$/.test(r));
+    let geoRel = mod ? geos.find(r => r.endsWith('/' + mod + '.geo.json')) : null;
+    if (!geoRel && mod) for (const r of geos) { const g = json5(await fuente.texto(r)); if ((((g['minecraft:geometry'] || [])[0] || {}).description || {}).identifier === 'geometry.' + mod) { geoRel = r; break; } }
+    if (geoRel) skin.geo = json5(await fuente.texto(geoRel));
+    else if ((!mod || mod === skin.especie) && await deserie()) skin.geo = skin._serie.geo;
+    else throw new Error(mod ? 'No encuentro el modelo ' + N.model : 'La variación ' + [asp, ...extras].join('+') + ' no tiene modelo');
+    // texturas (fijas o animadas) y capas emisivas
+    const tex = t => t == null ? null : (typeof t === 'string' ? { fps: 0, frames: [quitaNs(t)] } : { fps: t.fps || 8, frames: (t.frames || []).map(quitaNs) });
+    const capas = ls => (ls || []).filter(l => l.emissive && l.texture).map(l => Object.assign(tex(l.texture), { translucida: !!l.translucent }));
+    skin.textura = tex(N.texture); skin.capas = capas(N.layers);
+    if (S.texture && S.texture !== N.texture) { skin.texturaShiny = tex(S.texture); skin.capasShiny = capas(S.layers || N.layers); }
+    else if (skin.textura) { const sh = skin.textura.frames.map(f => f.replace(/(_\d+)?\.png$/, (m, n) => '_shiny' + (n || '') + '.png')); if (todos.includes(sh[0])) { skin.texturaShiny = { fps: skin.textura.fps, frames: sh }; skin.capasShiny = skin.capas; } }
+    // el poser
+    const pos = quitaNs(N.poser || '');
+    const posRel = todos.find(r => /^bedrock\/pokemon\/posers\/.+\.json$/.test(r) && r.endsWith('/' + pos + '.json'));
+    skin.poser = posRel ? json5(await fuente.texto(posRel)) : null;
+    // todas las animaciones del pack (las del poser pueden estar en cualquier fichero)
+    skin.anim = { animations: {} };
+    for (const r of todos.filter(r => /^bedrock\/pokemon\/animations\/.+\.json$/.test(r))) { try { Object.assign(skin.anim.animations, json5(await fuente.texto(r)).animations || {}); } catch (e) {} }
+    // (el poser no está en el pack: es el de Cobblemon, que la app no tiene. Postura de pie y de combate con sus animaciones)
+    if (!skin.poser) {
+      const suyas = () => Object.keys(skin.anim.animations).filter(n => n.split('.')[1] === skin.especie);
+      if (!suyas().length && await deserie()) Object.assign(skin.anim.animations, (skin._serie.animation || {}).animations || {});
+      S.poserDeSerie(skin, suyas());
+    }
+    // las partículas del pack (por identificador)
+    skin.particulas = {};
+    for (const r of todos.filter(r => /^bedrock\/particles\/.+\.json$/.test(r))) { try { const p = json5(await fuente.texto(r)); const id = quitaNs(p.particle_effect.description.identifier); skin.particulas[id] = p; } catch (e) {} }
+    return skin;
+  };
+
+  S.aspectos = async function (fuente) {
+    const out = [];
+    for (const rel of (await fuente.lista()).filter(r => /^bedrock\/(pokemon\/resolvers|species)\/.+\.json$/.test(r))) {
+      try { const r = json5(await fuente.texto(rel)); for (const v of r.variations || []) { const a = (v.aspects || []).filter(x => x !== 'shiny').join('+');
+          if (a && (v.model || v.texture) && !out.some(x => x.especie === quitaNs(r.species) && x.aspecto === a)) out.push({ especie: quitaNs(r.species), aspecto: a }); } } catch (e) {}
+    }
+    return out;
+  };
+
+  // las cadenas del poser: q.bedrock('grupo','clip'), q.bedrock_primary(…, q.curve('one')), q.bedrock_stateful(…)
+  function partePoser(s) {
+    const m = String(s).match(/q\.bedrock(_primary|_stateful)?\(\s*'([^']+)'\s*,\s*'([^']+)'/); if (!m) return null;
+    const curva = /symmetrical/.test(s) ? 'sym' : 'one';
+    return { clip: 'animation.' + m[2] + '.' + m[3], tipo: m[1] === '_primary' ? curva : (m[1] === '_stateful' ? 'add' : 'base') };
+  }
+  // una postura: por nombre del poser o por tipo (standing, battle, walking, sleep)
+  S.postura = function (skin, que) {
+    const P = (skin.poser && skin.poser.poses) || {};
+    let nombre = P[que] ? que : null;
+    if (!nombre) {
+      const tipos = { standing: ['STAND', 'NONE'], walking: ['WALK'], sleep: ['SLEEP'], battle: ['STAND'] }[que] || [];
+      nombre = Object.keys(P).find(k => (que === 'battle') === !!P[k].isBattle && (P[k].poseTypes || []).some(t => tipos.includes(t)));
+      if (!nombre && que === 'battle') nombre = Object.keys(P).find(k => P[k].isBattle);
+    }
+    if (!nombre) return null;
+    const clips = (P[nombre].animations || []).map(partePoser).filter(x => x && skin.anim.animations[x.clip]).map(x => x.clip);
+    return { nombre, clips, def: P[nombre] };
+  };
+  // una acción (physical, special, status, cry, faint, recoil… o un clip): {clip, tipo}
+  S.accion = function (skin, postura, que) {
+    const nombres = [postura && postura.def.namedAnimations && postura.def.namedAnimations[que], skin.poser && skin.poser.animations && skin.poser.animations[que]];
+    for (const s of nombres) { const x = s && partePoser(s); if (x && skin.anim.animations[x.clip]) return x; }
+    // un GESTO (quirk) se SUMA a su postura, como en el juego (tomado por primaria, sus deltas sustituían a la postura)
+    const P = (skin.poser && skin.poser.poses) || {};
+    for (const s of [].concat((postura && postura.def.quirks) || [], ...Object.values(P).map(p => p.quirks || []))) {
+      const m = String(s).match(/q\.bedrock_quirk\(\s*'([^']+)'\s*,\s*'([^']+)'/), clip = m && 'animation.' + m[1] + '.' + m[2];
+      if (m && m[2] === que && skin.anim.animations[clip]) return { clip, tipo: 'add' };
+    }
+    const k = Object.keys(skin.anim.animations).find(n => n.split('.').pop() === que);
+    return k ? { clip: k, tipo: 'sym' } : null;
+  };
+
+  S.cargaTex = url => new Promise((ok, mal) => new THREE.TextureLoader().load(url, t => { t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.generateMipmaps = false; t.encoding = THREE.sRGBEncoding; t.flipY = true; t.needsUpdate = true; ok(t); }, undefined, () => mal(new Error('no carga ' + url))));
+
+  // postura de pie y de combate con las animaciones que haya (cuando no se tiene el poser de Cobblemon)
+  S.poserDeSerie = function (skin, nombres) {
+    const busca = re => nombres.find(n => re.test(n)), pie = busca(/\.ground_idle$/) || busca(/(^|[._])idle$/) || busca(/idle/), lucha = busca(/\.battle_idle$/);
+    const q = n => { const [, g, ...x] = n.split('.'); return ["q.bedrock('" + g + "','" + x.join('.') + "')"]; };
+    if (pie) skin.poser = { poses: Object.assign({ standing: { poseTypes: ['STAND', 'NONE'], animations: q(pie) } }, lucha ? { battle: { isBattle: true, poseTypes: ['STAND'], animations: q(lucha) } } : {}) };
+  };
+  // un modelo suelto (del repositorio de Cobblemon o arrastrado) como si fuera una skin. Las imágenes, en data URL.
+  // Lo que falte no es un error: se avisa en `avisos` (sin-animacion, sin-textura, textura-rota) y se ve igualmente.
+  S.deModelo = async function ({ geo, textura, shiny, capas, animacion, nombre }) {
+    const g = geo && geo['minecraft:geometry']; if (!Array.isArray(g) || !g[0] || !Array.isArray(g[0].bones)) throw new Error('El archivo no es un modelo de Cobblemon (.geo.json)');
+    const avisos = [], imgs = {}, pon = u => { const k = 'i' + Object.keys(imgs).length; imgs[k] = u; return k; };
+    const vale = async u => { try { (await S.cargaTex(u)).dispose(); return true; } catch (e) { return false; } };
+    const relleno = () => { const d = g[0].description || {}, c = document.createElement('canvas'); c.width = Math.min(1024, d.texture_width || 64); c.height = Math.min(1024, d.texture_height || 64); const x = c.getContext('2d');
+      x.fillStyle = '#b9bdc6'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#a5aab5'; for (let i = 0; i < c.width; i += 4) for (let j = (i / 4 % 2) * 4; j < c.height; j += 8) x.fillRect(i, j, 4, 4); return c.toDataURL(); };
+    if (!textura) { avisos.push('sin-textura'); textura = relleno(); } else if (!await vale(textura)) { avisos.push('textura-rota'); textura = relleno(); }
+    if (shiny && !await vale(shiny)) shiny = null;
+    const serie = (fs, tr) => ({ fps: fs.length > 1 ? 8 : 0, frames: fs.map(pon), translucida: !!tr }), buenas = [];
+    for (const c of capas || []) { if (!(await Promise.all(c.frames.map(vale))).every(Boolean)) continue; buenas.push(Object.assign({}, c, { shiny: c.shiny && (await Promise.all(c.shiny.map(vale))).every(Boolean) ? c.shiny : null })); }
+    const skin = { especie: nombre || 'modelo', aspecto: '', extras: [], avisos, geo, particulas: {}, poser: null, anim: { animations: (animacion && animacion.animations) || {} },
+      fuente: { imagen: async k => imgs[k] }, textura: serie([textura]), capas: buenas.map(c => serie(c.frames, true)) };
+    if (shiny) { skin.texturaShiny = serie([shiny]); skin.capasShiny = buenas.map((c, i) => c.shiny ? serie(c.shiny, true) : skin.capas[i]); }
+    const ns = Object.keys(skin.anim.animations).filter(n => n.split('.').length > 2);
+    if (!ns.length) { avisos.push('sin-animacion'); skin.poser = { poses: { standing: { poseTypes: ['STAND', 'NONE'], animations: [] } } }; }
+    else { S.poserDeSerie(skin, ns); if (!skin.poser) { const [, x, ...y] = ns[0].split('.'); skin.poser = { poses: { standing: { poseTypes: ['STAND', 'NONE'], animations: ["q.bedrock('" + x + "','" + y.join('.') + "')"] } } }; } }
+    return skin;
+  };
+})();

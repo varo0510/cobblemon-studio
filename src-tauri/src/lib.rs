@@ -1278,6 +1278,18 @@ fn list_models() -> Value {
 
 #[tauri::command]
 async fn get_model(geo: String) -> Result<Value, String> { en_hilo(move || get_model_impl(geo)).await? }
+// capas que brillan de un modelo (ojos, llamas): [{frames, shiny}] en data URL. Las rutas vienen en el índice
+// (tools/capas-indice.py). Una capa a la que le falte un fotograma se deja fuera entera: a medias parpadearía.
+fn capas_de(entry: &Value, leer: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Value {
+    let serie = |v: &Value| -> Option<Value> {
+        let fs = v.as_array().filter(|a| !a.is_empty())?;
+        fs.iter().map(|f| leer(f.as_str()?).ok().map(|b| json!(format!("data:image/png;base64,{}", b64(&b))))).collect::<Option<Vec<_>>>().map(Value::Array)
+    };
+    let vacio = vec![];
+    let capas = entry["capas"].as_array().unwrap_or(&vacio).iter().enumerate()
+        .filter_map(|(i, c)| serie(c).map(|f| json!({"frames": f, "shiny": serie(&entry["capasShiny"][i])}))).collect();
+    Value::Array(capas)
+}
 fn get_model_impl(geo: String) -> Result<Value, String> {
     let geo_bytes = get_asset(&geo)?;
     let geo_json: Value = serde_json::from_slice(&geo_bytes).map_err(|e| e.to_string())?;
@@ -1301,7 +1313,8 @@ fn get_model_impl(geo: String) -> Result<Value, String> {
         .map(|m| json!({"name": m.get("name"), "geo": m.get("geo")})).collect();
     let name = geo.rsplit('/').next().unwrap_or("").trim_end_matches(".geo.json").to_string();
     let has_shiny = !shiny.is_null();
-    Ok(json!({"geo": geo_json, "texture": texture, "shiny": shiny, "hasShiny": has_shiny,
+    let capas = entry.map(|e| capas_de(e, &|r| get_asset(r))).unwrap_or_else(|| json!([]));
+    Ok(json!({"geo": geo_json, "texture": texture, "shiny": shiny, "capas": capas, "hasShiny": has_shiny,
         "name": name, "variants": variants, "animation": animation, "geoRel": geo}))
 }
 
@@ -1862,6 +1875,16 @@ mod tests {
         assert_eq!(f("{\"pack\": {\"pack_format\": 48}}", 48), 48);
         assert_eq!(f("{\"pack\": {\"pack_format\": 15}}", 34), 15);
         assert_eq!(f("{\"pack\": {\"pack_format\": 48, \"supported_formats\": [34, 48]}}", 34), 48);
+    }
+    #[test]
+    fn capas_que_brillan() {
+        let leer = |r: &str| if r.contains("falta") { Err("no".to_string()) } else { Ok(b"ABC".to_vec()) };
+        let v = capas_de(&json!({"capas": [["a.png"], ["f1.png", "f2.png"], ["x.png", "falta.png"]], "capasShiny": [null, ["s1.png", "s2.png"], null]}), &leer);
+        assert_eq!(v.as_array().unwrap().len(), 2, "{}", v);
+        assert_eq!(v[0]["frames"][0], "data:image/png;base64,QUJD");
+        assert!(v[0]["shiny"].is_null());
+        assert_eq!((v[1]["frames"].as_array().unwrap().len(), v[1]["shiny"].as_array().unwrap().len()), (2, 2));
+        assert_eq!(capas_de(&json!({"name": "x"}), &leer), json!([]));
     }
     #[test]
     fn guardar_fotos() {

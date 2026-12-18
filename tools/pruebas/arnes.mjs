@@ -75,7 +75,7 @@ export function fin() { process.exitCode = fallos ? 1 : 0; if (fallos) console.l
 
 // ---- lanzador: las pruebas, de tres en tres; lo que midan velocidad va aparte, sola
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const pide = process.argv.slice(2), todas = fs.readdirSync(AQUI).filter(f => f.endsWith('.mjs') && !/^(arnes|nativo|app)\.mjs$/.test(f)).map(f => f.slice(0, -4));
+  const pide = process.argv.slice(2), todas = fs.readdirSync(AQUI).filter(f => f.endsWith('.mjs') && !/^(arnes|nativo|app|velocidad)\.mjs$/.test(f)).map(f => f.slice(0, -4));
   const cola = pide.length ? pide.slice() : todas, malas = []; const t0 = Date.now();
   const corre = async () => { for (let p; (p = cola.shift());) { let s = ''; const h = spawn(process.execPath, ['--experimental-websocket', '--no-warnings', path.join(AQUI, p + '.mjs')]); h.stdout.on('data', d => s += d); h.stderr.on('data', d => s += d);
     const c = await new Promise(r => h.on('close', r)); if (c) malas.push(p); console.log((c ? 'FALLA ' : 'PASA  ') + p + '\n' + s.trimEnd()); } };
