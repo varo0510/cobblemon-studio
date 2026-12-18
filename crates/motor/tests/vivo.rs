@@ -1,0 +1,102 @@
+//! Con la tarjeta de verdad y un Pokémon inventado. Sin tarjeta, se salta.
+use lector::fuente::{Almacen, escribe};
+use lector::indice::Indice;
+use lector::skin::{Biblioteca, Origen};
+use motor::camara::{Medida, Puesta};
+use motor::escena::{Actor, Escena};
+use motor::posa::Figura;
+use motor::{Motor, PASADAS, Pedido, Vivo};
+use std::sync::Arc;
+
+fn inventado() -> (Escena, Figura) {
+    let d = std::env::temp_dir().join(format!("motor_vivo_{}", std::process::id()));
+    let geo = r#"{"minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"body","cubes":[{"origin":[-5,0,-6],"size":[10,16,12],"uv":[0,0]}]},{"name":"head","parent":"body","pivot":[0,16,0],"cubes":[{"origin":[-3,16,-6],"size":[6,6,6],"uv":[0,0]}]}]}]}"#;
+    let anim = r#"{"animations":{"animation.x.ground_idle":{"loop":true,"animation_length":1,"bones":{"head":{"rotation":{"0":[0,0,0],"0.5":[0,60,0],"1":[0,0,0]}}}}}}"#;
+    let mut png = Vec::new();
+    // un PNG de 1×1 naranja
+    png.extend(include_bytes!("naranja.png"));
+    for (n, b) in [("x.geo.json", geo.as_bytes()), ("x.animation.json", anim.as_bytes()), ("x.png", &png)] {
+        escribe(&d.join("assets/cobblemon").join(n), b).unwrap();
+    }
+    let b = Biblioteca::nueva(Indice::default(), Almacen::Vacio);
+    let fuente = Origen::Suelto { raiz: d.clone(), rel: "x.geo.json".into() };
+    let skin = b.abre(&fuente, false).unwrap();
+    let a: Actor = serde_json::from_value(serde_json::json!({"id": 7, "fuente": fuente, "t": 0.2})).unwrap();
+    let _ = std::fs::remove_dir_all(&d);
+    (Escena { actores: vec![a.clone()], ..Default::default() }, Figura::nueva(a, Arc::new(skin)))
+}
+
+#[test]
+fn la_vista_quieta_es_la_foto() {
+    let Ok(mut m) = Motor::nuevo(false) else { return };
+    let (mut es, mut f) = inventado();
+    es.camara = Some(Motor::camara(&es, std::slice::from_ref(&f), 1.5));
+    let mut v = Vivo::default();
+    let fs = std::slice::from_ref(&f);
+    let mut quedan = m.vista(&mut v, &es, fs, 300, 200, true).unwrap();
+    let mut n = 0;
+    while quedan {
+        quedan = m.vista(&mut v, &es, fs, 300, 200, false).unwrap();
+        n += 1;
+    }
+    assert!(v.acabada() && n == PASADAS);
+    let (a, b) = (m.baja_vista(&v).unwrap(), m.foto(&es, fs, &Pedido::nuevo(300, 200)).unwrap());
+    assert!(a.rgba.iter().zip(&b.rgba).all(|(x, y)| x.abs_diff(*y) <= 1), "lo que se ve no es lo que se guarda");
+    // al cambiar, vuelve a empezar, y animado se mueve
+    f.avanza(0.5);
+    assert!(m.vista(&mut v, &es, std::slice::from_ref(&f), 300, 200, true).unwrap() && !v.acabada());
+    assert!(m.baja_vista(&v).unwrap() != a);
+}
+
+#[test]
+fn tocar_partes() {
+    let (es, f) = inventado();
+    let fs = std::slice::from_ref(&f);
+    let (c, m) = (Motor::camara(&es, fs, 1.0), Medida::de(fs));
+    let p = Puesta::nueva(&c, m.medio(), m.radio());
+    let toca = |x, y| f.toca(p.ojo, p.rayo(x, y, 1.0)).map(|t| (t.actor, f.skin.modelo.huesos[t.hueso].nombre.clone()));
+    assert_eq!(toca(0.0, -0.3), Some((7, "body".into())));
+    assert_eq!(toca(0.0, 0.62), Some((7, "head".into())));
+    assert_eq!(toca(-0.95, 0.9), None);
+}
+
+#[test]
+fn girar_una_parte_con_el_raton() {
+    let (es, mut f) = inventado();
+    let c = Motor::camara(&es, std::slice::from_ref(&f), 1.0);
+    let cabeza = f.skin.modelo.hueso("head").unwrap();
+    let hacia = |f: &Figura| f.en.huesos[cabeza].transform_vector3(glam::DVec3::NEG_Z).normalize();
+    let (g, antes) = (f.agarra(cabeza, c.giro), hacia(&f));
+    assert_eq!(g.gira(0.0, 0.0), [0.0; 3]);
+    f.actor.pose.insert("head".into(), g.gira(100.0, 0.0)); // 1 radián alrededor de la vertical
+    f.lleva(f.t, false);
+    let quiere = glam::DQuat::from_rotation_y(1.0) * antes;
+    assert!((hacia(&f) - quiere).length() < 0.01, "{:?} {quiere:?}", hacia(&f));
+    // y desde ahí, hacia abajo
+    let g = f.agarra(cabeza, c.giro);
+    let antes = hacia(&f);
+    f.actor.pose.insert("head".into(), g.gira(0.0, 60.0));
+    f.lleva(f.t, false);
+    let quiere = glam::DQuat::from_axis_angle(motor::camara::ejes(c.giro, 0.0).der, 0.6) * antes;
+    assert!((hacia(&f) - quiere).length() < 0.01);
+}
+
+#[test]
+fn lo_senalado_solo_se_ve_en_la_vista_y_el_fondo_se_marca() {
+    let Ok(mut m) = Motor::nuevo(false) else { return };
+    let (mut es, f) = inventado();
+    es.camara = Some(Motor::camara(&es, std::slice::from_ref(&f), 1.0));
+    let fs = std::slice::from_ref(&f);
+    let antes = m.foto(&es, fs, &Pedido::nuevo(120, 120)).unwrap();
+    m.luce = Some((7, f.skin.modelo.hueso("head").unwrap()));
+    let mut v = Vivo::default();
+    m.vista(&mut v, &es, fs, 120, 120, true).unwrap();
+    let vista = m.baja_vista(&v).unwrap();
+    let claros = vista.rgba.iter().zip(&antes.rgba).filter(|(a, b)| **a > b.saturating_add(15)).count();
+    assert!(claros > 300, "la parte señalada no se aclara: {claros}");
+    assert!(m.foto(&es, fs, &Pedido::nuevo(120, 120)).unwrap() == antes, "la foto guardada lleva la parte señalada");
+    let marcada = m.foto(&es, fs, &Pedido { marca: true, ..Pedido::nuevo(120, 120) }).unwrap();
+    let (fondo, resto) = marcada.pixeles().fold((0, 0), |(a, b), p| (a + (p[3] == 253) as u32, b + (p[3] == 255) as u32));
+    assert!(marcada.rgba[3] == 253 && fondo > 3000 && resto > 1500, "{fondo} {resto}");
+    assert!(marcada.pixeles().zip(antes.pixeles()).all(|(a, b)| a[..3] == b[..3]), "marcar el fondo cambia los colores");
+}

@@ -1,0 +1,3 @@
+# Al publicar (MSVC), sin depender de que el equipo tenga las bibliotecas de Visual C++
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

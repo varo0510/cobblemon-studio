@@ -1,53 +1,37 @@
+# Al subir una etiqueta vX.Y.Z: compila, prueba, hace el instalador, lo firma y lo deja en borrador. Al publicarlo, quien tenga la app la recibe sola.
+# La firma usa la misma clave que Cobblemon Studio 0.x (secretos del repositorio): así también le llega a quien tenga aquella.
 name: release
-
-# Publica una release firmada al hacer push de una etiqueta vX.Y.Z.
-# GitHub compila en Windows (MSVC), firma con la clave del updater y sube
-# el instalador NSIS + latest.json → los usuarios se autoactualizan al abrir.
-
-on:
-  push:
-    tags:
-      - 'v*'
-
-permissions:
-  contents: write
-
+on: { push: { tags: ['v*'] } }
+permissions: { contents: write }
 jobs:
   release:
     runs-on: windows-latest
+    defaults: { run: { shell: bash } }
+    env: { GH_TOKEN: '${{ github.token }}' }
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Node
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-
-      - name: Rust (stable, MSVC)
-        uses: dtolnay/rust-toolchain@stable
-
-      - name: Cache de Rust
-        uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
-
-      - name: Dependencias frontend
-        run: npm ci
-
-      - name: Build + firma + Release
-        uses: tauri-apps/tauri-action@v0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        with:
-          tagName: ${{ github.ref_name }}
-          releaseName: 'Cobblemon Studio ${{ github.ref_name }}'
-          releaseBody: |
-            Descarga el instalador `*_x64-setup.exe`. A partir de esta versión la app se autoactualiza al abrir.
-
-            ⚠️ **Windows mostrará "Editor desconocido" (SmartScreen)** — es normal en una app nueva sin firmar, no es peligrosa (el código es público).
-            Para instalar: en el aviso azul pulsa **Más información → Ejecutar de todas formas**. Si el navegador bloquea la descarga: **··· → Conservar → Conservar de todas formas**.
-          releaseDraft: false
-          prerelease: false
+      - uses: actions/checkout@v5
+      - name: La etiqueta es la versión
+        run: |
+          v=$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2); [ "v$v" = "$GITHUB_REF_NAME" ]; echo "V=$v" >> "$GITHUB_ENV"
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      # (sin tarjeta gráfica ni los modelos, las que pintan se saltan solas)
+      - run: cargo test --workspace --locked
+      - run: cargo build --release --locked -p app
+      - name: Instalador
+        run: |
+          command -v makensis || [ -x "/c/Program Files (x86)/NSIS/makensis.exe" ] || choco install nsis -y --no-progress
+          export PATH="$PATH:/c/Program Files (x86)/NSIS" MSYS2_ARG_CONV_EXCL='/'
+          mkdir salida; w=$(cygpath -w "$PWD")
+          makensis /INPUTCHARSET UTF8 /V2 "/DVERSION=$V" "/DEXE=$w\\target\\release\\cobblemon-studio.exe" "/DSALIDA=$w\\salida\\Cobblemon.Studio_${V}_x64-setup.exe" instalador/instalador.nsi
+      - name: Firma
+        env: { TAURI_SIGNING_PRIVATE_KEY: '${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}', TAURI_SIGNING_PRIVATE_KEY_PASSWORD: '${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}' }
+        run: npx --yes @tauri-apps/cli@2 signer sign "salida/Cobblemon.Studio_${V}_x64-setup.exe"
+      - name: Publicar
+        run: |
+          f="salida/Cobblemon.Studio_${V}_x64-setup.exe"; u="https://github.com/$GITHUB_REPOSITORY/releases/download/v$V/$(basename "$f")"
+          jq -n --arg v "$V" --arg u "$u" --rawfile s "$f.sig" --arg d "$(date -u +%FT%TZ)" '($s|rtrimstr("\n")) as $s | {version:$v, notes:"", pub_date:$d, platforms:({signature:$s,url:$u} as $p | {"windows-x86_64":$p,"windows-x86_64-nsis":$p})}' > salida/latest.json
+          # (la comprueba la propia app antes de que salga: con otra firma, nadie podría actualizarse)
+          ESTUDIO_INSTALADOR="$PWD/$f" ESTUDIO_FIRMA="$(cat "$f.sig")" cargo test --locked -p app --lib la_firma_de_lo_que_se_publica -- --ignored
+          # (en borrador: se mira y se publica a mano con `gh release edit vX.Y.Z --draft=false --latest`)
+          gh release create "v$V" "$f" "$f.sig" salida/latest.json --title "Cobblemon Studio $V" --notes-file instalador/notas.md --draft

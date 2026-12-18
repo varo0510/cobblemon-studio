@@ -1,0 +1,30 @@
+[package]
+name = "app"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+[[bin]]
+name = "cobblemon-studio"
+path = "src/main.rs"
+[dependencies]
+lector = { path = "../lector" }
+motor = { path = "../motor" }
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+glam.workspace = true
+eframe = { version = "0.38", default-features = false, features = ["wgpu", "default_fonts", "accesskit"] }
+raw-window-handle = "0.6"
+minisign-verify = "0.2"
+base64 = "0.22"
+ureq.workspace = true
+rfd = { version = "0.18", default-features = false }
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Media_MediaFoundation", "Win32_System_Com", "Win32_System_LibraryLoader", "Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
+[build-dependencies]
+winresource = "0.1"
+[dev-dependencies]
+egui_kittest = { version = "0.38", features = ["wgpu", "eframe"] }
+sha2 = "0.10"
+zip = { version = "4", default-features = false, features = ["deflate"] }
+image = { version = "0.25", default-features = false, features = ["gif"] }
