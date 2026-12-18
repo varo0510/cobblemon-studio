@@ -740,7 +740,7 @@ function frameSelected(){ if(sel<0||!actors[sel]) return; stage.updateMatrixWorl
   camera.position.set(c.x+r*0.7, c.y+s.y*0.15+r*0.5, c.z+r*1.8); controls.target.copy(c); controls.update();
   if(camera.isOrthographicCamera){ camera.zoom=1; orthoSize=r*0.95; updateCamAspect((canvas.clientWidth||1)/(canvas.clientHeight||1)); } tcResize(); }
 function toggleGizmoVisible(){ userGizmoHidden=!userGizmoHidden; }
-function setActorAnim(name){ const a=actors[sel]; if(!a)return; a.clip=window.buildAnimClip(a.animation,name); a.animStart=performance.now(); a.animOn=true; a.frameT=0; renderActorProps(); }
+function setActorAnim(name){ const a=actors[sel]; if(!a)return; if(window.resetToRest) window.resetToRest(a.model); /* el clip solo escribe SUS huesos: sin esto, los de la animación anterior se quedaban puestos */ a.clip=window.buildAnimClip(a.animation,name); a.animStart=performance.now(); a.animOn=true; a.frameT=0; renderActorProps(); }
 function toggleActorAnim(){ const a=actors[sel]; if(!a)return; a.animOn=!a.animOn; if(a.animOn){ a.animStart=performance.now()-(a.frameT||0)*1000; } else { a.frameT=((performance.now()-a.animStart)/1000)%((a.clip&&a.clip.length)||1); } renderActorProps(); }
 function setFrame(v){ const a=actors[sel]; if(!a||!a.clip)return; a.frameT=+v; a.animOn=false; const b=$('acPlay'); if(b) b.textContent='▶'; }   // congelar pose en un frame concreto
 
