@@ -24,7 +24,8 @@ function setShape(p, f, t) {
   p.set([t[0],t[1],f[2], f[0],t[1],f[2], t[0],f[1],f[2], f[0],f[1],f[2]], 60);  // north
 }
 
-// Layout box-uv canonico. size puede ser NEGATIVO (= flip), NO lo normalices.
+// Layout box-uv canonico, como Minecraft (ModelPart.Cuboid): el tamaño tal cual, con sus decimales y con su signo. En negativo la
+// textura se lee hacia atrás desde el uv (burbujas, bocas por dentro, brillos): con Math.abs o redondeando leía otra parte.
 function boxUVRects(u, v, w, h, d) {
   const R = (fx, fy, sx, sy) => [u + fx, v + fy, u + fx + sx, v + fy + sy];
   return {
@@ -112,9 +113,9 @@ function buildCubeGeometry(cube, TW, TH) {
 
   const uvAttr = geom.attributes.uv;
   if (Array.isArray(cube.uv)) { // BOX UV
-    const w = Math.floor(Math.abs(size[0])), h = Math.floor(Math.abs(size[1])), d = Math.floor(Math.abs(size[2]));
-    let rects = boxUVRects(cube.uv[0], cube.uv[1], w, h, d);
-    if (cube.mirror) { for (const k in rects) { const r = rects[k]; rects[k] = [r[2], r[1], r[0], r[3]]; } }
+    let rects = boxUVRects(cube.uv[0], cube.uv[1], size[0], size[1], size[2]);
+    // espejo: cada cara al revés, y los dos lados cambiados (el juego intercambia las x del cubo entero)
+    if (cube.mirror) { [rects.east, rects.west] = [rects.west, rects.east]; for (const k in rects) { const r = rects[k]; rects[k] = [r[2], r[1], r[0], r[3]]; } }
     FACE_ORDER.forEach((fk, i) => writeFaceUV(uvAttr, i, rects[fk], TW, TH, 0));
   } else if (cube.uv && typeof cube.uv === 'object') { // PER-FACE UV
     FACE_ORDER.forEach((fk, i) => {

@@ -79,6 +79,8 @@
       m.onBeforeCompile = (x, rr) => { if (antes) antes(x, rr); x.fragmentShader = x.fragmentShader.replace('gl_FragColor = vec4( outgoingLight, diffuseColor.a );',
         'float tope_ = max( outgoingLight.r, max( outgoingLight.g, outgoingLight.b ) ); if ( tope_ > .7 ) outgoingLight *= ( .7 + .23 * ( 1. - exp( ( .7 - tope_ ) / .23 ) ) ) / tope_;\n gl_FragColor = vec4( outgoingLight, diffuseColor.a );'); };
     }
+    // como el juego: desde el 10 % de opacidad un píxel se ve, y si la capa no es translúcida, entero
+    function entera(m) { const antes = m.onBeforeCompile; m.onBeforeCompile = (x, rr) => { if (antes) antes(x, rr); x.fragmentShader = x.fragmentShader.replace('#include <alphatest_fragment>', '#include <alphatest_fragment>\n diffuseColor.a = 1.;'); }; }
     const actores = new Map();   // id → {clave, skin, grupo, modelo, …}
     const huesosDe = m => { const h = {}; m.traverse(o => { if (o.userData.rest && o.name) h[o.name] = o; }); return h; };
     const esPlano = m => { m.geometry.computeBoundingBox(); const s = m.geometry.boundingBox.getSize(V()); return Math.min(s.x, s.y, s.z) < 0.06; };
@@ -96,12 +98,12 @@
         a.modelo = window.geoToThreeGroup(skin.geo, a.tex.normal.base[0]); a.grupo = new THREE.Group(); a.grupo.add(a.modelo); a.huesos = huesosDe(a.modelo);
         const mallas = a.mallas = []; a.modelo.traverse(o => { if (o.isMesh) { mallas.push(o); a.mat = o.material; } });
         if (!a.mat) a.mat = new THREE.MeshLambertMaterial({ map: a.tex.normal.base[0] });
-        hombro(a.mat); a.mat.side = THREE.FrontSide; a.mat.shadowSide = THREE.FrontSide;   // como el juego (`entityCutout`): no se dibujan las caras vistas por detrás
+        hombro(a.mat); entera(a.mat); a.mat.alphaTest = skin.corte || 0.1; a.mat.side = THREE.FrontSide; a.mat.shadowSide = THREE.FrontSide;   // como el juego (`entityCutout`): no se dibujan las caras vistas por detrás
         // lo que brilla: mallas hijas con su color a plena luz, encima (desplazamiento de profundidad mínimo: con más, los párpados escondidos asoman)
         // y lo que no brilla (cristales, velos), igual pero con la luz de la escena
-        a.capas = capasV.map((c, i) => { const m = new (c.brilla ? THREE.MeshBasicMaterial : THREE.MeshLambertMaterial)({ map: a.tex.normal.capas[i][0], transparent: true, depthWrite: false, side: THREE.FrontSide, alphaTest: c.translucida ? 0.02 : 0.5, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -2 });
-          if (window.uvCentroid) window.uvCentroid(m); if (!c.brilla) hombro(m); m.userData.brilla = c.brilla; return m; }); a.velos = [];
-        a.negro = new THREE.MeshBasicMaterial({ color: 0x000000, map: a.tex.normal.base[0], alphaTest: 0.5, side: THREE.FrontSide });
+        a.capas = capasV.map((c, i) => { const m = new (c.brilla ? THREE.MeshBasicMaterial : THREE.MeshLambertMaterial)({ map: a.tex.normal.capas[i][0], transparent: true, depthWrite: false, side: c.translucida && !c.brilla && !c.soloDelante ? THREE.DoubleSide : THREE.FrontSide, alphaTest: 0.1, polygonOffset: true, polygonOffsetFactor: 0, polygonOffsetUnits: -2 });
+          if (window.uvCentroid) window.uvCentroid(m); if (!c.brilla) hombro(m); if (!c.translucida) entera(m); m.userData.brilla = c.brilla; return m; }); a.velos = [];
+        a.negro = new THREE.MeshBasicMaterial({ color: 0x000000, map: a.tex.normal.base[0], alphaTest: skin.corte || 0.1, side: THREE.FrontSide });
         for (const o of mallas) { o.castShadow = true; o.userData.plano = esPlano(o); for (const m of a.capas) { const e = new THREE.Mesh(o.geometry, m); e.userData.emisiva = true; e.renderOrder = m.userData.brilla ? 2 : 3; o.add(e); if (!m.userData.brilla) a.velos.push(e); } }
         for (const n of Object.keys(skin.anim.animations)) a.clips[n] = window.buildAnimClip(skin.anim, n);
         // los localizadores (de donde salen las partículas), colgados de su hueso
