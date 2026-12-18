@@ -10,3 +10,9 @@ export function nativo(modelos = {}) {
     read_pack_image: ({ path: p, rel }) => { try { return { base64: fs.readFileSync(path.join(p, rel)).toString('base64') }; } catch (e) { return { error: 'no encontrado' }; } },
   };
 }
+// get_model leyendo un clon local de cobblemon-assets (para capturas y barridos)
+export function deRepo(REPO) {
+  const modelos = nativo().list_models().models, url = r => { const p = path.join(REPO, r || '-'); return r && fs.existsSync(p) ? 'data:image/png;base64,' + fs.readFileSync(p).toString('base64') : null; };
+  return ({ geo }) => { const m = modelos.find(x => x.geo === geo), an = path.join(REPO, m.anim || geo.replace('.geo.json', '.animation.json')), serie = c => c && c.length ? c.map(url) : null;
+    return { geo: JSON.parse(fs.readFileSync(path.join(REPO, geo), 'utf8')), texture: url(m.tex), shiny: url((m.tex || '').replace('.png', '_shiny.png')), capas: (m.capas || []).map((c, i) => ({ frames: serie(c), shiny: serie((m.capasShiny || [])[i]) })), animation: fs.existsSync(an) ? JSON.parse(fs.readFileSync(an, 'utf8')) : null, name: m.name }; };
+}

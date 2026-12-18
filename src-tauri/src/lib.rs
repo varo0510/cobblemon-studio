@@ -1278,6 +1278,10 @@ fn list_models() -> Value {
 
 #[tauri::command]
 async fn get_model(geo: String) -> Result<Value, String> { en_hilo(move || get_model_impl(geo)).await? }
+// la animación de un modelo: la que diga el índice (las variantes macho/hembra comparten la de la especie) o la de su nombre
+fn anim_de(entry: Option<&Value>, geo: &str) -> String {
+    entry.and_then(|e| e["anim"].as_str()).map(|s| s.to_string()).unwrap_or_else(|| geo.replace(".geo.json", ".animation.json"))
+}
 // capas que brillan de un modelo (ojos, llamas): [{frames, shiny}] en data URL. Las rutas vienen en el índice
 // (tools/capas-indice.py). Una capa a la que le falte un fotograma se deja fuera entera: a medias parpadearía.
 fn capas_de(entry: &Value, leer: &dyn Fn(&str) -> Result<Vec<u8>, String>) -> Value {
@@ -1305,7 +1309,7 @@ fn get_model_impl(geo: String) -> Result<Value, String> {
         if let Ok(b) = get_asset(&tex) { texture = json!(format!("data:image/png;base64,{}", b64(&b))); }
         if let Ok(b) = get_asset(&tex.replace(".png", "_shiny.png")) { shiny = json!(format!("data:image/png;base64,{}", b64(&b))); }
     }
-    let animation = get_asset(&geo.replace(".geo.json", ".animation.json")).ok()
+    let animation = get_asset(&anim_de(entry, &geo)).ok()
         .and_then(|b| serde_json::from_slice::<Value>(&b).ok()).unwrap_or(Value::Null);
     let dir = geo.rsplit_once('/').map(|(d, _)| d).unwrap_or("");
     let variants: Vec<Value> = models.iter()
@@ -1875,6 +1879,15 @@ mod tests {
         assert_eq!(f("{\"pack\": {\"pack_format\": 48}}", 48), 48);
         assert_eq!(f("{\"pack\": {\"pack_format\": 15}}", 34), 15);
         assert_eq!(f("{\"pack\": {\"pack_format\": 48, \"supported_formats\": [34, 48]}}", 34), 48);
+    }
+    #[test]
+    fn animacion_compartida() {
+        assert_eq!(anim_de(Some(&json!({"anim": "a/floatzel.animation.json"})), "a/floatzel_male.geo.json"), "a/floatzel.animation.json");
+        assert_eq!(anim_de(Some(&json!({"name": "x"})), "a/x.geo.json"), "a/x.animation.json");
+        assert_eq!(anim_de(None, "a/x.geo.json"), "a/x.animation.json");
+        // en el índice de verdad, casi todos los modelos con sexo tienen que apuntar a la suya
+        let i = index(); let ms = i["models"].as_array().unwrap();
+        assert!(ms.iter().find(|m| m["name"] == "bulbasaur_male").unwrap()["anim"].as_str().unwrap().ends_with("bulbasaur.animation.json"));
     }
     #[test]
     fn capas_que_brillan() {
