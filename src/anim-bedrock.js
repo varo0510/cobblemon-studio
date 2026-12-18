@@ -2,7 +2,7 @@
 // Reproductor de animación Bedrock (.animation.json) para el visor de Cobblemon Studio.
 // Soporta: canales rotation/position/scale como (a) arrays [x,y,z] de números o
 // expresiones MoLang, (b) keyframes {tiempo:[..]} con interpolación lineal.
-// MoLang: math.sin/cos (en GRADOS), math.* básicas, query.anim_time. Lo desconocido -> 0.
+// MoLang: math.sin/cos (en GRADOS), math.* básicas, query.anim_time, variable.age_in_ticks. Lo desconocido -> 0.
 // La animación se aplica ENCIMA de la pose de reposo (g.userData.rest) que deja
 // geoToThreeGroup, con el mismo espejo X de handedness (negar X,Y de rotación y X de posición).
 // ============================================================================
@@ -25,6 +25,7 @@
     let s = String(src).toLowerCase();
     s = s.replace(/\b(query|q)\.anim_time\b/g, '(t)')
          .replace(/\b(query|q)\.life_time\b/g, '(t)')
+         .replace(/\b(variable|v)\.age_in_ticks\b/g, '((t)*20)')   // edad de la entidad (Cobblemon la da a toda animación: 20 ticks por segundo); con 0, lo que gira con ella (órbitas, corros de mariposas) se quedaba quieto
          .replace(/\b(query|q)\.[a-z_0-9.]+/g, '(0)')       // otras queries -> 0
          .replace(/\b(variable|v|temp)\.[a-z_0-9.]+/g, '(0)') // variables -> 0
          .replace(/\bmath\.pi\b/g, '(' + Math.PI + ')')

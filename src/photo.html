@@ -194,6 +194,7 @@
       <button class="tab" data-tab="luz" onclick="switchTab('luz')"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5.2 9.5A3.5 3.5 0 1 1 11 7c0 1.3-.7 2-1.3 2.6-.4.4-.7.8-.7 1.4H7c0-.6-.3-1-.7-1.4"/><path d="M6.3 13h3.4M6.8 14.4h2.4"/></svg><span>Luz</span></button>
       <button class="tab" data-tab="fondo" onclick="switchTab('fondo')"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.2" y="3.2" width="11.6" height="9.6" rx="1.4"/><circle cx="5.6" cy="6.2" r="1.1"/><path d="M2.6 11.5 6 8.2l2.2 2 2.4-2.6 2.8 3.1"/></svg><span>Fondo</span></button>
       <button class="tab" data-tab="marca" onclick="switchTab('marca')"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8.4 2.5H13a.9.9 0 0 1 .9.9v4.6a1 1 0 0 1-.3.7l-5.1 5.1a1 1 0 0 1-1.4 0L2.7 9.3a1 1 0 0 1 0-1.4l5.1-5.1a1 1 0 0 1 .6-.3z"/><circle cx="11" cy="5" r=".9"/></svg><span>Marca</span></button>
+      <button class="tab" data-tab="pro" onclick="switchTab('pro'); FotoPro.panelIniciar()" title="Fotos y GIF de presentación (calidad Sketchfab)"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.2l1.6 3.6 3.9.4-2.9 2.6.8 3.8L8 10.7l-3.4 1.9.8-3.8-2.9-2.6 3.9-.4z"/></svg><span>Pro</span></button>
       <button class="tab" data-tab="export" onclick="switchTab('export')"><svg class="ic" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 2.5v7.5M5.2 7.3 8 10l2.8-2.7"/><path d="M3 11.5v1.2a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1v-1.2"/></svg><span>Salida</span></button>
     </div>
     <div class="ph-tabwrap" id="phTabWrap">
@@ -351,6 +352,24 @@
       </section>
 
       <!-- ===== SALIDA ===== -->
+      <section data-tab="pro" hidden>
+        <div class="grp">
+          <div class="sec-h">Presentación de la skin</div>
+          <div class="muted" style="font-size:11px;line-height:1.45">Fotos y GIF listos para Ko-fi o Discord, con calidad de Sketchfab: luz de estudio, oclusión ambiental, las partículas y lo que brilla, antialias y GIF ligeros. Lee la skin del pack abierto (resolver y poser) y prepara las tomas solo. Sustituye lo que haya en la escena.</div>
+          <label class="pl">Skin</label>
+          <select id="proAsp" style="width:100%" onchange="FotoPro.panelSkin()"></select>
+          <label class="pl">Fondo</label>
+          <div class="row2" style="gap:8px;align-items:center"><label class="row2" style="font-size:12px;color:var(--dim)"><input type="checkbox" id="proFondoAuto" checked> Automático</label><input type="color" id="proFondo" value="#4d7d85" oninput="$('proFondoAuto').checked=false"></div>
+          <label class="pl">Luz</label>
+          <select id="proLuz" style="width:100%" onchange="FotoPro.luz(this.value)"><option value="estudio">Estudio (como Sketchfab)</option><option value="dramatica">Dramática</option></select>
+          <label class="pl">Tomas</label>
+          <div id="proTomas" class="qbtns" style="flex-wrap:wrap"></div>
+          <button class="btn small primary" id="proGo" onclick="FotoPro.panelHacer()" style="width:100%;justify-content:center;margin-top:10px" disabled>Hacer fotos y GIF…</button>
+          <div class="muted" id="proEstado" style="margin-top:6px;font-size:11px"></div>
+          <div class="muted" style="margin-top:10px;font-size:11px">Desde la consola: <code>npm run foto -- &lt;pack&gt; [aspecto]</code></div>
+        </div>
+      </section>
+
       <section data-tab="export" hidden>
         <div class="grp">
           <div class="sec-h">Tipo</div>
@@ -1064,4 +1083,5 @@ function updateExportBar(){ const dis=actors.length===0; ['footShot','recBtn','g
 restoreAcc(); restoreTab(); switchOut('foto');
 applyLights(); applyBg(); layoutCanvas(); renderActorList(); loadModels(); renderBgLib(); setCamType('ortho'); loop();   // cámara ortográfica por defecto
 </script>
+<script src="/foto-pro.js"></script>
 </body></html>

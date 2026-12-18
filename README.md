@@ -27,6 +27,57 @@ Para instalar igualmente:
 
 El aviso se irá reduciendo a medida que más gente la descargue. Más adelante el instalador podría firmarse para que no aparezca.
 
+## Fotos y GIF de presentación
+
+En el modo foto, la pestaña **Pro** hace la presentación de una skin del pack abierto con calidad de Sketchfab: luz de
+estudio, oclusión ambiental, sombra blanda, las **partículas** y las capas que brillan, texturas animadas, antialias,
+desenfoque de movimiento y GIF que caben en los 4 MB de Ko-fi. Lee la skin como Cobblemon (resolver → modelo y
+texturas; poser → posturas, ataques y transiciones) y prepara las tomas solo: portada, combate, en plena acción,
+espalda, cabeza, shiny, vuelta, entrada en combate, ataques y grito (solo las que la skin tiene).
+
+Lo mismo desde la consola (abre Chrome o Edge sin ventana; no hace falta abrir la app):
+
+```bash
+npm run foto -- <pack> [aspecto]                    # todas las tomas, en <carpeta de la skin>/fotos
+npm run foto -- <pack> motosierra --solo 01_portada,07_vuelta
+npm run foto -- <pack> vudu+mega                    # la Mega (o cualquier variación con más aspectos): mega_01_portada…
+npm run foto -- <pack> --receta tools/receta-ejemplo.json --salida fotos
+```
+
+`<pack>` es el resourcepack (la carpeta con `assets/`) o la carpeta que lo tiene dentro como `pack/`. Opciones:
+`--fondo #hex` (si no, el complementario del acento de la skin), `--luz estudio|dramatica`, `--especie`, `--ver`
+(con la ventana del navegador a la vista). La receta (`tools/receta-ejemplo.json`) fija las tomas a mano: `pose`
+(standing, battle, walking, sleep o el nombre de una postura del poser), `accion`/`acciones` (physical, special,
+status, cry… o un clip), `secuencia` (`pose`, `espera`, `transicion`, `accion`), `giro`, `elev`, `frac`, `hueso`
+(primer plano), `vuelta`, `vaiven`, `sigue` (la cámara sigue al modelo: saltos), `shiny`, `segundos`, `lado`.
+El motor es `src/foto-pro.js`.
+
+El fondo y la luz, en la receta:
+- **Fondo:** `fondo`, y para un DEGRADADO VERTICAL, como un cielo, `"plano": false, "degradado": "vertical"` con
+  `fondo` arriba y `borde` abajo. Sin `degradado` y con `plano: false`, sale el circular con viñeta.
+- **Luz:** `luzAjustes` cambia la de `luz`:
+  - `aces` y `expo` (el revelado de cine y la exposición);
+  - `sol`, `relleno` y `contra` (las intensidades de las tres luces), y `colSol` y `colContra`;
+  - `cielo`, `colCielo`, `suelo` y `colSuelo` (la luz del entorno, mejor tintada con el color del fondo);
+  - `sombra`;
+  - `rig` (dónde va cada luz respecto a la cámara). Con `back: [1.0, 0.55, 0.75]`, el contraluz va de lado y
+    dibuja el borde de la silueta con su color.
+- Ejemplo de degradado y luz con su contraluz: el lote «All Hallows' Eve» de Kyobble2.
+
+**Foto de GRUPO**, varias skins en la misma escena, con una cámara, el mismo suelo y las sombras de unas sobre otras:
+una receta con `packs` (un pack por skin: se sirven juntos) y `grupo`. Cada miembro lleva:
+- su skin: `especie` y `aspecto`;
+- su pose: `pose`, `accion` y `t` (si la acción es un gesto del poser, un *quirk*, se suma a la postura, como en el
+  juego);
+- su sitio en la escena: `x` y `z` en px del mundo, y `giro` en grados (0 = de cara a la cámara de frente);
+- su tamaño: `alto`, lo que mide en esa pose, o `escala`.
+
+Las `tomas` son fotos (`giro`, `elev`, `frac`, `fov`, `lado`, `muestras`). Ejemplo: `tools/receta-grupo-ejemplo.json`.
+
+```bash
+npm run foto -- --receta tools/receta-grupo-ejemplo.json --salida fotos
+```
+
 ## Desarrollo
 
 ```bash

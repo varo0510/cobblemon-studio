@@ -240,6 +240,22 @@ fn pack_detail(path: String) -> Value {
     json!({"exists": true, "path": abs.to_string_lossy(), "groups": groups, "total": total, "labels": labels})
 }
 
+// todos los ficheros bajo <path>/<sub> (rutas relativas a sub, con /): el panel Presentación del modo foto lo usa para
+// encontrar resolvers, posers, modelos, animaciones y PARTÍCULAS (pack_detail no lista las partículas)
+#[tauri::command]
+fn list_pack_files(path: String, sub: String) -> Value {
+    if sub.contains("..") { return json!([]); }
+    let base = Path::new(&path).join(sub.replace('\\', "/"));
+    let mut out: Vec<String> = Vec::new();
+    if base.is_dir() {
+        for entry in walkdir::WalkDir::new(&base).into_iter().filter_map(|e| e.ok()) {
+            if !entry.file_type().is_file() { continue; }
+            out.push(entry.path().strip_prefix(&base).unwrap_or(entry.path()).to_string_lossy().replace('\\', "/"));
+        }
+    }
+    json!(out)
+}
+
 #[tauri::command]
 fn read_pack_file(path: String, rel: String) -> Value {
     if rel.contains("..") { return json!({"error": "ruta inválida"}); }
@@ -1440,7 +1456,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             pick_folder, project_create, project_open, pack_info, list_models,
             get_model, write_pack, build_zips, open_folder, update_assets,
-            pack_detail, read_pack_file, read_pack_image, delete_file, pack_verify, write_file,
+            pack_detail, list_pack_files, read_pack_file, read_pack_image, delete_file, pack_verify, write_file,
             check_and_update, restart_app, set_unsaved, save_export,
             pack_doctor, doctor_apply_fixes, doctor_list_backups, doctor_restore_backup,
             export_pack_combined, export_pack_split
