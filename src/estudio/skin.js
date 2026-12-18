@@ -27,7 +27,7 @@
         return (cache = out); },
       texto: async rel => { const r = await inv('read_pack_file', { path: root, rel: 'assets/cobblemon/' + rel }); if (!r || r.error || r.text == null) throw new Error('no está: ' + rel); return r.text; },
       imagen: async rel => { const r = await inv('read_pack_image', { path: root, rel: 'assets/cobblemon/' + rel }); if (!r || !r.base64) throw new Error('no está: ' + rel); return 'data:image/png;base64,' + r.base64; },
-      deSerie: async especie => { try { const l = ((await inv('list_models', {})) || {}).models || [], m = l.find(x => x.name === especie); return m ? await inv('get_model', { geo: m.geo }) : null; } catch (e) { return null; } } };   // (modelo y animaciones de Cobblemon)
+      deSerie: async especie => { try { const l = ((await inv('list_models', {})) || {}).models || [], m = l.find(x => x.name === especie) || l.find(x => new RegExp('/\\d+_' + especie + '/').test(x.geo)); return m ? await inv('get_model', { geo: m.geo }) : null; } catch (e) { return null; } } };   // (modelo y animaciones de Cobblemon)
   };
   const quitaNs = s => String(s || '').replace(/^[a-z0-9_.-]+:/, '');
   const json5 = t => JSON.parse(String(t).replace(/^﻿/, ''));
@@ -47,9 +47,9 @@
       if (o.especie && quitaNs(r.species) !== o.especie) continue;
       for (const v of r.variations || []) {
         const asp = (v.aspects || []).filter(a => a !== 'shiny');
-        if (!asp.length || (o.aspecto && !asp.includes(o.aspecto))) continue;
+        if (o.aspecto === '' ? (v.aspects || []).length : !asp.length || (o.aspecto && !asp.includes(o.aspecto))) continue;
         if (!v.model && !v.texture) continue;
-        elegido = { res: r, rel, aspecto: o.aspecto || asp[0] }; break;
+        elegido = { res: r, rel, aspecto: o.aspecto === '' ? '' : o.aspecto || asp[0] }; break;
       }
       if (elegido) break;
     }
@@ -58,13 +58,13 @@
     // (Cobblemon aplica, en orden, cada variación cuyos aspectos tenga TODOS el Pokémon: con «vudu» no entra la de
     // «vudu + mega»; con «vudu + mega», sí, y pisa a la normal)
     const junta = shiny => { const tiene = new Set([asp, ...extras, ...(shiny ? ['shiny'] : [])]), out = {};
-      for (const v of vars) { const a = v.aspects || []; if (!a.length || !a.every(x => tiene.has(x))) continue;
+      for (const v of vars) { const a = v.aspects || []; if ((!a.length && asp) || !a.every(x => tiene.has(x))) continue;
         for (const k of ['model', 'poser', 'texture', 'layers']) if (v[k] != null) out[k] = v[k]; } return out; };
     // (una shiny con MODELO PROPIO —la ropa de invierno de Frieren y Fern— no es otra textura sobre el mismo modelo: con
     // `o.shiny` se lee la variación shiny entera, y `shinyAparte` avisa a la receta de que sus tomas van con esa)
-    const N0 = junta(false), S = junta(true), N = o.shiny ? S : N0;
+    const N0 = junta(false), conS = junta(true), N = o.shiny ? conS : N0;   // (no llamarla S: taparía al módulo)
     const skin = { especie: quitaNs(elegido.res.species), aspecto: asp, extras, fuente,
-      shinyAparte: !o.shiny && !!(S.model && N0.model && S.model !== N0.model) };
+      shinyAparte: !o.shiny && !!(conS.model && N0.model && conS.model !== N0.model) };
     // (una skin que solo cambia la TEXTURA no dice el modelo: es el de la especie, que está en la variación sin aspectos del
     // pack o, si el pack no la trae, en el propio Cobblemon)
     if (!N.model) {
@@ -85,7 +85,7 @@
     const tex = t => t == null ? null : (typeof t === 'string' ? { fps: 0, frames: [quitaNs(t)] } : { fps: t.fps || 8, frames: (t.frames || []).map(quitaNs) });
     const capas = ls => (ls || []).filter(l => l.emissive && l.texture).map(l => Object.assign(tex(l.texture), { translucida: !!l.translucent }));
     skin.textura = tex(N.texture); skin.capas = capas(N.layers);
-    if (S.texture && S.texture !== N.texture) { skin.texturaShiny = tex(S.texture); skin.capasShiny = capas(S.layers || N.layers); }
+    if (conS.texture && conS.texture !== N.texture) { skin.texturaShiny = tex(conS.texture); skin.capasShiny = capas(conS.layers || N.layers); }
     else if (skin.textura) { const sh = skin.textura.frames.map(f => f.replace(/(_\d+)?\.png$/, (m, n) => '_shiny' + (n || '') + '.png')); if (todos.includes(sh[0])) { skin.texturaShiny = { fps: skin.textura.fps, frames: sh }; skin.capasShiny = skin.capas; } }
     // el poser
     const pos = quitaNs(N.poser || '');
@@ -106,11 +106,11 @@
     return skin;
   };
 
-  S.aspectos = async function (fuente) {
+  S.aspectos = async function (fuente, todos) {   // `todos`: también las variaciones sin aspecto (un Pokémon nuevo)
     const out = [];
     for (const rel of (await fuente.lista()).filter(r => /^bedrock\/(pokemon\/resolvers|species)\/.+\.json$/.test(r))) {
       try { const r = json5(await fuente.texto(rel)); for (const v of r.variations || []) { const a = (v.aspects || []).filter(x => x !== 'shiny').join('+');
-          if (a && (v.model || v.texture) && !out.some(x => x.especie === quitaNs(r.species) && x.aspecto === a)) out.push({ especie: quitaNs(r.species), aspecto: a }); } } catch (e) {}
+          if ((a || (todos && !(v.aspects || []).length)) && (v.model || v.texture) && !out.some(x => x.especie === quitaNs(r.species) && x.aspecto === a)) out.push({ especie: quitaNs(r.species), aspecto: a }); } } catch (e) {}
     }
     return out;
   };
@@ -158,12 +158,14 @@
   };
   // un modelo suelto (del repositorio de Cobblemon o arrastrado) como si fuera una skin. Las imágenes, en data URL.
   // Lo que falte no es un error: se avisa en `avisos` (sin-animacion, sin-textura, textura-rota) y se ve igualmente.
+  // la textura gris que se pone cuando falta la buena
+  S.relleno = geo => { const d = geo['minecraft:geometry'][0].description || {}, c = document.createElement('canvas'); c.width = Math.min(1024, d.texture_width || 64); c.height = Math.min(1024, d.texture_height || 64); const x = c.getContext('2d');
+      x.fillStyle = '#b9bdc6'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#a5aab5'; for (let i = 0; i < c.width; i += 4) for (let j = (i / 4 % 2) * 4; j < c.height; j += 8) x.fillRect(i, j, 4, 4); return c.toDataURL(); };
   S.deModelo = async function ({ geo, textura, shiny, capas, animacion, nombre }) {
     const g = geo && geo['minecraft:geometry']; if (!Array.isArray(g) || !g[0] || !Array.isArray(g[0].bones)) throw new Error('El archivo no es un modelo de Cobblemon (.geo.json)');
     const avisos = [], imgs = {}, pon = u => { const k = 'i' + Object.keys(imgs).length; imgs[k] = u; return k; };
     const vale = async u => { try { (await S.cargaTex(u)).dispose(); return true; } catch (e) { return false; } };
-    const relleno = () => { const d = g[0].description || {}, c = document.createElement('canvas'); c.width = Math.min(1024, d.texture_width || 64); c.height = Math.min(1024, d.texture_height || 64); const x = c.getContext('2d');
-      x.fillStyle = '#b9bdc6'; x.fillRect(0, 0, c.width, c.height); x.fillStyle = '#a5aab5'; for (let i = 0; i < c.width; i += 4) for (let j = (i / 4 % 2) * 4; j < c.height; j += 8) x.fillRect(i, j, 4, 4); return c.toDataURL(); };
+    const relleno = () => S.relleno(geo);
     if (!textura) { avisos.push('sin-textura'); textura = relleno(); } else if (!await vale(textura)) { avisos.push('textura-rota'); textura = relleno(); }
     if (shiny && !await vale(shiny)) shiny = null;
     const serie = (fs, tr) => ({ fps: fs.length > 1 ? 8 : 0, frames: fs.map(pon), translucida: !!tr }), buenas = [];
@@ -177,7 +179,17 @@
     return skin;
   };
 
-  // DE DÓNDE SALE UN POKÉMON: {tipo:'cobblemon', geo, nombre} · {tipo:'pack', raiz, especie, aspecto} · {tipo:'archivo', clave}
+  // los modelos de una carpeta a los que no apunta ningún resolver: con la textura y la animación que se llamen como ellos
+  S.sueltos = async function (fuente) {
+    const l = await fuente.lista(), usados = new Set(); for (const r of l.filter(x => /^bedrock\/(pokemon\/resolvers|species)\/.+\.json$/.test(x))) { try { for (const v of json5(await fuente.texto(r)).variations || []) if (v.model) usados.add(quitaNs(v.model).replace(/\.geo$/, '')); } catch (e) {} }
+    return l.filter(r => /\.geo\.json$/.test(r)).map(r => ({ rel: r, nombre: r.split('/').pop().replace(/\.geo\.json$/, '') })).filter(x => !usados.has(x.nombre));
+  };
+  async function leeSuelto(fu, rel) {
+    const l = await fu.lista(), n = rel.split('/').pop().replace(/\.geo\.json$/, ''), busca = re => l.find(x => re.test(x.split('/').pop())), esc = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), img = async r => { try { return r ? await fu.imagen(r) : null; } catch (e) { return null; } };
+    const an = busca(new RegExp('^' + esc + '\\.animation\\.json$')); let animacion = null; try { if (an) animacion = json5(await fu.texto(an)); } catch (e) {}
+    const em = await img(busca(new RegExp('^' + esc + '(_emissive|_e)\\.png$'))); return S.deModelo({ nombre: n, geo: json5(await fu.texto(rel)), animacion, textura: await img(busca(new RegExp('^' + esc + '\\.png$'))), shiny: await img(busca(new RegExp('^' + esc + '_shiny\\.png$'))), capas: em ? [{ frames: [em], shiny: null }] : [] });
+  }
+  // DE DÓNDE SALE UN POKÉMON: {tipo:'cobblemon', geo, nombre} · {tipo:'pack', raiz, especie, aspecto} · {tipo:'suelto', raiz, rel} · {tipo:'archivo', clave}
   // (los archivos sueltos se dejan en Estudio.archivos[clave], que puede ser una promesa)
   Estudio.archivos = Estudio.archivos || {};
   const abiertas = new Map();
@@ -185,6 +197,7 @@
     const k = JSON.stringify(f) + (shiny && f.tipo === 'pack' ? '*' : ''), ya = abiertas.get(k); if (ya) return ya;
     const p = (async () => {
       if (f.tipo === 'pack') { const fu = S.fuenteCarpeta(f.raiz), o = { especie: f.especie, aspecto: f.aspecto }, s = await S.lee(fu, o); return shiny && s.shinyAparte ? S.lee(fu, Object.assign({ shiny: true }, o)) : s; }
+      if (f.tipo === 'suelto') return leeSuelto(S.fuenteCarpeta(f.raiz), f.rel);
       if (f.tipo === 'cobblemon') { const r = await Estudio.invoca('get_model', { geo: f.geo }); if (r && r.error) throw new Error(r.error); return S.deModelo({ geo: r.geo, textura: r.texture, shiny: r.shiny, capas: r.capas, animacion: r.animation, nombre: f.nombre || r.name }); }
       const d = await Estudio.archivos[f.clave]; if (!d) throw new Error('El modelo ya no está: vuelve a añadirlo'); return S.deModelo(d);
     })();
@@ -192,4 +205,6 @@
     if (abiertas.size > 12) abiertas.delete(abiertas.keys().next().value);
     return p;
   };
+  // lo de una carpeta se relee cada vez que se elige: el modelo puede haber cambiado en Blockbench o en el Taller
+  S.olvida = f => { for (const k of [...abiertas.keys()]) if (k.startsWith(JSON.stringify(f))) abiertas.delete(k); };
 })();

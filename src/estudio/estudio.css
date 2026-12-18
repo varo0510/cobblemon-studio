@@ -128,6 +128,10 @@ input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:16px;heigh
 .opciones.que{grid-template-columns:1fr 1fr 1fr}
 .opciones.que button{text-align:center;padding:9px 4px}
 .opciones.que button:last-child{grid-column:span 2}
+.opciones.cuatro{grid-template-columns:repeat(4,1fr)}
+.opciones.cuatro button{text-align:center;padding:7px 4px}
+.ocupada #lienzo{cursor:progress!important}
+[inert]{opacity:.45;transition:opacity .2s}
 .opciones.dos{grid-template-columns:auto 1fr}
 .opciones.tams button{display:grid;grid-template-columns:38px 1fr auto;align-items:center;gap:10px}
 .opciones.tams i{justify-self:center;max-width:34px;max-height:24px;height:24px;border:1.5px solid currentColor;border-radius:2px}

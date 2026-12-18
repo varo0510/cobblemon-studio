@@ -84,7 +84,7 @@
           : [{ t: 'lista', id: 'tipoFondo', nombre: 'Cómo es', opciones: [['liso', 'Liso'], ['degradado', 'Degradado, de arriba a abajo'], ['foco', 'Foco en el centro'], ['transparente', 'Sin fondo']], lee: x => x.fondo.tipo === 'auto' ? 'liso' : x.fondo.tipo, pon: (x, v) => { x.fondo = { tipo: v, color: x.fondo.color || M.colorAuto(), color2: x.fondo.color2 || '#101218' }; } },
             ...(f.tipo === 'transparente' ? [] : [{ t: 'color', id: 'color', nombre: dos ? (f.tipo === 'foco' ? 'Centro' : 'Arriba') : 'Color', lee: x => x.fondo.color || M.colorAuto(), pon: (x, v) => { if (x.fondo.tipo === 'auto') x.fondo.tipo = 'liso'; x.fondo.color = v; } }]),
             ...(dos ? [{ t: 'color', id: 'color2', nombre: f.tipo === 'foco' ? 'Bordes' : 'Abajo', lee: x => x.fondo.color2 || '#101218', pon: (x, v) => { x.fondo.color2 = v; } }] : [])]),
-        ...(f.tipo === 'auto' ? [] : [{ t: 'boton', id: 'aJuego', nombre: 'Volver al que va a juego', hace: () => H.cambia(x => { x.fondo = { tipo: 'auto' }; }, 'fondo a juego') }])];
+        { t: 'boton', id: 'aJuego', nombre: 'Volver al que va a juego', apagado: f.tipo === 'auto', hace: () => H.cambia(x => { x.fondo = { tipo: 'auto' }; }, 'fondo a juego') }];
     },
   }), { abre: leeMios }));
 
@@ -114,16 +114,16 @@
   const cText = caja('texto'), inLogo = sube('sube-logo', async f => { if (!f) return; try { await createImageBitmap(f); } catch (e) { ui.avisa('Esa imagen no se puede abrir.', { mal: true }); return; } const url = URL.createObjectURL(f); H.cambia(e => { e.logo = { url, x: 0.88, y: 0.1, tam: 0.16, op: 1 }; }, 'poner logo'); });
   cText.append(el('div', { class: 'cols' })); const enTexto = (id, d) => Object.assign({ id, lee: e => e.texto[id], pon: (e, v) => { e.texto[id] = v; } }, d), enLogo = (id, d) => Object.assign({ lee: e => e.logo && e.logo[id], pon: (e, v) => { if (e.logo) e.logo[id] = v; } }, d);
   apartado('texto', 'Texto', 'texto', { refresca() {
-    const e = H.estado, hay = e.texto.titulo || e.texto.sub;
+    const e = H.estado;
     controles(cText.firstChild, [enTexto('titulo', { t: 'texto', nombre: 'Título', pista: 'Nombre, diseño…' }), enTexto('sub', { t: 'texto', nombre: 'Debajo', pista: 'Autor, detalle…' }),
       enTexto('letra', { t: 'lista', nombre: 'Letra', opciones: Estudio.LETRAS.map(l => [l[0], l[1]]) }), enTexto('tam', { t: 'desliza', nombre: 'Tamaño del texto', min: 0.3, max: 2.5, paso: 0.01, ver: porc }), enTexto('color', { t: 'color', nombre: 'Color del texto' }),
       { t: 'boton', id: 'ponLogo', nombre: e.logo ? 'Cambiar el logo' : 'Poner un logo', hace: () => inLogo.click() },
       ...(e.logo ? [enLogo('tam', { t: 'desliza', id: 'logoTam', nombre: 'Tamaño del logo', min: 0.04, max: 0.6, paso: 0.01, ver: porc }), enLogo('op', { t: 'desliza', id: 'logoOp', nombre: 'Opacidad', min: 0.1, max: 1, paso: 0.01, ver: porc }), { t: 'boton', id: 'quitaLogo', nombre: 'Quitar el logo', hace: () => H.cambia(x => { x.logo = null; }, 'quitar logo') }] : []),
-      ...(hay || e.logo ? [{ t: 'titulo', nombre: 'Arrástralos sobre la foto para colocarlos.' }] : [])]);
+      { t: 'titulo', nombre: 'El texto y el logo se arrastran sobre la foto.' }]);   // (siempre puesto: si apareciera al escribir, se reharían las cajas)
   } });
 
   // ---------------------------------------------------------------- ajustes del Pokémon
   const enActor = (id, nombre, k, min, max, paso, ver) => ({ t: 'desliza', id, nombre, min, max, paso, ver, lee: e => (sel(e) || {})[k] || 0, pon: (e, v) => { const s = sel(e); if (s) s[k] = v; } });
   ui.pon('pokemon', { ajustes: e => sel(e) ? [{ t: 'titulo', nombre: ui.enteroDe(sel(e).fuente) }, enActor('giro', 'Girar', 'giro', -180, 180, 1, grados), enActor('escala', 'Tamaño', 'escala', 0.2, 3, 0.01, porc), enActor('altura', 'Altura', 'y', -40, 80, 0.5, v => String(v)), enActor('posX', 'De lado a lado', 'x', -120, 120, 0.5, v => String(v)), enActor('posZ', 'Cerca o lejos', 'z', -120, 120, 0.5, v => String(v)),
-    { t: 'boton', id: 'colocaBien', nombre: 'Volver a su sitio', hace: () => H.cambia(x => Object.assign(sel(x), { x: 0, y: 0, z: 0, giro: 0, escala: 1 }), 'volver a su sitio') }] : [] });
+    { t: 'boton', id: 'colocaBien', nombre: 'Volver a su sitio', hace: () => H.cambia(x => { const s = sel(x), [a, b] = s.sitio || [0, 0]; Object.assign(s, { x: a, y: 0, z: b, giro: 0, escala: 1 }); }, 'volver a su sitio') }] : [] });
 })();

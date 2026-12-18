@@ -11,7 +11,7 @@
   const rotuloEn = (x, y, w, h) => { const c = ui.rotulos(), en = r => r && x / w >= r.x - 0.01 && x / w <= r.x + r.w + 0.01 && y / h >= r.y - 0.015 && y / h <= r.y + r.h + 0.015; return en(c.logo) ? 'logo' : en(c.titulo) ? 'texto' : null; };
   let d = null;   // lo que se arrastra
   L.addEventListener('pointerdown', ev => {
-    if (d || !H.estado.camara) return; const [x, y, w, h] = pos(ev), c = H.estado.camara; L.setPointerCapture(ev.pointerId);
+    if (d || H.cerrado || !H.estado.camara) return; const [x, y, w, h] = pos(ev), c = H.estado.camara; L.setPointerCapture(ev.pointerId);
     d = { x, y, w, h, c: Estudio.copia(c), movido: false, que: 'gira' };
     if (ev.button === 1 || ev.button === 2 || ev.shiftKey) d.que = 'desplaza';
     else { const r = rotuloEn(x, y, w, h); if (r) { const o = H.estado[r]; Object.assign(d, { que: r, ox: o.x, oy: o.y }); }
@@ -33,14 +33,15 @@
     else if (q.que === 'pokemon') H.cambia(e => { Object.assign(e.actores.find(a => a.id === q.id), q.n); e.elegido = q.id; }, 'mover un Pokémon');
   };
   L.addEventListener('pointerup', acaba); L.addEventListener('pointercancel', acaba); L.addEventListener('contextmenu', e => e.preventDefault());
-  L.addEventListener('wheel', ev => { ev.preventDefault(); const c = H.estado.camara; if (!c) return; ponCam(Object.assign({}, c, { dist: c.dist * Math.exp(lim(ev.deltaY, -400, 400) * 0.001) }), 'acercar', 'rueda'); }, { passive: false });
-  L.addEventListener('dblclick', ev => { const [x, y] = pos(ev), t = M.toca(x, y); ui.encuadra(t ? t.actor : null); });
+  L.addEventListener('wheel', ev => { ev.preventDefault(); const c = H.estado.camara; if (!c || H.cerrado) return; ponCam(Object.assign({}, c, { dist: c.dist * Math.exp(lim(ev.deltaY, -400, 400) * 0.001) }), 'acercar', 'rueda'); }, { passive: false });
+  L.addEventListener('dblclick', ev => { if (H.cerrado) return; const [x, y] = pos(ev), t = M.toca(x, y); ui.encuadra(t ? t.actor : null); });
   const escribiendo = () => { const a = document.activeElement; return a && (a.tagName === 'SELECT' || a.tagName === 'INPUT' && !/^(range|checkbox|color)$/.test(a.type)); };
   addEventListener('keydown', ev => {
-    if (ev.ctrlKey || ev.metaKey || ev.altKey || escribiendo()) return; const k = ev.key, c = H.estado.camara, enBoton = document.activeElement && /^(BUTTON|INPUT)$/.test(document.activeElement.tagName);
+    if (H.cerrado || ev.ctrlKey || ev.metaKey || ev.altKey || escribiendo()) return; const k = ev.key, c = H.estado.camara, en = document.activeElement && document.activeElement.tagName, enBoton = en === 'BUTTON' || en === 'INPUT';
     if (k === 'Escape') { if (!document.getElementById('salida').hidden || !document.getElementById('ajustes').hidden) ui.alLado(null); else if (ui.abierto()) ui.abre(ui.abierto()); return; }
     if (k === 'Delete' && H.estado.actores.length) { const id = H.estado.elegido; H.cambia(e => { e.actores = e.actores.filter(a => a.id !== id); e.elegido = e.actores.length ? e.actores[0].id : null; ui.reencuadra(e); }, 'quitar'); return; }
-    if (k === ' ' && !enBoton) { ev.preventDefault(); ui.reproduce(); return; } if (!c || enBoton) return; if (k.toLowerCase() === 'f') { ui.encuadra(); return; }
+    if (k === ' ' && !enBoton) { ev.preventDefault(); ui.reproduce(); return; } if (!c || en === 'INPUT') return;   // (con un botón pulsado, las flechas siguen girando; en un deslizador, lo mueven a él)
+    if (k.toLowerCase() === 'f') { ui.encuadra(); return; }
     const p = { ArrowLeft: ['giro', 5], ArrowRight: ['giro', -5], ArrowUp: ['elev', 4], ArrowDown: ['elev', -4] }[k], z = { '+': 0.92, '-': 1.08 }[k];
     if (p) { ev.preventDefault(); ponCam(Object.assign({}, c, { [p[0]]: p[0] === 'elev' ? lim(c.elev + p[1], -40, 89) : c.giro + p[1] }), 'girar la cámara', 'flechas'); } else if (z) ponCam(Object.assign({}, c, { dist: c.dist * z }), 'acercar', 'rueda');
   });

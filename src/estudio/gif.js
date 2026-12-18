@@ -17,14 +17,15 @@
   // muestras de toda la toma (corte por la mediana, partiendo la caja de más varianza × píxeles: el degradado del fondo,
   // que ocupa casi todo, se lleva los tonos que necesita y no sale a anillos); cada fotograma solo lleva lo que cambia
   // (lo demás, transparente) y recortado a su rectángulo; si pasa del límite, con menos colores.
-  Estudio.Gif = function (lado, fps) {
+  // `hueco`: sin fondo (lo transparente del GIF es todo o nada, así que cada fotograma va entero y borra el anterior)
+  Estudio.Gif = function (lado, fps, { hueco, señal } = {}) {
     const blobs = [];
     return {
       async añade(rgba) { blobs.push(await Estudio.png(rgba, lado)); },
       async saca(limite) {
         let blob = null;
         for (const [l, colores, tol] of [[1, 255, 7], [1, 255, 10], [1, 200, 13], [0.92, 200, 12], [0.84, 160, 12], [0.76, 128, 14], [0.62, 96, 16], [0.48, 64, 18]]) {
-          blob = await codifica(blobs, lado, fps, colores, wh(lado).map(x => Math.round(x * l)), tol); if (!limite || blob.size < limite) break; }
+          blob = await codifica(blobs, lado, fps, colores, wh(lado).map(x => Math.round(x * l)), tol, hueco, señal); if (!limite || blob.size < limite) break; }
         return blob;
       },
     };
@@ -65,7 +66,7 @@
   // cambia) y un píxel solo se repinta si su color de verdad se ha alejado de lo que ya se ve más de la TOLERANCIA. Con
   // una paleta común, un sombreado que cambia despacio saltaba entre dos tonos de la paleta y volvía (parpadeo); así,
   // lo que apenas cambia no se toca (y pesa menos). El fondo (alfa 254) se trama con un Bayer fijo: no cambia nunca.
-  async function codifica(blobs, ladoOrig, fps, colores, lado, tol) {
+  async function codifica(blobs, ladoOrig, fps, colores, lado, tol, hueco, señal) {
     const [W, A] = wh(lado || ladoOrig); tol = tol || 7;
     const T = 255, n = W * A, cs = Math.round(100 / fps), tol2 = 9 * tol * tol;
     const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + 0.5) / 16 - 0.5);
@@ -77,17 +78,19 @@
     const visto = new Int16Array(n * 3).fill(-1000), obj = new Uint8Array(n * 3), cambia = new Uint8Array(n);
     let pendiente = null;
     const vuelca = () => { if (!pendiente) return; const { x0, y0, w, h, idx, cs, pal } = pendiente;
-      w8(0x21); w8(0xF9); w8(4); w8((1 << 2) | 1); w16(cs); w8(T); w8(0);
+      w8(0x21); w8(0xF9); w8(4); w8(((hueco ? 2 : 1) << 2) | 1); w16(cs); w8(T); w8(0);
       w8(0x2C); w16(x0); w16(y0); w16(w); w16(h); w8(0x87);   // (con paleta local de 256)
       for (let i = 0; i < 256; i++) { const c = pal[i] || [0, 0, 0]; w8(c[0]); w8(c[1]); w8(c[2]); }
       lzw(idx, 8, bytes); pendiente = null; };
     for (const blob of blobs) {
-      const d = await pixeles(blob, [W, A]);
+      if (señal && señal.cancelada) throw new Error('cancelado');
+      const d = await pixeles(blob, [W, A]); if (hueco) visto.fill(-1000);
       let x0 = W, y0 = A, x1 = -1, y1 = -1; const hist = new Map(), fondos = new Map();
       for (let i = 0; i < n; i++) {
         const q = i * 4, o = i * 3; let r = d[q], g = d[q + 1], b = d[q + 2];
-        const fondo = d[q + 3] >= 253 && d[q + 3] < 255;
-        if (d[q + 3] === 254) { const t = BAYER[((i / W | 0) & 3) * 4 + (i % W & 3)] * 9; r = cl(r + t) | 0; g = cl(g + t) | 0; b = cl(b + t) | 0; }
+        if (hueco && d[q + 3] < 150) { cambia[i] = 0; continue; }   // (también se va la sombra del suelo: a medias no puede ser)
+        const fondo = !hueco && d[q + 3] >= 253 && d[q + 3] < 255;
+        if (fondo && d[q + 3] === 254) { const t = BAYER[((i / W | 0) & 3) * 4 + (i % W & 3)] * 9; r = cl(r + t) | 0; g = cl(g + t) | 0; b = cl(b + t) | 0; }
         obj[o] = r; obj[o + 1] = g; obj[o + 2] = b;
         const dr = r - visto[o], dg = g - visto[o + 1], db = b - visto[o + 2];
         // (el fondo, sin tolerancia: es fijo y no parpadea, y con ella quedaban fantasmas donde había estado el modelo)
@@ -97,6 +100,7 @@
           if (fondo) { const kf = (r << 16) | (g << 8) | b; fondos.set(kf, (fondos.get(kf) || 0) + 1); if (d[q + 3] === 253) hist.set(k, hist.get(k) - 0.3); }   // (el fondo liso va reservado aparte)
         } else cambia[i] = 0;
       }
+      if (hueco) { x0 = y0 = 0; x1 = W - 1; y1 = A - 1; }
       if (x1 < 0) { if (pendiente) pendiente.cs += cs; continue; }   // (nada cambia: el anterior dura más)
       vuelca();
       // (los colores EXACTOS del fondo, reservados: si la paleta los redondea, el fotograma siguiente repinta todo el

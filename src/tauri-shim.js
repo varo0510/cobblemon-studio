@@ -156,3 +156,9 @@
   if (getInvoke()) console.log('[Cobblemon Studio] Tauri shim activo (invoke encontrado)');
   else console.log('[Cobblemon Studio] shim cargado; invoke se resolverá al llamar');
 })();
+
+// Soltar un archivo fuera de una caja de subir archivos haría que la ventana se fuera a ese archivo, con todo lo no guardado.
+// (en el estudio sí se puede: allí se maneja aparte, en src/estudio/interfaz.js)
+for (const n of ['dragover', 'drop']) window.addEventListener(n, e => {
+  const t = e.target; if (!e.defaultPrevented && !(t && t.matches && t.matches('input[type=file]'))) { e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = 'none'; }
+});
