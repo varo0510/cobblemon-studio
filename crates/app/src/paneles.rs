@@ -150,7 +150,7 @@ impl App {
             return;
         }
         let es = |p: &std::path::PathBuf, f: &str| p.to_string_lossy().to_lowercase().ends_with(f);
-        if let Some(p) = v.iter().find(|p| es(p, ".geo.json")) {
+        if let Some(p) = v.iter().find(|p| es(p, ".geo.json") || es(p, ".bbmodel")) {
             self.abre_modelo(p);
         } else if let Some(p) = v.iter().find(|p| p.is_dir()) {
             if self.abre_carpeta(p) {
@@ -161,7 +161,7 @@ impl App {
             v.iter().filter(|p| [".png", ".jpg", ".jpeg", ".webp"].iter().any(|x| es(p, x))).for_each(|p| self.suma_fondo(p));
             self.abierto = Some(Apartado::Fondo);
         } else {
-            self.avisa("Eso no se puede poner en escena: vale un modelo (.geo.json), una carpeta de skins o una imagen para el fondo.", true);
+            self.avisa("Eso no se puede poner en escena: vale un modelo (.bbmodel o .geo.json), una carpeta de skins o una imagen para el fondo.", true);
         }
     }
 
@@ -500,7 +500,7 @@ impl App {
                     self.pregunta(Para::Carpeta, || rfd::FileDialog::new().pick_folder());
                 }
                 if fila(ui, "archivo", "Abrir un modelo", None, false).0 {
-                    self.pregunta(Para::Modelo, || rfd::FileDialog::new().add_filter("Modelo de Cobblemon (.geo.json)", &["json"]).pick_file());
+                    self.pregunta(Para::Modelo, || rfd::FileDialog::new().add_filter("Modelo de Blockbench o de Cobblemon", &["bbmodel", "json"]).pick_file());
                 }
             });
         });

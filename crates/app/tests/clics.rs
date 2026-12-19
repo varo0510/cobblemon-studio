@@ -427,6 +427,18 @@ fn clics_seguidos_y_cosas_que_no_estan() {
     b.h.state_mut().0.abre_modelo(&d.join("cosa.geo.json"));
     b.espera("el modelo", |b| b.nombres()[0].contains("cosa"));
     b.al_dia();
+    // un proyecto de Blockbench, y una carpeta con varios, sin nada más
+    let bb = r#"{"meta":{"format_version":"4.10","model_format":"bedrock","box_uv":true},"resolution":{"width":16,"height":16},"elements":[{"uuid":"c","from":[-5,0,-6],"to":[5,16,6],"uv_offset":[0,0],"faces":{}}],"outliner":[{"uuid":"g","name":"body","origin":[0,0,0],"children":["c"]}],"textures":[],"animations":[]}"#;
+    for n in ["raro ñ.bbmodel", "varios/otro.BBMODEL", "varios/dentro/uno.bbmodel"] {
+        escribe(&d.join(n), bb.as_bytes()).unwrap();
+    }
+    b.h.state_mut().0.abre_modelo(&d.join("raro ñ.bbmodel"));
+    b.espera("el proyecto", |b| b.nombres()[0].contains("raro"));
+    assert!(b.h.state_mut().0.abre_carpeta(&d.join("varios")));
+    b.h.step();
+    b.elige("Pokémon", "Uno modelo");
+    b.espera("el de la carpeta", |b| b.nombres()[0].contains("uno"));
+    b.al_dia();
     std::fs::remove_dir_all(&d).unwrap(); // (la app tiene su copia)
     b.pulsa("Duplicar");
     b.al_dia();

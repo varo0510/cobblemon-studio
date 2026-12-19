@@ -510,6 +510,7 @@ impl App {
             match *a {
                 "textura-rota" => self.avisa(format!("La textura de {} no se puede leer: va sin ella.", ficha.entero()), true),
                 "poser-roto" => self.avisa(format!("El archivo de posturas de {} está mal escrito: va con las de Cobblemon.", ficha.entero()), false),
+                "mallas" => self.avisa(format!("{} lleva mallas, que Cobblemon no tiene: solo se ven sus cubos.", ficha.entero()), false),
                 "sin-textura" => self.avisa(format!("{} no trae textura: se ve en gris.", ficha.entero()), false),
                 _ => {}
             }
@@ -540,7 +541,7 @@ impl App {
             self.encuentra();
             return true;
         }
-        self.avisa(format!("En «{}» no hay skins ni modelos de Cobblemon. Elige la carpeta que tiene «assets» dentro.", nombre_carpeta(p)), true);
+        self.avisa(format!("En «{}» no hay skins ni modelos de Cobblemon. Elige la que tiene «assets» dentro, o una con archivos .bbmodel.", nombre_carpeta(p)), true);
         false
     }
     fn quita_carpeta(&mut self, p: &Path) {
@@ -565,9 +566,13 @@ impl App {
     pub fn abre_modelo(&mut self, p: &Path) {
         let hace = || -> Result<Origen, String> {
             let n = p.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            let base = n.strip_suffix(".geo.json").ok_or("hace falta el modelo: un archivo .geo.json")?;
+            let base = lector::skin::nombre_de(n);
+            if base == n {
+                return Err("hace falta el modelo: un archivo .bbmodel o .geo.json".into());
+            }
+            let fin = &n[base.len()..];
             let raiz = self.datos.raiz.join("sueltos").join(format!("{base}_{}", ahora()));
-            for fin in [".geo.json", ".png", "_shiny.png", "_emissive.png", "_e.png", ".animation.json"] {
+            for fin in [fin, ".png", "_shiny.png", "_emissive.png", "_e.png", ".animation.json"] {
                 if let Ok(b) = std::fs::read(p.with_file_name(format!("{base}{fin}"))) {
                     lector::fuente::escribe(&raiz.join("assets/cobblemon").join(format!("{base}{fin}")), &b).map_err(|e| e.to_string())?;
                 }

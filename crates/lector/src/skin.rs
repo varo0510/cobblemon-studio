@@ -1,6 +1,7 @@
 //! Una skin lista para pintar: modelo, texturas, capas, animaciones y posturas. Sale de un pack (como la lee Cobblemon:
 //! resolver → modelo y capas, poser → posturas), de los modelos de Cobblemon o de archivos sueltos.
 use crate::anim::Clip;
+use crate::blockbench;
 use crate::fuente::{Album, Almacen, Carpeta, Imagen};
 use crate::geo::Modelo;
 use crate::indice::{CapaIndice, Entrada, Indice, PoseIndice, PosesIndice};
@@ -663,13 +664,16 @@ impl Biblioteca {
 
 /// Un modelo de una carpeta al que no apunta ningún resolver: con la textura y la animación que se llamen como él.
 fn suelto(c: Arc<Carpeta>, rel: &str) -> Res<Skin> {
-    let n = rel.rsplit('/').next().unwrap_or(rel).trim_end_matches(".geo.json");
+    let n = nombre_de(rel);
     let lee = |fin: &str| -> Res<Vec<u8>> {
         let f = format!("{n}{fin}");
         let r = c.lista().iter().find(|r| r.rsplit('/').next() == Some(&f)).ok_or_else(|| format!("no está: {f}"))?;
         c.lee(r)
     };
     let serie = |fin: &str| Imagen::lee(&lee(fin)?).map(Serie::fija);
+    if es_proyecto(rel) {
+        return proyecto(&c, rel, &lee);
+    }
     let modelo = Modelo::lee(&json(&c.lee(rel)?)?)?;
     let clips = lee(".animation.json").and_then(|b| json(&b)).map(|v| clips(&v)).unwrap_or_default();
     let mut avisos = Vec::new();
@@ -679,6 +683,33 @@ fn suelto(c: Arc<Carpeta>, rel: &str) -> Res<Skin> {
     let shiny = serie("_shiny.png").ok();
     let e = Entrada { name: n.into(), ..Default::default() };
     Ok(sin_pack(&e, modelo, clips, avisos, textura, shiny, capas.into_iter().collect(), Some(c.clone())))
+}
+
+/// Un proyecto de Blockbench: todo va dentro. Lo que le falte se busca al lado, como con un modelo suelto.
+fn proyecto(c: &Arc<Carpeta>, rel: &str, lee: &dyn Fn(&str) -> Res<Vec<u8>>) -> Res<Skin> {
+    let n = nombre_de(rel);
+    let otro = |f: &str| {
+        let r = c.lista().iter().find(|r| r.rsplit('/').next() == Some(f)).ok_or("no está")?;
+        c.lee(r)
+    };
+    let p = blockbench::lee(&json(&c.lee(rel)?)?, n, &otro)?;
+    let serie = |d: blockbench::Dibujos| Serie { fps: d.fps, una: false, fotogramas: d.fotogramas.into_iter().map(Arc::new).collect() };
+    let modelo = Modelo::lee(&p.geo)?;
+    let mut cs = clips(&p.animaciones);
+    if cs.is_empty() {
+        cs = lee(".animation.json").and_then(|b| json(&b)).map(|v| clips(&v)).unwrap_or_default();
+    }
+    let mut avisos = Vec::new();
+    if p.mallas {
+        avisos.push("mallas");
+    }
+    let textura = p.textura.map(serie).map_or_else(|| Imagen::lee(&lee(".png")?).map(Serie::fija), Ok);
+    let textura = o_relleno(textura, &modelo, &mut avisos);
+    let brillo = p.brillo.and_then(|d| vale_capa(Ok(serie(d))));
+    let shiny = p.brillo_shiny.and_then(|d| vale_capa(Ok(serie(d))));
+    let capas = brillo.map(|normal| Capa { nombre: "brillo".into(), brilla: true, translucida: true, solo_delante: false, normal, shiny });
+    let e = Entrada { name: n.into(), ..Default::default() };
+    Ok(sin_pack(&e, modelo, cs, avisos, textura, p.shiny.map(serie), capas.into_iter().collect(), Some(c.clone())))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -771,8 +802,20 @@ pub fn sueltos(c: &Carpeta) -> Vec<String> {
         let Ok(r) = c.json(r) else { continue };
         usados.extend(variaciones(&r).iter().filter_map(|v| v["model"].as_str()).map(|m| sin_espacio(m).trim_end_matches(".geo").to_string()));
     }
-    let nombre = |r: &str| r.rsplit('/').next().unwrap_or("").trim_end_matches(".geo.json").to_string();
-    c.lista().iter().filter(|r| r.ends_with(".geo.json") && !usados.contains(&nombre(r))).cloned().collect()
+    let nombre = |r: &str| nombre_de(r).to_string();
+    let hechos: HashSet<String> = c.lista().iter().filter(|r| r.ends_with(".geo.json")).map(|r| nombre(r)).collect();
+    // (de un proyecto que ya está exportado, vale lo exportado)
+    let vale = |r: &String| !usados.contains(&nombre(r)) && (r.ends_with(".geo.json") || es_proyecto(r) && !hechos.contains(&nombre(r)));
+    c.lista().iter().filter(|r| vale(r)).cloned().collect()
+}
+/// ¿Es un proyecto de Blockbench?
+pub fn es_proyecto(r: &str) -> bool {
+    r.len() > 8 && r.as_bytes()[r.len() - 8..].eq_ignore_ascii_case(b".bbmodel")
+}
+/// El nombre de un modelo, sin carpetas ni terminación.
+pub fn nombre_de(r: &str) -> &str {
+    let n = r.rsplit('/').next().unwrap_or(r);
+    if es_proyecto(n) { &n[..n.len() - 8] } else { n.trim_end_matches(".geo.json") }
 }
 
 #[cfg(test)]

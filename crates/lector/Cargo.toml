@@ -10,5 +10,6 @@ glam.workspace = true
 image.workspace = true
 regex-lite.workspace = true
 ureq.workspace = true
+base64 = "0.22"
 sha2 = "0.10"
 zip = { version = "4", default-features = false, features = ["deflate"] }

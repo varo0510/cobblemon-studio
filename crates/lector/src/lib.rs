@@ -1,6 +1,7 @@
 //! Lee los modelos, animaciones y skins de Cobblemon. Sin gráficos y sin ventana.
 //! Los archivos vienen de otras personas: se analizan, nunca se ejecutan, y uno roto es un error con palabras, no un cierre.
 pub mod anim;
+pub mod blockbench;
 pub mod fuente;
 pub mod geo;
 pub mod indice;

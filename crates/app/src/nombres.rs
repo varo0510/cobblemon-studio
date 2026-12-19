@@ -114,7 +114,7 @@ pub fn de_fuente(f: &Origen) -> Ficha {
         Origen::Pack { especie, aspecto, .. } => {
             (bonito(especie), aspecto.split('+').filter(|x| !x.is_empty()).map(|x| en(FORMAS, x).map_or_else(|| bonito(x), str::to_string)).collect::<Vec<_>>().join(" + "))
         }
-        Origen::Suelto { rel, .. } => (bonito(rel.rsplit('/').next().unwrap_or(rel).trim_end_matches(".geo.json")), "modelo".into()),
+        Origen::Suelto { rel, .. } => (bonito(lector::skin::nombre_de(rel)), "modelo".into()),
         Origen::Cobblemon { geo, nombre } => return de_indice(&Entrada { name: nombre.clone(), geo: geo.clone(), ..Default::default() }),
     };
     Ficha { num: None, busca: llano(&format!("{nombre} {forma}")), nombre, forma, fuente: f.clone() }

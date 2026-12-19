@@ -40,12 +40,16 @@ fn dentro(raiz: &Path, rel: &str) -> Res<PathBuf> {
 /// Un pack en una carpeta. Las rutas son desde `assets/cobblemon/`; las de otro espacio de nombres lo llevan delante: `mipack:textures/x.png`.
 pub struct Carpeta {
     base: PathBuf,
+    /// No es un pack, sino una carpeta cualquiera: de ella solo salen los proyectos de Blockbench y sus imágenes.
+    proyectos: bool,
     lista: OnceLock<Vec<String>>,
 }
 
 impl Carpeta {
     pub fn nueva(raiz: &Path) -> Carpeta {
-        Carpeta { base: raiz.join("assets"), lista: OnceLock::new() }
+        let base = raiz.join("assets");
+        let proyectos = !base.is_dir();
+        Carpeta { base: if proyectos { raiz.to_path_buf() } else { base }, proyectos, lista: OnceLock::new() }
     }
 
     pub fn lista(&self) -> &[String] {
@@ -64,6 +68,11 @@ impl Carpeta {
         }
         self.lista.get_or_init(|| {
             let mut v = Vec::new();
+            if self.proyectos {
+                mira(&self.base, "", &mut v, 20); // (sin bajar mucho: puede ser la de descargas)
+                let vale = |r: &String| [".bbmodel", ".png", ".animation.json"].iter().any(|f| r.to_lowercase().ends_with(f));
+                return v.into_iter().filter(vale).collect();
+            }
             mira(&self.base.join("cobblemon"), "", &mut v, 0);
             let mut otros: Vec<String> = fs::read_dir(&self.base).into_iter().flatten().flatten().filter_map(|e| e.file_name().into_string().ok()).collect();
             otros.sort();
@@ -100,7 +109,8 @@ impl Carpeta {
     }
     pub fn lee(&self, rel: &str) -> Res<Vec<u8>> {
         let (espacio, r) = rel.split_once(':').unwrap_or(("cobblemon", rel));
-        fs::read(dentro(&self.base, &format!("{espacio}/{r}"))?).map_err(|_| format!("no está: {rel}"))
+        let r = if self.proyectos { rel.to_string() } else { format!("{espacio}/{r}") };
+        fs::read(dentro(&self.base, &r)?).map_err(|_| format!("no está: {rel}"))
     }
 }
 
