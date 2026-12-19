@@ -25,10 +25,10 @@ lista de partida y la de las pruebas.
   (`varo0510/cobblemon-studio`), nombre, carpeta y firma. **La clave solo está en los secretos de ese repositorio: borrarlo corta las actualizaciones.**
 - `pruebas/actualiza.py` la prueba entera. Sin probar: el flujo en GitHub (compila con MSVC; aquí solo hay GNU) y el salto desde una 0.x de verdad.
 
-## Abierto: a veces, al abrirla, la ventana real se queda parada
-Visto el 2026-12-19 en 4 de unas 20 aperturas, y en ninguna de las más de 100 siguientes, con o sin registro. Los modelos ya están bajados, 0 % de
-procesador, y revive al minimizar y restaurar. No es por estar tapada, ni por un ejecutable nuevo, ni por la visibilidad que apunta eframe. Causa sin
-encontrar; `pulso.rs` la vigila, la despierta y lo apunta en `registro.txt`, en la carpeta de datos. Sin ventana (las pruebas) no pasa. Para cazarla: `salida/cuenta.py` (no está en git) pone contadores y prueba qué la despierta.
+## Resuelto: al abrirla, a veces se quedaba parada
+El hilo de iconos y fotos compartía canal (`Device`) con la ventana. Cuando esta cambia de tamaño, wgpu exige que por él no pase nada más; si pasaba, fallaba
+y la app quedaba rota. Ahora ese hilo tiene el suyo (`Motor::aparte`). `pruebas/aparte.py` lo prueba: abre la app sin que se vea y la estira mientras
+hace iconos; antes caía 1 de cada 4, ahora 0 de 48. Los fallos internos se apuntan en `registro.txt`, en la carpeta de datos.
 
 ## Sin comprobar
 - La fluidez de la ventana real, y verla con los ojos: abre, baja los modelos en unos 4 s y cierra bien, pero no hay captura.

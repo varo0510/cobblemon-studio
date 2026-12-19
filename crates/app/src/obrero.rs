@@ -118,8 +118,8 @@ impl Obrero {
             ctx: ctx.clone(),
             pulso,
         });
-        let (info, d, q, suyo) = (r.adapter.get_info(), r.device.clone(), r.queue.clone(), c.clone());
-        let _ = std::thread::Builder::new().name("fotos".into()).spawn(move || pinta(&suyo, info, d, q));
+        let (tarjeta, suyo) = (r.adapter.clone(), c.clone());
+        let _ = std::thread::Builder::new().name("fotos".into()).spawn(move || pinta(&suyo, &tarjeta));
         Obrero { c, llega }
     }
     /// Cambia los modelos por otros más nuevos.
@@ -256,13 +256,17 @@ pub fn guarda_imagen(p: &std::path::Path, i: &Imagen) -> Result<(), String> {
 }
 
 /// El hilo de la tarjeta: primero la foto que se guarda, luego las miniaturas y, si no hay nada más, los iconos.
-fn pinta(c: &Comun, info: wgpu::AdapterInfo, d: wgpu::Device, q: wgpu::Queue) {
+fn pinta(c: &Comun, tarjeta: &wgpu::Adapter) {
     enum Toca {
         Foto(Box<Encargo>),
         Mini(Box<Mini>),
         Icono(Origen),
     }
-    let mut m = Motor::con(info, d, q);
+    let mut m = match Motor::aparte(tarjeta) {
+        Ok(m) => m,
+        // (sin él no hay iconos ni se puede guardar: que se sepa)
+        Err(e) => return c.dice(Hecho::Foto(Err(e))),
+    };
     loop {
         let toca = {
             let mut g = c.cola.lock().unwrap_or_else(|e| e.into_inner());
