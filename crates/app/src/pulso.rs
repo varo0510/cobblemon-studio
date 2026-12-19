@@ -1,5 +1,5 @@
-//! A veces, al abrirse, la ventana dejaba de atender a los avisos de los otros hilos hasta que se la tocaba. Esto la vigila: si
-//! tiene algo que hacer y no lo hace, la despierta, y apunta qué ha funcionado.
+//! Vigila la ventana: si tiene algo que hacer y no lo hace, la despierta; y apunta en el registro eso y cualquier fallo interno.
+//! (Así se encontró el que la rompía al abrirla: dos hilos usando el mismo canal con la tarjeta. Ver `Motor::aparte`.)
 use eframe::egui;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -57,6 +57,17 @@ pub fn vigila(ctx: egui::Context, p: &Arc<Pulso>, ventana: isize, registro: Path
         }
     };
     let _ = std::thread::Builder::new().name("pulso".into()).spawn(hilo);
+}
+
+/// Cualquier fallo interno queda apuntado: la app no tiene consola donde decirlo.
+pub fn apunta_fallos(registro: PathBuf) {
+    let antes = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |i| {
+        let t = i.payload().downcast_ref::<String>().cloned().or(i.payload().downcast_ref::<&str>().map(|x| x.to_string())).unwrap_or_default();
+        let hilo = std::thread::current().name().unwrap_or("?").to_string();
+        apunta(&registro, &format!("FALLO en «{hilo}», {}: {}", i.location().map_or("?".into(), |l| l.to_string()), t.replace('\n', " · ")));
+        antes(i);
+    }));
 }
 
 /// Una línea en el registro, que no crece sin fin.

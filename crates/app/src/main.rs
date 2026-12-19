@@ -12,6 +12,7 @@ fn main() {
     let de = std::env::var_os("COBBLEMON_ASSETS").map_or_else(|| DeDonde::Internet(Modelos::nuevo(&datos.raiz)), |c| DeDonde::Carpeta(c.into()));
     let icono = eframe::icon_data::from_png_bytes(include_bytes!("../icono/128x128.png")).unwrap_or_default();
     let registro = datos.raiz.join("registro.txt");
+    app::pulso::apunta_fallos(registro.clone());
     let o = eframe::NativeOptions {
         viewport: ViewportBuilder::default().with_title(NOMBRE).with_inner_size([1440.0, 900.0]).with_min_inner_size([960.0, 620.0]).with_icon(icono),
         ..Default::default()

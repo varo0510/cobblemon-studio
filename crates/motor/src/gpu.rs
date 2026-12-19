@@ -202,6 +202,12 @@ impl Motor {
         if !floja && a.get_info().device_type == DeviceType::Cpu {
             return Err(SIN_TARJETA.into());
         }
+        Motor::aparte(&a)
+    }
+
+    /// Con su propio canal a la tarjeta. El de la ventana no se puede compartir con otro hilo: cada vez que cambia de tamaño necesita
+    /// que por él no pase nada más, y si pasa, la app se rompe.
+    pub fn aparte(a: &Adapter) -> Res<Motor> {
         let pide = DeviceDescriptor { required_limits: Limits { max_texture_dimension_2d: a.limits().max_texture_dimension_2d, ..Default::default() }, ..Default::default() };
         let (d, q) = pollster::block_on(a.request_device(&pide)).map_err(|e| format!("La tarjeta gráfica no responde: {e}"))?;
         Ok(Motor::con(a.get_info(), d, q))

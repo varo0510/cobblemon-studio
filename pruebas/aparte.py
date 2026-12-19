@@ -1,6 +1,6 @@
 # Abre la app de verdad en un escritorio de Windows aparte: ni se ve ni quita el foco a quien use el equipo.
 #   python pruebas/aparte.py <exe> [veces]      dice si se quedó parada; los datos van a una carpeta temporal
-import ctypes as C, ctypes.wintypes as W, glob, os, shutil, subprocess, sys, tempfile, time
+import ctypes as C, ctypes.wintypes as W, glob, os, random, shutil, subprocess, sys, tempfile, time
 u, k = C.WinDLL('user32', use_last_error=True), C.WinDLL('kernel32', use_last_error=True)
 u.CreateDesktopW.restype = W.HANDLE; u.CreateDesktopW.argtypes = [W.LPCWSTR, W.LPCWSTR, C.c_void_p, W.DWORD, W.DWORD, C.c_void_p]
 u.EnumDesktopWindows.argtypes = [W.HANDLE, C.c_void_p, W.LPARAM]; u.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
@@ -42,9 +42,11 @@ if __name__ == '__main__':
         pi = e.abre(f'"{exe}"', {'COBBLEMON_FOTOS_DATOS': d, 'REG': os.environ.get('REG', d + '\\reg.log')})
         h = hasta(lambda: e.ventana(pi.pid), 20); ok = hasta(lambda: len(glob.glob(glob.escape(d) + '/iconos-*/*.png')) >= 15, 12)
         ts.append(time.time() - t)
-        if not ok: paradas += 1; print(v + 1, 'PARADA', os.listdir(d), flush=True); time.sleep(4)
+        for _ in range(60 if ok else 0):   # cambiarla de tamaño mientras se hacen iconos y miniaturas
+            u.SetWindowPos(h, None, 0, 0, random.randint(970, 1500), random.randint(640, 950), 0x16); time.sleep(0.02)
+        if not ok: paradas += 1; time.sleep(4); n = glob.glob(glob.escape(d) + '/iconos-*/*.png'); print(v + 1, 'PARADA', os.listdir(d), len(n), 'iconos', [os.path.basename(x)[-30:-4] for x in n], flush=True)
         if not e.cierra(pi, h): print(v + 1, 'no se cerró sola')
         reg = os.path.join(d, 'registro.txt')
-        if os.path.exists(reg): print(open(reg, encoding='utf8').read())
+        if os.path.exists(reg): paradas += bool(ok); print(open(reg, encoding='utf8').read())
         shutil.rmtree(d, ignore_errors=True)
     print(f'{veces} aperturas, {paradas} paradas; listas en {min(ts):.1f}-{max(ts):.1f} s')
