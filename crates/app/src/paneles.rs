@@ -614,7 +614,7 @@ impl App {
                     if s.clicked() {
                         self.h.anota(|e| e.elegido = Some(a.id));
                     }
-                    let hay = self.figuras.iter().find(|f| f.actor.id == a.id).is_some_and(|f| f.skin.shiny.is_some() || f.skin.shiny_aparte);
+                    let hay = self.figuras.iter().find(|f| f.actor.id == a.id).is_some_and(|f| f.viste().1.is_some() || f.skin.shiny_aparte);
                     let b = |k: f32| dentro(q, q.width() - 85.0 + k * 28.0, 12.0, 27.0, 28.0);
                     ui.push_id(a.id, |ui| {
                         if boton_icono(ui, b(0.0), "shiny", if hay || a.shiny { "Shiny" } else { "No tiene shiny" }, hay || a.shiny, a.shiny.then_some(self.tema.acento)).clicked()
@@ -629,10 +629,40 @@ impl App {
                             self.quita(a.id);
                         }
                     });
+                    if on {
+                        self.trajes(ui);
+                    }
                 }
             });
         });
         self.boton_ajustar(ui, Rect::from_min_max(pos2(r.left() + 17.0, r.bottom() - 38.0), r.max), false);
+    }
+    /// Las texturas entre las que elegir, si la skin trae varias: en miniatura, puestas.
+    fn trajes(&mut self, ui: &mut Ui) {
+        let items = self.items();
+        if items.is_empty() {
+            return;
+        }
+        const POR_FILA: usize = 5; // (así una fila se ve entera)
+        let l = ((ui.available_width() - 5.0 * (POR_FILA as f32 - 1.0)) / POR_FILA as f32).floor();
+        let (t, _) = ui.allocate_exact_size(vec2(ui.available_width(), 22.0 + items.len().div_ceil(POR_FILA) as f32 * (l + 5.0)), Sense::hover());
+        let cual = items.iter().find(|i| self.esta(i)).map(App::nombre_item).unwrap_or_default();
+        escribe(ui.painter(), dentro(t, 4.0, 0.0, t.width() - 4.0, 18.0), Align2::LEFT_CENTER, &format!("Textura: {cual}"), texto(12.0), TENUE);
+        for (n, i) in items.iter().enumerate() {
+            let q = dentro(t, (n % POR_FILA) as f32 * (l + 5.0), 22.0 + (n / POR_FILA) as f32 * (l + 5.0), l, l);
+            let (nombre, on) = (App::nombre_item(i), self.esta(i));
+            let s = zona(ui, q, ("traje", n), &format!("Textura {nombre}"), true, Some(on));
+            ui.painter().rect_filled(q, CornerRadius::same(R), if s.hovered() { HUECO2 } else { HUECO });
+            if let Some(f) = self.tira.fotos.get(n).and_then(Option::as_ref) {
+                egui::Image::new(f).corner_radius(R).paint_at(ui, q);
+            }
+            if on {
+                marco(ui, q, 1.5);
+            }
+            if s.on_hover_text(nombre).clicked() {
+                self.elige(i);
+            }
+        }
     }
     fn boton_ajustar(&mut self, ui: &Ui, r: Rect, alto: bool) {
         let on = self.lado == Some(Lado::Ajustes);
@@ -1057,12 +1087,13 @@ impl App {
         {
             self.guardar.tam = 0;
         }
-        const QUE: [(Que, &str, &str); 5] = [
+        const QUE: [(Que, &str, &str); 6] = [
             (Que::Foto, "Foto", "Guardar la foto"),
             (Que::Gif, "GIF", "Guardar el GIF"),
             (Que::Video, "Vídeo", "Guardar el vídeo"),
             (Que::Angulos, "Ángulos", "Guardar los ángulos"),
             (Que::Sesion, "Sesión completa", "Elegir carpeta y hacerlas"),
+            (Que::Tanda, "Varias skins a la vez", "Elegir carpeta y hacerlas"),
         ];
         let que = self.guardar.que;
         let v = QUE.map(|q| (q.1, q.0 == que));
@@ -1097,6 +1128,7 @@ impl App {
                     );
                 }
             }
+            Que::Tanda => {}
             Que::Angulos => nota(ui, "Seis ángulos en una sola imagen, con tu luz y tu fondo."),
             Que::Sesion => {
                 nota(ui, "Fotos y GIF de presentación, con tu luz y tu fondo. Quita las que no quieras.");
@@ -1113,6 +1145,9 @@ impl App {
                     }
                 }
             }
+        }
+        if que == Que::Tanda {
+            self.guardar_tanda(ui, libre, sin_fondo);
         }
         ui.add_space(6.0);
         let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 40.0), Sense::hover());
@@ -1133,6 +1168,45 @@ impl App {
                 }
             }
         }
+    }
+    /// Qué skins de la lista abierta se hacen. Sale la lista que se esté viendo: buscar también sirve para marcar.
+    fn guardar_tanda(&mut self, ui: &mut Ui, libre: bool, sin_fondo: bool) {
+        self.prepara_tanda();
+        nota(ui, "Una foto de cada una, como la que ves: misma pose, luz, fondo y encuadre. Si el título es el nombre del Pokémon, en cada una va el suyo.");
+        let de = self.carpeta.as_ref().map_or("Cobblemon".into(), |p| nombre_carpeta(p));
+        titulo(ui, &format!("{de}: {} de {}", self.guardar.tanda.len(), self.fichas().len()));
+        let ven: Vec<(lector::skin::Origen, String)> = self.encontrados.iter().map(|i| &self.fichas()[*i]).map(|f| (f.fuente.clone(), f.entero())).collect();
+        let buscando = !self.busca.trim().is_empty();
+        let n = if buscando { ["Marcar las que salen", "Quitar las que salen"] } else { ["Todas", "Ninguna"] };
+        match App::opciones(ui, &n.map(|n| (n, false)), if buscando { 1 } else { 2 }, libre && !ven.is_empty()) {
+            Some(0) => self.guardar.tanda.extend(ven.iter().map(|x| x.0.clone())),
+            Some(_) => ven.iter().for_each(|x| _ = self.guardar.tanda.remove(&x.0)),
+            None => {}
+        }
+        ui.scope(|ui| {
+            ui.spacing_mut().item_spacing.y = 2.0;
+            let w = ui.available_width();
+            ScrollArea::vertical().id_salt("tanda").max_height(220.0).min_scrolled_height(220.0).show_rows(ui, 26.0, ven.len(), |ui, cuales| {
+                ui.set_min_width(w - 12.0);
+                for i in cuales {
+                    let (o, n) = &ven[i];
+                    let mut on = self.guardar.tanda.contains(o);
+                    if ui.push_id(i, |ui| ui.add_enabled_ui(libre, |ui| marca(ui, n, &mut on)).inner).inner.changed() {
+                        if on {
+                            self.guardar.tanda.insert(o.clone());
+                        } else {
+                            self.guardar.tanda.remove(o);
+                        }
+                    }
+                }
+            });
+        });
+        titulo(ui, "También");
+        ui.add_enabled_ui(libre, |ui| {
+            marca(ui, "Su shiny, si tiene", &mut self.guardar.tanda_shiny);
+            marca(ui, "Cada textura, si trae varias", &mut self.guardar.tanda_trajes);
+        });
+        self.guardar_foto(ui, libre, sin_fondo);
     }
     fn guardar_foto(&mut self, ui: &mut Ui, libre: bool, sin_fondo: bool) {
         titulo(ui, "Tamaño");

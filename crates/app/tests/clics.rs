@@ -961,3 +961,151 @@ fn animado_se_guarda_lo_que_se_ve() {
     let mal = v.rgba.iter().zip(&f.rgba).filter(|(a, c)| a.abs_diff(**c) > 24).count();
     assert!(mal * 200 < v.rgba.len(), "la foto no es lo que se veía: {mal} de {}", v.rgba.len());
 }
+
+/// Un proyecto de Blockbench con esas texturas lisas, y tan alto como se diga.
+fn proyecto(texturas: &[(&str, [u8; 3])], alto: u32) -> String {
+    use base64::Engine;
+    let png = |c: &[u8; 3]| {
+        let mut b = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::from_pixel(64, 64, image::Rgba([c[0], c[1], c[2], 255])).write_to(&mut b, image::ImageFormat::Png).unwrap();
+        base64::prelude::BASE64_STANDARD.encode(b.into_inner())
+    };
+    let ts: Vec<String> = texturas.iter().map(|(n, c)| format!(r#"{{"name":"{n}.png","source":"data:image/png;base64,{}"}}"#, png(c))).collect();
+    format!(
+        r#"{{"meta":{{"format_version":"4.10","model_format":"bedrock","box_uv":true}},"resolution":{{"width":64,"height":64}},"elements":[{{"uuid":"c","from":[-5,0,-6],"to":[5,{alto},6],"uv_offset":[0,0],"faces":{{}}}}],"outliner":[{{"uuid":"g","name":"body","origin":[0,0,0],"children":["c"]}}],"textures":[{}],"animations":[]}}"#,
+        ts.join(",")
+    )
+}
+/// El color que más manda en el centro de una imagen: 0 rojo, 1 verde, 2 azul.
+fn manda(i: &Imagen) -> usize {
+    let k = ((i.h / 2 * i.w + i.w / 2) * 4) as usize;
+    (0..3).max_by_key(|c| i.rgba[k + c]).unwrap()
+}
+
+#[test]
+fn texturas_recarga_y_varias_a_la_vez() {
+    let Some(mut b) = banco("tanda") else { return };
+    let d = b.raiz.join("mis skins ñ");
+    const R: [u8; 3] = [220, 20, 20];
+    const V: [u8; 3] = [20, 220, 20];
+    const A: [u8; 3] = [20, 20, 220];
+    escribe(&d.join("bicho.bbmodel"), proyecto(&[("bicho", R), ("bicho_hielo", A), ("bicho_shiny", V)], 16).as_bytes()).unwrap();
+    escribe(&d.join("otro.bbmodel"), proyecto(&[("otro", V)], 60).as_bytes()).unwrap();
+    escribe(&d.join("roto.bbmodel"), b"{no").unwrap();
+    assert!(b.h.state_mut().0.abre_carpeta(&d));
+    b.h.step();
+    // ---- elegir la textura
+    b.elige("Pokémon", "Bicho modelo");
+    b.espera("el bicho", |b| b.nombres()[0].contains("bicho"));
+    b.al_dia();
+    b.espera("las miniaturas", |b| b.a().tira_lista());
+    assert_eq!(manda(&b.a().vista().unwrap()), 0);
+    b.retrata("30 texturas");
+    b.pulsa("Textura Hielo");
+    b.al_dia();
+    assert_eq!(manda(&b.a().vista().unwrap()), 2);
+    b.pulsa("Deshacer");
+    b.al_dia();
+    assert_eq!(manda(&b.a().vista().unwrap()), 0);
+    // ---- se guarda en Blockbench: la misma cámara, la textura nueva
+    let camara = b.a().h.estado().camara;
+    escribe(&d.join("bicho.bbmodel"), proyecto(&[("bicho", A), ("bicho_hielo", R), ("bicho_shiny", V)], 16).as_bytes()).unwrap();
+    b.espera("que se recargue", |b| b.h.query_by_label_contains("ha cambiado: ya se ve").is_some());
+    b.al_dia();
+    assert_eq!((manda(&b.a().vista().unwrap()), b.a().h.estado().camara), (2, camara));
+    // a medio guardar no se pierde lo que había, y al acabar se arregla solo
+    escribe(&d.join("bicho.bbmodel"), b"{\"meta\":").unwrap();
+    b.espera("el aviso", |b| b.h.query_by_label_contains("Se ve como estaba").is_some());
+    b.al_dia();
+    assert_eq!((manda(&b.a().vista().unwrap()), b.a().cuantos()), (2, 1));
+    escribe(&d.join("bicho.bbmodel"), proyecto(&[("bicho", R), ("bicho_hielo", A), ("bicho_shiny", V)], 16).as_bytes()).unwrap();
+    b.espera("que vuelva", |b| b.a().al_dia() && manda(&b.a().vista().unwrap()) == 0);
+    // lo mismo con uno suelto, editando el original
+    let suelto = b.raiz.join("trabajo").join("solo.bbmodel");
+    escribe(&suelto, proyecto(&[("solo", R)], 16).as_bytes()).unwrap();
+    b.h.state_mut().0.abre_modelo(&suelto);
+    b.espera("el suelto", |b| b.nombres()[0].contains("solo"));
+    b.al_dia();
+    std::thread::sleep(Duration::from_millis(30));
+    escribe(&suelto, proyecto(&[("solo", V)], 16).as_bytes()).unwrap();
+    b.espera("que se recargue el suelto", |b| b.a().al_dia() && manda(&b.a().vista().unwrap()) == 1);
+    // ---- todas de una vez
+    b.elige("Pokémon", "Bicho modelo");
+    b.espera("el bicho", |b| b.nombres()[0].contains("bicho"));
+    b.al_dia();
+    b.pulsa("Guardar");
+    b.pulsa("Varias skins a la vez");
+    b.h.step();
+    b.retrata("31 varias");
+    assert_eq!(b.a().guardar.tanda.len(), 3);
+    b.h.state_mut().0.guardar.tanda_shiny = true;
+    b.h.state_mut().0.guardar.tanda_trajes = true;
+    b.h.state_mut().0.guardar.tam = 0;
+    b.h.state_mut().0.guardar.escala = 1;
+    let sale = b.raiz.join("salen");
+    let hay = |p: &Path| {
+        let mut v: Vec<String> = std::fs::read_dir(p).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
+        v.sort();
+        v
+    };
+    b.h.state_mut().0.guarda_en(sale.clone());
+    b.espera("la tanda", |b| b.a().guardar.va.is_none());
+    b.h.step();
+    assert!(b.h.query_by_label_contains("No se han podido hacer: Roto").is_some());
+    b.retrata("32 varias hechas");
+    assert_eq!(hay(&sale), ["bicho_hielo.png", "bicho_normal.png", "bicho_normal_shiny.png", "otro.png"]);
+    let color = |n: &str| manda(&Imagen::lee(&std::fs::read(sale.join(n)).unwrap()).unwrap());
+    assert_eq!(hay(&sale).iter().map(|n| color(n)).collect::<Vec<_>>(), [2, 0, 1, 1]);
+    // otra vez en la misma carpeta: no pisa nada
+    b.h.state_mut().0.guardar.tanda_shiny = false;
+    b.h.state_mut().0.guardar.tanda_trajes = false;
+    b.h.state_mut().0.guarda_en(sale.clone());
+    b.espera("otra tanda", |b| b.a().guardar.va.is_none());
+    assert_eq!(hay(&sale).len(), 6);
+    assert!(hay(&sale).contains(&"otro_2.png".to_string()));
+    // y la escena sigue como estaba
+    assert!(b.nombres()[0].contains("bicho") && b.a().cuantos() == 1);
+}
+
+/// Con skins de verdad: `TANDA` dice la carpeta y `TANDA_CUANTAS`, cuántas. Salen en `salida/tanda`.
+#[test]
+#[ignore = "pide una carpeta de skins"]
+fn tanda_de_verdad() {
+    let Some(mut b) = banco("tanda de verdad") else { return };
+    let d = PathBuf::from(std::env::var("TANDA").unwrap());
+    let cuantas: usize = std::env::var("TANDA_CUANTAS").ok().and_then(|x| x.parse().ok()).unwrap_or(30);
+    let sale = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../salida/tanda");
+    let _ = std::fs::remove_dir_all(&sale);
+    // la cámara movida a mano, y el nombre de título
+    b.h.state_mut().0.h.cambia("prueba", None, |e| {
+        e.texto.titulo = "Charizard".into();
+        e.forma = Some(1.0);
+        e.a_mano = true;
+        if let Some(c) = &mut e.camara {
+            c.giro = 25.0;
+            c.dist *= 1.25;
+        }
+    });
+    b.al_dia();
+    assert!(b.h.state_mut().0.abre_carpeta(&d));
+    b.pulsa("Guardar");
+    b.pulsa("Varias skins a la vez");
+    b.h.step();
+    let g = &mut b.h.state_mut().0.guardar;
+    let mut v: Vec<_> = g.tanda.iter().cloned().collect();
+    v.sort_by_key(|o| format!("{o:?}"));
+    let paso = (v.len() / cuantas).max(1);
+    g.tanda = v.iter().step_by(paso).take(cuantas).cloned().collect();
+    println!("{} skins en la carpeta, {} elegidas", v.len(), g.tanda.len());
+    (g.tam, g.escala, g.tanda_shiny) = (0, 1, true);
+    let t = Instant::now();
+    b.h.state_mut().0.guarda_en(sale.clone());
+    while b.a().guardar.va.is_some() {
+        b.h.step();
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let n = std::fs::read_dir(&sale).unwrap().count();
+    println!("{n} fotos en {:.1} s", t.elapsed().as_secs_f32());
+    b.retrata("33 tanda de verdad");
+    assert!(n >= cuantas / 2);
+}

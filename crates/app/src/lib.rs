@@ -17,13 +17,14 @@ mod trazos;
 #[cfg(windows)]
 pub mod unica;
 pub mod video;
+pub mod vigia;
 
 use al_dia::Nueva;
 use datos::{Datos, Guardada, Preferencias, ahora};
 use eframe::egui::{self, ColorImage, TextureHandle, TextureId, TextureOptions};
 use eframe::egui_wgpu::RenderState;
 use eframe::wgpu;
-use graba::{Encargo, Mov, Toma, Trabajo};
+use graba::{Encargo, Mov, Tanda, Toma, Trabajo};
 use historial::Historial;
 use lector::fuente::{Almacen, Carpeta, Imagen};
 use lector::indice::Indice;
@@ -95,6 +96,8 @@ struct Aviso {
 /// Algo que se elige mirando su miniatura.
 #[derive(Debug, Clone, PartialEq)]
 enum Item {
+    /// Uno de los diseños de la skin: cuál (ninguno, el de siempre) y cómo se llama.
+    Traje(Option<String>, String),
     Pose(poses::Pose),
     Cara(String, &'static str),
     Luz(usize),
@@ -143,6 +146,7 @@ pub enum Que {
     Video,
     Angulos,
     Sesion,
+    Tanda,
 }
 /// (para qué, lado mayor, bytes)
 pub const LIMITES: [(&str, u32, usize); 3] = [("Ko-fi: menos de 4 MB", 480, 3_900_000), ("Discord: menos de 10 MB", 600, 9_600_000), ("Sin límite", 720, 0)];
@@ -154,6 +158,11 @@ pub struct Guardar {
     pub limite: usize,
     /// Las tomas de la sesión que no se quieren.
     pub fuera: HashSet<String>,
+    /// Las skins elegidas para hacerlas todas, y de qué lista son.
+    pub tanda: HashSet<Origen>,
+    tanda_de: Option<Option<PathBuf>>,
+    pub tanda_shiny: bool,
+    pub tanda_trajes: bool,
     pub tam: usize,
     pub escala: u32,
     pub jpg: bool,
@@ -191,6 +200,8 @@ pub struct App {
     pub h: Historial,
     skins: HashMap<Clave, Arc<Skin>>,
     trayendo: HashSet<Clave>,
+    /// Las que se releen porque han cambiado sus archivos.
+    releyendo: HashSet<Clave>,
     poniendo: Option<Poner>,
     /// Lo que la escena nombra y no se puede abrir (una carpeta que ya no está). Se pinta sin ello, pero la escena no se toca.
     ausentes: HashSet<Clave>,
@@ -300,6 +311,7 @@ impl App {
             h: Historial::default(),
             skins: HashMap::new(),
             trayendo: HashSet::new(),
+            releyendo: HashSet::new(),
             poniendo: None,
             ausentes: HashSet::new(),
             fondo_mal: None,
@@ -328,7 +340,21 @@ impl App {
             arrastre: None,
             avisos: vec![],
             tema: Tema::default(),
-            guardar: Guardar { que: Que::Foto, mov: Mov::Vuelta, segundos: 5.0, limite: 0, fuera: HashSet::new(), tam: 0, escala: 2, jpg: false, va: None },
+            guardar: Guardar {
+                que: Que::Foto,
+                mov: Mov::Vuelta,
+                segundos: 5.0,
+                limite: 0,
+                fuera: HashSet::new(),
+                tanda: HashSet::new(),
+                tanda_de: None,
+                tanda_shiny: false,
+                tanda_trajes: false,
+                tam: 0,
+                escala: 2,
+                jpg: false,
+                va: None,
+            },
             id: None,
             nombre: None,
             guardada: 0,
@@ -570,13 +596,8 @@ impl App {
             if base == n {
                 return Err("hace falta el modelo: un archivo .bbmodel o .geo.json".into());
             }
-            let fin = &n[base.len()..];
             let raiz = self.datos.raiz.join("sueltos").join(format!("{base}_{}", ahora()));
-            for fin in [fin, ".png", "_shiny.png", "_emissive.png", "_e.png", ".animation.json"] {
-                if let Ok(b) = std::fs::read(p.with_file_name(format!("{base}{fin}"))) {
-                    lector::fuente::escribe(&raiz.join("assets/cobblemon").join(format!("{base}{fin}")), &b).map_err(|e| e.to_string())?;
-                }
-            }
+            vigia::copia(p, &raiz)?;
             Ok(Origen::Suelto { raiz, rel: n.into() })
         };
         match hace() {
@@ -606,8 +627,27 @@ impl App {
                     match r {
                         Ok(s) => {
                             self.ausentes.remove(&k);
+                            let archivos = s.archivos();
+                            if !archivos.is_empty() {
+                                self.obrero.vigila(k.clone(), archivos, false);
+                            }
+                            if self.releyendo.remove(&k) {
+                                self.avisa(format!("{} ha cambiado: ya se ve como está ahora.", self.ficha(&k.0).corto()), false);
+                                // (las miniaturas también, sin vaciarlas mientras)
+                                self.tira.clave.push('*');
+                                self.falta_foto = self.id.is_some();
+                            }
                             self.skins.insert(k, s);
                             self.pintada = None;
+                            if suya {
+                                self.acaba_de_poner();
+                            }
+                        }
+                        // (a medio guardar, o roto: se sigue viendo lo que había hasta que se arregle)
+                        Err(_) if self.releyendo.remove(&k) && self.skins.contains_key(&k) => {
+                            self.obrero.vigila(k.clone(), self.skins[&k].archivos(), true);
+                            let n = self.ficha(&k.0).corto();
+                            self.avisa(format!("{n} ha cambiado, pero todavía no se puede leer. Se ve como estaba."), true);
                             if suya {
                                 self.acaba_de_poner();
                             }
@@ -615,6 +655,7 @@ impl App {
                         Err(e) => self.no_llega(k, suya, &e),
                     }
                 }
+                Hecho::Cambia(k) => self.relee(k),
                 Hecho::Mini { tanda: 0, cual, imagen } => {
                     // (la foto de la escena guardada)
                     if let Some((_, id)) = self.foto_de.take_if(|f| f.0 == cual) {
@@ -650,9 +691,12 @@ impl App {
                                 let t = if van < de {
                                     format!("Parado. Se han guardado {van} de {de}.")
                                 } else {
-                                    format!("Guardadas las {van} tomas en «{}».", p.file_name().unwrap_or_default().to_string_lossy())
+                                    format!("Guardadas las {van} imágenes en «{}».", p.file_name().unwrap_or_default().to_string_lossy())
                                 };
-                                self.avisa_con(t, false, Some(("Abrir carpeta", Accion::AbreCarpeta(p))));
+                                let varias = |v: &[String]| v[..v.len().min(4)].join(", ") + &if v.len() > 4 { format!(" y {} más", v.len() - 4) } else { String::new() };
+                                let mas = [("No se han podido hacer", &l.fallan), ("Sin textura, en gris", &l.grises)];
+                                let t = mas.iter().filter(|x| !x.1.is_empty()).fold(t, |t, (n, v)| format!("{t} {n}: {}.", varias(v)));
+                                self.avisa_con(t, !l.fallan.is_empty(), Some(("Abrir carpeta", Accion::AbreCarpeta(p))));
                                 continue;
                             }
                             if let Some(b) = l.pesa {
@@ -681,6 +725,17 @@ impl App {
                 Hecho::Elegido(Para::Guardar, Some(p)) => self.guarda_en(p),
                 Hecho::Elegido(Para::Logo, Some(p)) => self.pon_logo(&p),
             }
+        }
+    }
+    /// Han cambiado los archivos de una skin: si está en escena se vuelve a leer; si no, se olvida.
+    fn relee(&mut self, k: Clave) {
+        self.iconos.remove(&k.0);
+        self.pedidos.clear();
+        if self.skins.contains_key(&k) && self.h.estado().actores.iter().any(|a| a.fuente == k.0) {
+            self.releyendo.insert(k.clone());
+            self.trae(k);
+        } else {
+            self.skins.remove(&k);
         }
     }
     fn no_llega(&mut self, k: Clave, suya: bool, e: &str) {
@@ -757,7 +812,15 @@ impl App {
                     f.lleva(t, a.animado);
                     f
                 }
-                None => Figura::nueva(a.clone(), s),
+                None => {
+                    // (la misma skin, recién releída: sigue por donde iba)
+                    let iba = antes.iter().find(|f| f.actor == *a && a.animado).map(|f| f.t);
+                    let mut f = Figura::nueva(a.clone(), s);
+                    if let Some(t) = iba {
+                        f.lleva(t, true);
+                    }
+                    f
+                }
             };
             self.figuras.push(f);
         }
@@ -772,6 +835,7 @@ impl App {
         if self.skins.len() > 40 {
             let vivas: HashSet<Clave> = e.actores.iter().map(|a| self.clave(a)).collect();
             self.skins.retain(|k, _| vivas.contains(k));
+            self.obrero.vigila_solo(|k| vivas.contains(k));
         }
     }
 
@@ -952,6 +1016,11 @@ impl App {
     // ---------------------------------------------------------------- las tiras de miniaturas
     fn items(&self) -> Vec<Item> {
         match self.abierto {
+            Some(Apartado::Pokemon) => self.figura().map_or(vec![], |f| {
+                let primero = f.skin.trajes.first().map_or("", |t| t.nombre.as_str());
+                let uno = |(i, t): (usize, &lector::skin::Traje)| Item::Traje((i > 0).then(|| t.nombre.clone()), nombres::de_traje(&t.nombre, primero, &f.skin.especie));
+                f.skin.trajes.iter().enumerate().map(uno).collect()
+            }),
             Some(Apartado::Pose) => self
                 .figura()
                 .map_or(vec![], |f| poses::poses(&f.skin).into_iter().map(Item::Pose).chain(poses::caras(&f.skin).into_iter().map(|(c, n)| Item::Cara(c, n))).collect()),
@@ -966,6 +1035,7 @@ impl App {
     }
     fn nombre_item(i: &Item) -> String {
         match i {
+            Item::Traje(_, n) => n.clone(),
             Item::Pose(p) => p.nombre.clone(),
             Item::Cara(_, n) => n.to_string(),
             Item::Luz(i) => motor::luz::ESTILOS[*i].nombre.into(),
@@ -979,6 +1049,8 @@ impl App {
         let e = self.h.estado();
         let a = self.elegido();
         match i {
+            // (uno que ya no está se ve como el de siempre)
+            Item::Traje(t, _) => self.figura().is_some_and(|f| f.actor.traje.as_ref().filter(|n| f.skin.trajes.iter().any(|t| t.nombre == **n)) == t.as_ref()),
             Item::Pose(p) => a.is_some_and(|a| a.anim == p.anim && (p.anim.is_some() || (a.postura.as_deref() == Some("battle")) == (p.postura == "battle"))),
             Item::Cara(c, _) => a.is_some_and(|a| a.cara.as_ref() == Some(c)),
             Item::Luz(i) => e.luz.estilo == motor::luz::ESTILOS[*i].id || (e.luz.estilo.is_empty() && *i == 0),
@@ -996,6 +1068,11 @@ impl App {
         let sel = e.elegido;
         let n = e.actores.iter().position(|a| Some(a.id) == sel).unwrap_or(0);
         match i {
+            Item::Traje(t, _) => {
+                if let Some(a) = e.actores.get_mut(n) {
+                    a.traje = t.clone();
+                }
+            }
             Item::Pose(p) => {
                 if let Some(a) = e.actores.get_mut(n) {
                     (a.postura, a.anim, a.t, a.animado) = (Some(p.postura.into()), p.anim.clone(), p.t, p.bucle);
@@ -1020,6 +1097,7 @@ impl App {
             return self.pregunta(Para::Fondo, pide);
         }
         let que = match i {
+            Item::Traje(..) => "textura",
             Item::Pose(_) => "pose",
             Item::Cara(..) => "cara",
             Item::Luz(_) => "luz",
@@ -1033,15 +1111,21 @@ impl App {
     }
     /// Encarga las miniaturas del apartado abierto, si lo que enseñan ha cambiado.
     fn pide_tira(&mut self, ctx: &egui::Context) {
-        let Some(ap) = self.abierto.filter(|a| !matches!(a, Apartado::Pokemon | Apartado::Texto)) else { return };
+        let Some(ap) = self.abierto.filter(|a| *a != Apartado::Texto) else { return };
         if self.pintada.as_ref() != Some(self.h.estado()) {
             return;
         }
         let items = self.items();
+        if items.is_empty() {
+            return;
+        }
         let mut e = self.h.estado().clone();
         // lo que, si cambia, obliga a rehacerlas (mover la cámara no cambia las poses; parar o animar, nada)
         for a in &mut e.actores {
             a.animado = false;
+            if ap == Apartado::Pokemon {
+                a.traje = None;
+            }
             if ap != Apartado::Pose {
                 a.t = if a.anim.is_some() { a.t } else { 0.6 };
             } else {
@@ -1083,7 +1167,7 @@ impl App {
             if let Some((giro, elev)) = mira {
                 (q.giro, q.elev) = (giro, elev);
             }
-            if ap == Apartado::Pose {
+            if matches!(ap, Apartado::Pose | Apartado::Pokemon) {
                 // (solo, en su sitio, y con la cara nueva aunque ya la lleve puesta)
                 let Some(mut a) = x.actores.iter().find(|a| Some(a.id) == x.elegido).or(x.actores.first()).cloned() else { return };
                 (a.x, a.z, a.giro, a.cara) = (0.0, 0.0, 0.0, None);
@@ -1123,12 +1207,12 @@ impl App {
             Que::Gif => format!("{n}.gif"),
             Que::Video => format!("{n}.mp4"),
             Que::Angulos => format!("{n}_angulos.png"),
-            Que::Sesion => n,
+            Que::Sesion | Que::Tanda => n,
         }
     }
     fn pide_donde(&mut self) {
         let n = self.nombre_archivo();
-        if self.guardar.que == Que::Sesion {
+        if matches!(self.guardar.que, Que::Sesion | Que::Tanda) {
             return self.pregunta(Para::Guardar, || rfd::FileDialog::new().pick_folder());
         }
         let x = n.rsplit('.').next().unwrap_or("png").to_string();
@@ -1192,6 +1276,14 @@ impl App {
         pon("Grito", p("Grito"), if cabeza { cara(0.5) } else { normal }, &largo);
         v
     }
+    /// Al cambiar de lista, la tanda empieza de nuevo: de una carpeta, todas; de Cobblemon, la que está puesta.
+    fn prepara_tanda(&mut self) {
+        if self.guardar.tanda_de.as_ref() != Some(&self.carpeta) {
+            let todas = || self.de_carpeta.iter().map(|f| f.fuente.clone()).collect();
+            self.guardar.tanda = if self.carpeta.is_some() { todas() } else { self.elegido().map(|a| a.fuente.clone()).into_iter().collect() };
+            self.guardar.tanda_de = Some(self.carpeta.clone());
+        }
+    }
     /// Guarda lo elegido en ese archivo (o, la sesión, en esa carpeta).
     pub fn guarda_en(&mut self, archivo: PathBuf) {
         if self.guardar.va.is_some() || self.figuras.is_empty() {
@@ -1211,6 +1303,13 @@ impl App {
             Que::Gif => (Trabajo::Gif { mov: g.mov, segundos, limite }, self.medida_movil(lado as f64)),
             Que::Video => (Trabajo::Video { mov: g.mov, segundos }, self.medida_movil(1280.0)),
             Que::Angulos => (Trabajo::Angulos, (0, 0)),
+            Que::Tanda => {
+                let cuales: Vec<Ficha> = self.fichas().iter().filter(|f| g.tanda.contains(&f.fuente)).cloned().collect();
+                let Some(ahora) = self.elegido().map(|a| self.ficha(&a.fuente)).filter(|_| !cuales.is_empty()) else {
+                    return self.avisa("Marca al menos una skin.", false);
+                };
+                (Trabajo::Tanda(Tanda { cuales, ahora, shiny: g.tanda_shiny, trajes: g.tanda_trajes, jpg: g.jpg }), self.medida())
+            }
             Que::Sesion => {
                 let tomas: Vec<Toma> = self.tomas().into_iter().filter(|t| !g.fuera.contains(&t.nombre)).collect();
                 if tomas.is_empty() {
@@ -1225,7 +1324,7 @@ impl App {
             }
         };
         // (ni un JPG ni un vídeo pueden ir sin fondo)
-        if e.fondo.tipo == TipoFondo::Transparente && (g.que == Que::Video || (g.que == Que::Foto && g.jpg)) {
+        if e.fondo.tipo == TipoFondo::Transparente && (g.que == Que::Video || (matches!(g.que, Que::Foto | Que::Tanda) && g.jpg)) {
             e.fondo = Default::default();
         }
         let Some(reparto) = self.reparto(&e) else { return };

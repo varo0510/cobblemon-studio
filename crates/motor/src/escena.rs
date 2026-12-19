@@ -45,6 +45,9 @@ pub struct Actor {
     pub pose: BTreeMap<String, [f64; 3]>,
     #[serde(default = "si")]
     pub particulas: bool,
+    /// Cuál de los diseños de la skin lleva. Ninguno: el de siempre.
+    #[serde(default)]
+    pub traje: Option<String>,
 }
 impl Actor {
     pub fn nuevo(id: u32, fuente: Origen) -> Actor {
@@ -66,6 +69,7 @@ impl Actor {
             base_t: 0.0,
             pose: BTreeMap::new(),
             particulas: true,
+            traje: None,
         }
     }
 }

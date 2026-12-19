@@ -196,7 +196,7 @@ pub fn bucle(fs: &[Figura], pide: f64, fps: f64) -> f64 {
         let uno = |(f, i): (&&Figura, &(Colocado, Colocado))| {
             let t = f.actor.t + l;
             // (y las texturas animadas, por el mismo cuadro)
-            let series = f.skin.capas.iter().map(|c| &c.normal).chain([&f.skin.textura]);
+            let series = f.viste().2.iter().map(|c| &c.normal).chain([f.textura()]);
             let cuadro = |s: &lector::skin::Serie, t: f64| Arc::as_ptr(s.en(t));
             let cambian = series.filter(|s| cuadro(s, f.actor.t + 0.25 * paso) != cuadro(s, t + 0.25 * paso)).count() as f64;
             distancia(&i.0, &en(f, t)) + distancia(&i.1, &en(f, t + 2.0 * paso)) + 0.02 * cambian
@@ -209,6 +209,15 @@ pub fn bucle(fs: &[Figura], pide: f64, fps: f64) -> f64 {
 }
 
 impl Figura {
+    /// Textura, shiny y capas del diseño que lleva.
+    pub fn viste(&self) -> (&lector::skin::Serie, Option<&lector::skin::Serie>, &[lector::skin::Capa]) {
+        self.skin.viste(self.actor.traje.as_deref())
+    }
+    /// La que se ve: la shiny, si la lleva y la tiene.
+    pub fn textura(&self) -> &lector::skin::Serie {
+        let (t, s, _) = self.viste();
+        s.filter(|_| self.actor.shiny).unwrap_or(t)
+    }
     /// Cerca del final de un bucle de `largo` segundos, se va fundiendo con cómo empezó: `k` de 0 a 1.
     pub fn funde(&mut self, largo: f64, k: f64) {
         let b = coloca(&self.skin, &self.actor, self.t - largo, true);
@@ -280,7 +289,7 @@ impl Figura {
     /// Lo primero que toca un rayo, sin contar los huecos de la textura ni las caras vistas por detrás.
     pub fn toca(&self, ojo: DVec3, hacia: DVec3) -> Option<Toque> {
         let mut cerca: Option<Toque> = None;
-        let tex = if self.actor.shiny { self.skin.shiny.as_ref().unwrap_or(&self.skin.textura) } else { &self.skin.textura }.en(self.t);
+        let tex = self.textura().en(self.t);
         for c in self.skin.modelo.cubos.iter().filter(|c| self.en.visible[c.hueso]) {
             let a = self.en.huesos[c.hueso] * c.base;
             let p = c.pos.map(|p| a.transform_point3(DVec3::from(p.map(f64::from))));

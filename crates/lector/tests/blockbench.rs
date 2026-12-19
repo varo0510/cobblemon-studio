@@ -43,7 +43,7 @@ fn como_los_exportados() {
             }
         };
         let m = Modelo::lee(&x.geo).unwrap();
-        n[1] += x.textura.is_none() as usize;
+        n[1] += x.trajes.is_empty() as usize;
         let version = j["meta"]["format_version"].as_str().unwrap_or("").to_string();
         let al_lado = |fin: &str| std::fs::read(p.with_file_name(format!("{nombre}{fin}"))).ok().and_then(|b| json(&b).ok());
         if let Some(o) = al_lado(".geo.json").and_then(|g| Modelo::lee(&g).ok()) {

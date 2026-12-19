@@ -10,14 +10,21 @@ use std::collections::HashMap;
 pub struct Proyecto {
     pub geo: Value,
     pub animaciones: Value,
-    pub textura: Option<Dibujos>,
-    pub shiny: Option<Dibujos>,
-    pub brillo: Option<Dibujos>,
-    pub brillo_shiny: Option<Dibujos>,
+    /// Lo que puede llevar puesto; primero, lo de siempre. Vacío si no trae ninguna textura que valga.
+    pub trajes: Vec<Traje>,
     /// Lleva mallas, que el juego no tiene: no se ven.
     pub mallas: bool,
 }
+/// Uno de los diseños de un modelo, con su shiny y lo que le brilla.
+pub struct Traje {
+    pub nombre: String,
+    pub textura: Dibujos,
+    pub shiny: Option<Dibujos>,
+    pub brillo: Option<Dibujos>,
+    pub brillo_shiny: Option<Dibujos>,
+}
 /// Los fotogramas de una textura y a cuántos por segundo van.
+#[derive(Clone)]
 pub struct Dibujos {
     pub fps: f64,
     pub fotogramas: Vec<Imagen>,
@@ -56,7 +63,7 @@ pub fn lee(v: &Value, archivo: &str, otro: &dyn Fn(&str) -> Res<Vec<u8>>) -> Res
         .collect();
     let abre = |t: &Textura| dibujos(t, otro);
 
-    let mut p = Proyecto { geo: Value::Null, animaciones: animaciones(v, archivo), textura: None, shiny: None, brillo: None, brillo_shiny: None, mallas };
+    let mut p = Proyecto { geo: Value::Null, animaciones: animaciones(v, archivo), trajes: vec![], mallas };
     let caja = v["meta"]["box_uv"].as_bool().unwrap_or(false);
     let mut pinta = Pinta { caja, sitio: None };
     let mut ancho = mide;
@@ -65,18 +72,10 @@ pub fn lee(v: &Value, archivo: &str, otro: &dyn Fn(&str) -> Res<Vec<u8>>) -> Res
         let (hoja, sitios, tam) = junta(&usadas, &texturas, &abre);
         ancho = tam;
         pinta.sitio = Some(sitios);
-        p.textura = Some(Dibujos { fps: 0.0, fotogramas: vec![hoja] });
+        p.trajes.push(Traje { nombre: String::new(), textura: Dibujos { fps: 0.0, fotogramas: vec![hoja] }, shiny: None, brillo: None, brillo_shiny: None });
     } else if let Some(b) = usadas.first().copied().or_else(|| principal(&texturas, &archivo.to_lowercase())) {
-        let n = texturas[b].nombre.as_str();
-        let llamada = |fin: &[&str]| fin.iter().find_map(|f| texturas.iter().find(|t| t.nombre == format!("{n}{f}")));
-        // (si ninguna se llama como la principal, la que diga que brilla)
-        let brilla = |shiny: bool| texturas.iter().enumerate().find(|(i, t)| *i != b && es_brillo(t) && t.nombre.contains("shiny") == shiny).map(|x| x.1);
-        let sin_shiny = !n.contains("shiny");
         ancho = texturas[b].mide;
-        p.textura = abre(&texturas[b]);
-        p.shiny = llamada(&["_shiny"]).or_else(|| texturas.iter().find(|t| t.nombre.ends_with("shiny") && !es_brillo(t) && sin_shiny)).and_then(abre);
-        p.brillo = llamada(&["_emissive", "_e", "_glow"]).or_else(|| brilla(false)).and_then(abre);
-        p.brillo_shiny = llamada(&["_shiny_emissive", "_emissive_shiny", "_shiny_e"]).or_else(|| brilla(true)).and_then(abre);
+        p.trajes = trajes(&texturas, b, &abre);
     }
 
     // los huesos: hasta la 4 van enteros en el árbol; desde la 5, aparte, y el árbol solo los nombra
@@ -196,6 +195,31 @@ fn dibujos(t: &Textura, otro: &dyn Fn(&str) -> Res<Vec<u8>>) -> Option<Dibujos> 
     let uno = (i.w * alto * 4) as usize;
     let fps = numero(&t.v["fps"]).filter(|x| *x > 0.0).unwrap_or(20.0 / numero(&t.v["frame_time"]).filter(|x| *x > 0.0).unwrap_or(1.0));
     Some(Dibujos { fps, fotogramas: i.rgba.chunks_exact(uno).map(|c| Imagen { w: i.w, h: alto, rgba: c.to_vec() }).collect() })
+}
+/// La principal, y detrás las demás que no sean la shiny ni el brillo de otra.
+fn trajes(ts: &[Textura], b: usize, abre: &dyn Fn(&Textura) -> Option<Dibujos>) -> Vec<Traje> {
+    let n = ts[b].nombre.as_str();
+    let llamada = |n: &str, fin: &[&str]| fin.iter().find_map(|f| ts.iter().find(|t| t.nombre == format!("{n}{f}"))).and_then(abre);
+    // (si ninguna se llama como la principal, la que diga que lo es)
+    let brilla = |shiny: bool| ts.iter().enumerate().find(|(i, t)| *i != b && es_brillo(t) && t.nombre.contains("shiny") == shiny).and_then(|x| abre(x.1));
+    let es_shiny = |t: &&Textura| t.nombre.ends_with("shiny") && !es_brillo(t) && !n.contains("shiny");
+    const BRILLO: [&str; 3] = ["_emissive", "_e", "_glow"];
+    const BRILLO_SHINY: [&str; 3] = ["_shiny_emissive", "_emissive_shiny", "_shiny_e"];
+    let (brillo, brillo_shiny) = (llamada(n, &BRILLO).or_else(|| brilla(false)), llamada(n, &BRILLO_SHINY).or_else(|| brilla(true)));
+    let shiny = llamada(n, &["_shiny"]).or_else(|| ts.iter().find(es_shiny).and_then(abre));
+    let mut v: Vec<Traje> = Vec::new();
+    v.extend(abre(&ts[b]).map(|textura| Traje { nombre: n.into(), textura, shiny, brillo: brillo.clone(), brillo_shiny: brillo_shiny.clone() }));
+    for (i, t) in ts.iter().enumerate() {
+        if i == b || es_brillo(t) || t.nombre.contains("shiny") || v.iter().any(|x| x.nombre == t.nombre) {
+            continue;
+        }
+        let Some(textura) = abre(t) else { continue };
+        // (sin brillo propio, el de siempre: en el juego, las capas se heredan)
+        let (a, c) = (llamada(&t.nombre, &BRILLO), llamada(&t.nombre, &BRILLO_SHINY));
+        let (brillo, brillo_shiny) = if a.is_some() { (a, c) } else { (brillo.clone(), c.or(brillo_shiny.clone())) };
+        v.push(Traje { nombre: t.nombre.clone(), textura, shiny: llamada(&t.nombre, &["_shiny"]), brillo, brillo_shiny });
+    }
+    v
 }
 /// Las texturas que llevan las caras. Cada cara dice el número de la suya.
 fn usadas(elementos: &[Value], ts: &[Textura]) -> Vec<usize> {
@@ -383,14 +407,25 @@ mod pruebas {
     fn cada_textura_en_su_sitio() {
         let p = abre(&proyecto("5.0", "bedrock")).unwrap();
         let color = |d: Option<Dibujos>| d.map(|d| (d.fps, d.fotogramas.iter().map(|i| [i.rgba[0], i.rgba[1], i.rgba[2]]).collect::<Vec<_>>())).unwrap();
-        assert_eq!(color(p.textura), (10.0, vec![[255, 0, 0], [0, 255, 0]]));
-        assert_eq!((color(p.shiny), color(p.brillo)), ((0.0, vec![[0, 0, 255]]), (0.0, vec![[9, 9, 9]])));
-        assert!(p.brillo_shiny.is_none());
+        assert_eq!(p.trajes.len(), 1);
+        let t = p.trajes.into_iter().next().unwrap();
+        assert_eq!(color(Some(t.textura)), (10.0, vec![[255, 0, 0], [0, 255, 0]]));
+        assert_eq!((color(t.shiny), color(t.brillo)), ((0.0, vec![[0, 0, 255]]), (0.0, vec![[9, 9, 9]])));
+        assert!(t.brillo_shiny.is_none());
+        // otros diseños: con lo suyo, y si no tienen brillo, el de siempre
+        let mut v = proyecto("5.0", "bedrock");
+        for (n, c) in [("bicho_fuego.png", 1), ("bicho_fuego_shiny.png", 2), ("bicho_hielo.png", 3), ("bicho_hielo_emissive.png", 4)] {
+            v["textures"].as_array_mut().unwrap().push(json!({"name": n, "source": png(16, 16, |_| [c, 0, 0, 255])}));
+        }
+        let ts = abre(&v).unwrap().trajes;
+        let r = |d: &Option<Dibujos>| d.as_ref().map(|d| d.fotogramas[0].rgba[0]);
+        let v: Vec<_> = ts.iter().map(|t| (t.nombre.as_str(), t.textura.fotogramas[0].rgba[0], r(&t.shiny), r(&t.brillo))).collect();
+        assert_eq!(v, [("bicho", 255, Some(0), Some(9)), ("bicho_fuego", 1, Some(2), Some(9)), ("bicho_hielo", 3, None, Some(4))]);
     }
     #[test]
     fn varias_texturas_a_la_vez() {
         let p = abre(&proyecto("4.10", "free")).unwrap();
-        let t = &p.textura.unwrap().fotogramas[0];
+        let t = &p.trajes[0].textura.fotogramas[0];
         let m = Modelo::lee(&p.geo).unwrap();
         // el color que le toca al centro de una cara
         let color = |c: usize| {
@@ -408,6 +443,6 @@ mod pruebas {
         // roto, pero con un cubo: se abre lo que se pueda
         let v = json!({"elements": [{"uuid": "c", "from": [0, 0, 0], "to": [1]}], "outliner": ["c", "no", 3, {"children": [null]}], "textures": [{"name": "x.png", "source": "data:image/png;base64,%%"}], "animations": [{"animators": {"z": {"keyframes": [{}]}}}]});
         let p = abre(&v).unwrap();
-        assert!(p.textura.is_none() && Modelo::lee(&p.geo).unwrap().cubos.len() == 1);
+        assert!(p.trajes.is_empty() && Modelo::lee(&p.geo).unwrap().cubos.len() == 1);
     }
 }

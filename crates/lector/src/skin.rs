@@ -2,7 +2,7 @@
 //! resolver → modelo y capas, poser → posturas), de los modelos de Cobblemon o de archivos sueltos.
 use crate::anim::Clip;
 use crate::blockbench;
-use crate::fuente::{Album, Almacen, Carpeta, Imagen};
+use crate::fuente::{Album, Almacen, Carpeta, Estado, Imagen};
 use crate::geo::Modelo;
 use crate::indice::{CapaIndice, Entrada, Indice, PoseIndice, PosesIndice};
 use crate::molang::{Entorno, Tabla, compila};
@@ -54,6 +54,15 @@ impl Serie {
     }
 }
 
+/// Otro diseño para el mismo modelo.
+#[derive(Debug, Clone)]
+pub struct Traje {
+    pub nombre: String,
+    pub textura: Serie,
+    pub shiny: Option<Serie>,
+    pub capas: Vec<Capa>,
+}
+
 #[derive(Debug, Clone)]
 pub struct Capa {
     pub nombre: String,
@@ -102,6 +111,8 @@ pub struct Skin {
     pub textura: Serie,
     pub shiny: Option<Serie>,
     pub capas: Vec<Capa>,
+    /// Los diseños entre los que elegir, si hay más de uno. El primero es el que va puesto.
+    pub trajes: Vec<Traje>,
     /// Opacidad desde la que se ve un píxel: el 10 %, como el juego, salvo que el modelo pida otra cosa.
     pub corte: f32,
     pub particulas: Vec<(String, Value)>,
@@ -255,6 +266,17 @@ pub struct Postura<'a> {
 }
 
 impl Skin {
+    /// La textura, la shiny y las capas de un diseño. Sin decir cuál (o si ya no está), las de siempre.
+    pub fn viste(&self, traje: Option<&str>) -> (&Serie, Option<&Serie>, &[Capa]) {
+        match traje.and_then(|n| self.trajes.iter().find(|t| t.nombre == n)) {
+            Some(t) => (&t.textura, t.shiny.as_ref(), &t.capas),
+            None => (&self.textura, self.shiny.as_ref(), &self.capas),
+        }
+    }
+    /// Los archivos de los que ha salido, y cómo estaban al leerlos. Vacío en los de Cobblemon.
+    pub fn archivos(&self) -> Vec<(PathBuf, Estado)> {
+        self.pack.as_ref().map_or(vec![], |p| p.leidos())
+    }
     pub fn clip(&self, nombre: &str) -> Option<&Clip> {
         self.clips.iter().find(|c| c.nombre == nombre)
     }
@@ -653,6 +675,7 @@ impl Biblioteca {
             textura,
             shiny,
             capas,
+            trajes: vec![],
             corte: 0.1,
             particulas,
             shiny_aparte,
@@ -703,13 +726,31 @@ fn proyecto(c: &Arc<Carpeta>, rel: &str, lee: &dyn Fn(&str) -> Res<Vec<u8>>) -> 
     if p.mallas {
         avisos.push("mallas");
     }
-    let textura = p.textura.map(serie).map_or_else(|| Imagen::lee(&lee(".png")?).map(Serie::fija), Ok);
-    let textura = o_relleno(textura, &modelo, &mut avisos);
-    let brillo = p.brillo.and_then(|d| vale_capa(Ok(serie(d))));
-    let shiny = p.brillo_shiny.and_then(|d| vale_capa(Ok(serie(d))));
-    let capas = brillo.map(|normal| Capa { nombre: "brillo".into(), brilla: true, translucida: true, solo_delante: false, normal, shiny });
+    let mut trajes: Vec<Traje> = p
+        .trajes
+        .into_iter()
+        .map(|t| {
+            let capa = |normal| Capa {
+                nombre: "brillo".into(),
+                brilla: true,
+                translucida: true,
+                solo_delante: false,
+                normal,
+                shiny: t.brillo_shiny.and_then(|d| vale_capa(Ok(serie(d)))),
+            };
+            let capas = t.brillo.and_then(|d| vale_capa(Ok(serie(d)))).map(capa).into_iter().collect();
+            Traje { nombre: t.nombre, textura: serie(t.textura), shiny: t.shiny.map(serie), capas }
+        })
+        .collect();
+    let (textura, shiny, capas) = match trajes.first() {
+        Some(t) => (t.textura.clone(), t.shiny.clone(), t.capas.clone()),
+        None => (o_relleno(lee(".png").and_then(|b| Imagen::lee(&b)).map(Serie::fija), &modelo, &mut avisos), None, vec![]),
+    };
+    if trajes.len() < 2 {
+        trajes.clear();
+    }
     let e = Entrada { name: n.into(), ..Default::default() };
-    Ok(sin_pack(&e, modelo, cs, avisos, textura, p.shiny.map(serie), capas.into_iter().collect(), Some(c.clone())))
+    Ok(Skin { trajes, ..sin_pack(&e, modelo, cs, avisos, textura, shiny, capas, Some(c.clone())) })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -739,6 +780,7 @@ fn sin_pack(
         textura,
         shiny,
         capas,
+        trajes: vec![],
         corte,
         particulas: vec![],
         shiny_aparte: false,

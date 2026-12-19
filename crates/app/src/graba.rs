@@ -1,12 +1,13 @@
 //! Todo lo que se guarda: foto, GIF, vídeo, hoja de ángulos y sesión completa. Corre en el hilo de la tarjeta.
 use crate::gif::Gif;
+use crate::nombres::{Ficha, de_traje, llano};
 use crate::obrero::{Reparto, figuras, guarda_imagen};
 use crate::poses::{Pose, VISTAS};
 use crate::video::Video;
 use lector::fuente::{Imagen, escribe};
 use lector::skin::{Origen, Skin};
 use motor::camara::{Encuadre, encuadra, encuadra_vuelta};
-use motor::escena::Escena;
+use motor::escena::{Actor, Escena, Vista};
 use motor::rotulo::{encima, parches};
 use motor::{Motor, Pedido};
 use std::path::PathBuf;
@@ -50,6 +51,19 @@ pub enum Trabajo {
         base: String,
         limite: usize,
     },
+    /// La misma foto con otras skins. En `archivo` va la carpeta.
+    Tanda(Tanda),
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tanda {
+    pub cuales: Vec<Ficha>,
+    /// La que hay puesta: si el título es su nombre, en cada foto va el de cada una.
+    pub ahora: Ficha,
+    /// También la shiny de las que tengan.
+    pub shiny: bool,
+    /// Una con cada textura de las que traigan varias.
+    pub trajes: bool,
+    pub jpg: bool,
 }
 pub struct Encargo {
     pub escena: Escena,
@@ -67,13 +81,17 @@ pub struct Listo {
     pub tomas: Option<(usize, usize)>,
     /// Cuánto pesa, si no se ha podido bajar del límite.
     pub pesa: Option<usize>,
+    /// En una tanda: las que no se han podido hacer, y las que salen en gris por no traer textura.
+    pub fallan: Vec<String>,
+    pub grises: Vec<String>,
 }
+type Abre<'a> = &'a dyn Fn(&Origen, bool) -> Result<Arc<Skin>, String>;
 type Sigue<'a> = &'a (dyn Fn(f32) -> bool + Sync);
 const FPS_GIF: u32 = 25;
 const FPS_VIDEO: u32 = 30;
 
 /// `abre`: la skin de otro Pokémon (la shiny, cuando es otro modelo).
-pub fn hace(m: &mut Motor, e: Encargo, sigue: Sigue, abre: &dyn Fn(&Origen) -> Option<Arc<Skin>>) -> Result<Listo, String> {
+pub fn hace(m: &mut Motor, e: Encargo, sigue: Sigue, abre: Abre) -> Result<Listo, String> {
     let mut pesa = None;
     let (w, h) = (e.ancho, e.alto);
     match &e.trabajo {
@@ -94,8 +112,9 @@ pub fn hace(m: &mut Motor, e: Encargo, sigue: Sigue, abre: &dyn Fn(&Origen) -> O
         }
         Trabajo::Angulos => guarda_imagen(&e.archivo, &angulos(m, &e, sigue)?)?,
         Trabajo::Sesion { tomas, base, limite } => return sesion(m, &e, tomas, base, *limite, sigue, abre),
+        Trabajo::Tanda(t) => return tanda(m, &e, t, sigue, abre),
     }
-    Ok(Listo { archivo: e.archivo, tomas: None, pesa })
+    Ok(Listo { archivo: e.archivo, tomas: None, pesa, fallan: vec![], grises: vec![] })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -192,21 +211,20 @@ fn angulos(m: &mut Motor, e: &Encargo, sigue: Sigue) -> Result<Imagen, String> {
 }
 
 /// Fotos y GIF de presentación del Pokémon elegido, él solo, con su luz y su fondo.
-fn sesion(m: &mut Motor, e: &Encargo, tomas: &[Toma], base: &str, limite: usize, sigue: Sigue, abre: &dyn Fn(&Origen) -> Option<Arc<Skin>>) -> Result<Listo, String> {
+fn sesion(m: &mut Motor, e: &Encargo, tomas: &[Toma], base: &str, limite: usize, sigue: Sigue, abre: Abre) -> Result<Listo, String> {
     let Some((a, skin)) = e.reparto.iter().find(|x| Some(x.0.id) == e.escena.elegido).or(e.reparto.first()) else { return Err("no hay ningún Pokémon".into()) };
     let mut van = 0;
     for (n, t) in tomas.iter().enumerate() {
         let avance = |x: f32| sigue((n as f32 + x) / tomas.len() as f32);
         let mut una = || -> Result<(), String> {
-            let mut a =
-                motor::escena::Actor { x: 0.0, y: 0.0, z: 0.0, giro: 0.0, postura: Some(t.pose.postura.into()), anim: t.pose.anim.clone(), shiny: t.shiny || a.shiny, ..a.clone() };
+            let mut a = Actor { x: 0.0, y: 0.0, z: 0.0, giro: 0.0, postura: Some(t.pose.postura.into()), anim: t.pose.anim.clone(), shiny: t.shiny || a.shiny, ..a.clone() };
             (a.t, a.animado) = if t.gif.is_some() { (0.0, true) } else { (t.pose.t, false) };
-            let otra = if a.shiny && skin.shiny_aparte { abre(&a.fuente) } else { None };
+            let otra = if a.shiny && skin.shiny_aparte { abre(&a.fuente, true).ok() } else { None };
             let r: Reparto = vec![(a.clone(), otra.unwrap_or_else(|| skin.clone()))];
             let fs = figuras(&r);
             let mut es = Escena { elegido: Some(a.id), actores: vec![a], forma: None, texto: Default::default(), logo: None, a_mano: false, ..e.escena.clone() };
             es.camara = Some(encuadra(&fs, es.elegido, &Encuadre { forma: 1.0, ..t.encuadre }));
-            let p = e.archivo.join(format!("{base}_{:02}_{}.{}", n + 1, crate::nombres::llano(&t.nombre).replace(' ', "_"), if t.gif.is_some() { "gif" } else { "png" }));
+            let p = e.archivo.join(format!("{base}_{:02}_{}.{}", n + 1, llano(&t.nombre).replace(' ', "_"), if t.gif.is_some() { "gif" } else { "png" }));
             match t.gif {
                 Some((mov, s)) => escribe(&p, &gif(m, &es, &r, mov, (480, 480), s, limite, &avance)?).map_err(|e| e.to_string()),
                 None => guarda_imagen(&p, &m.foto(&es, &fs, &Pedido { sigue: &avance, ..Pedido::nuevo(1200, 1200) })?),
@@ -219,5 +237,121 @@ fn sesion(m: &mut Motor, e: &Encargo, tomas: &[Toma], base: &str, limite: usize,
             Err(x) => return Err(format!("se guardaron {van} de {}, y ahí falló: {x}", tomas.len())),
         }
     }
-    Ok(Listo { archivo: e.archivo.clone(), tomas: Some((van, tomas.len())), pesa: None })
+    Ok(Listo { archivo: e.archivo.clone(), tomas: Some((van, tomas.len())), pesa: None, fallan: vec![], grises: vec![] })
+}
+
+/// La animación de esta skin que hace de la que llevaba la otra: la misma, o la que se llama igual en su grupo (`animation.otro.cry`).
+fn suya(s: &Skin, n: &Option<String>) -> Option<String> {
+    let n = n.as_ref()?;
+    let fin = |x: &str| x.splitn(3, '.').nth(2).map(str::to_string);
+    s.clip(n).or_else(|| s.clips.iter().find(|c| fin(&c.nombre).is_some() && fin(&c.nombre) == fin(n))).map(|c| c.nombre.clone())
+}
+/// La misma foto con cada skin: mismo sitio, luz, fondo y pose. La cámara, a la misma altura y con el mismo aire alrededor, sea grande o pequeña.
+fn tanda(m: &mut Motor, e: &Encargo, t: &Tanda, sigue: Sigue, abre: Abre) -> Result<Listo, String> {
+    let Some((a0, _)) = e.reparto.iter().find(|x| Some(x.0.id) == e.escena.elegido).or(e.reparto.first()) else { return Err("no hay ningún Pokémon".into()) };
+    let forma = e.ancho as f64 / e.alto as f64;
+    // lo que el usuario ha movido la cámara, respecto a la que se pondría sola
+    let suelta = Escena { camara: None, ..e.escena.clone() };
+    let movida = e.escena.camara.filter(|_| e.escena.a_mano).map(|c| {
+        let es = Escena { vista: Vista { giro: c.giro, elev: c.elev, fov: c.fov, ..Default::default() }, ..suelta.clone() };
+        let sola = Motor::camara(&es, &figuras(&e.reparto), forma);
+        (es.vista, c.dist / sola.dist, [0, 1, 2].map(|i| (c.centro[i] - sola.centro[i]) / sola.dist))
+    });
+    let (corto, largo) = (llano(&t.ahora.nombre), llano(&t.ahora.corto()));
+    let mut usados: std::collections::HashSet<String> =
+        std::fs::read_dir(&e.archivo).into_iter().flatten().flatten().map(|x| x.file_name().to_string_lossy().to_lowercase()).collect();
+    let (mut fallan, mut grises, mut van, mut tocan, mut parado) = (vec![], vec![], 0, 0, false);
+    'todas: for (n, f) in t.cuales.iter().enumerate() {
+        if !sigue(n as f32 / t.cuales.len() as f32) {
+            parado = true;
+            break;
+        }
+        let Ok(normal) = abre(&f.fuente, false) else {
+            fallan.push(f.corto());
+            continue;
+        };
+        if normal.avisos.iter().any(|a| matches!(*a, "sin-textura" | "textura-rota")) {
+            grises.push(f.corto());
+        }
+        let trajes: Vec<Option<String>> = if t.trajes && normal.trajes.len() > 1 { normal.trajes.iter().map(|x| Some(x.nombre.clone())).collect() } else { vec![None] };
+        let varios = trajes.len() > 1;
+        let mut fotos: Vec<(Option<String>, bool)> = Vec::new();
+        for x in trajes {
+            let tiene = normal.viste(x.as_deref()).1.is_some() || normal.shiny_aparte;
+            // (si la de la escena va en shiny, las demás también, si pueden)
+            let solo = normal.solo_shiny || (tiene && a0.shiny && !t.shiny);
+            fotos.push((x.clone(), solo));
+            if tiene && t.shiny && !solo {
+                fotos.push((x, true));
+            }
+        }
+        tocan += fotos.len();
+        let cuantas = fotos.len();
+        for (j, (traje, shiny)) in fotos.into_iter().enumerate() {
+            let avance = |x: f32| sigue((n as f32 + (j as f32 + x) / cuantas as f32) / t.cuales.len() as f32);
+            let de = traje.as_deref().filter(|_| varios).map(|x| de_traje(x, &normal.trajes[0].nombre, &normal.especie));
+            let nombre = [Some(f.corto()), de, shiny.then(|| "shiny".to_string())].into_iter().flatten().collect::<Vec<_>>().join(" ");
+            let una = || -> Result<Imagen, String> {
+                let s = if shiny && normal.shiny_aparte { abre(&f.fuente, true)? } else { normal.clone() };
+                let a =
+                    Actor { fuente: f.fuente.clone(), shiny, traje, animado: false, anim: suya(&s, &a0.anim), cara: suya(&s, &a0.cara), base: suya(&s, &a0.base), ..a0.clone() };
+                let otro = |x: &(Actor, Arc<Skin>)| (Actor { animado: false, ..x.0.clone() }, x.1.clone());
+                let r: Reparto = e.reparto.iter().map(|x| if x.0.id == a.id { (a.clone(), s.clone()) } else { otro(x) }).collect();
+                let fs = figuras(&r);
+                let mut es = Escena { actores: r.iter().map(|x| x.0.clone()).collect(), ..suelta.clone() };
+                if let Some((vista, k, corre)) = movida {
+                    es.vista = vista;
+                    let mut c = Motor::camara(&es, &fs, forma);
+                    (0..3).for_each(|i| c.centro[i] += corre[i] * c.dist);
+                    c.dist *= k;
+                    es.camara = Some(c);
+                }
+                for x in [&mut es.texto.titulo, &mut es.texto.sub].into_iter().filter(|x| !x.trim().is_empty()) {
+                    let dice = llano(x.trim());
+                    if !dice.is_empty() && dice == corto {
+                        *x = f.nombre.clone();
+                    } else if !dice.is_empty() && dice == largo {
+                        *x = f.corto();
+                    }
+                }
+                let mut i = m.foto(&es, &fs, &Pedido { sigue: &|x| avance(x * 0.95), ..Pedido::nuevo(e.ancho, e.alto) })?;
+                encima(&mut i, &parches(e.ancho, e.alto, &es), false);
+                Ok(i)
+            };
+            match una() {
+                Ok(i) => {
+                    let (b, x) = (archivo_de(&nombre), if t.jpg { "jpg" } else { "png" });
+                    let libre = (1..).map(|k| if k == 1 { format!("{b}.{x}") } else { format!("{b}_{k}.{x}") }).find(|x| usados.insert(x.clone())).unwrap();
+                    // (si no se puede escribir, las demás tampoco: se dice y se deja)
+                    guarda_imagen(&e.archivo.join(libre), &i).map_err(|x| format!("se guardaron {van}, y ahí falló: {x}"))?;
+                    van += 1;
+                }
+                Err(x) if x == "cancelado" => {
+                    parado = true;
+                    break 'todas;
+                }
+                Err(_) => fallan.push(nombre),
+            }
+        }
+    }
+    if van == 0 && !parado {
+        return Err(format!("no se ha podido hacer {}", fallan.join(", ")));
+    }
+    let de = if parado { tocan.max(t.cuales.len()).max(van + 1) } else { van };
+    Ok(Listo { archivo: e.archivo.clone(), tomas: Some((van, de)), pesa: None, fallan, grises })
+}
+/// Un nombre de archivo que Windows admita. (Uno escrito en otro alfabeto se queda como está.)
+fn archivo_de(n: &str) -> String {
+    let s = llano(n).replace(' ', "_");
+    let s = if s.is_empty() { n.chars().filter(|c| c.is_alphanumeric()).collect() } else { s };
+    if s.is_empty() { "skin".into() } else { s }
+}
+
+#[cfg(test)]
+mod pruebas {
+    #[test]
+    fn nombres_de_archivo() {
+        assert_eq!(super::archivo_de("Raichu Alola: ¿qué? «x/y»"), "raichu_alola_que_x_y");
+        assert_eq!((super::archivo_de("../.."), super::archivo_de("皮卡丘")), ("skin".to_string(), "皮卡丘".to_string()));
+    }
 }

@@ -332,14 +332,15 @@ impl Motor {
         }
         for f in fs {
             let (s, t) = (&f.skin, f.t);
-            let shiny = f.actor.shiny && s.shiny.is_some();
+            let (_, de_shiny, suyas) = f.viste();
+            let shiny = f.actor.shiny && de_shiny.is_some();
             let cuerpo = ms.len();
-            let base = if shiny { s.shiny.as_ref().unwrap() } else { &s.textura }.en(t).clone();
+            let base = f.textura().en(t).clone();
             let negro = if brillos { 0.0 } else { 1.0 };
             let modo = Modo { mezcla: if brillos { Mezcla::Tapa } else { Mezcla::Normal }, profundidad: true, dos_caras: false, muestras };
             ms.push(Material { modo, textura: base, u: [negro, negro, negro, 1.0, s.corte, 0.0, 1.0, 0.0, brillos as u8 as f32, 0.0, 0.0, 0.0] });
             let mut capas = Vec::new();
-            for c in s.capas.iter().filter(|c| c.brilla || !brillos) {
+            for c in suyas.iter().filter(|c| c.brilla || !brillos) {
                 let dos = c.translucida && !c.brilla && !c.solo_delante;
                 let tex = c.shiny.as_ref().filter(|_| shiny).unwrap_or(&c.normal).en(t).clone();
                 let modo = Modo { mezcla: Mezcla::Normal, profundidad: false, dos_caras: dos, muestras };
@@ -470,7 +471,7 @@ impl Motor {
     /// El color de fondo que va con el Pokémon elegido.
     pub fn a_juego(es: &Escena, fs: &[Figura]) -> [u8; 3] {
         let Some(f) = fs.iter().find(|f| Some(f.actor.id) == es.elegido).or(fs.first()) else { return [0x2b, 0x2f, 0x3a] };
-        let s = if f.actor.shiny { f.skin.shiny.as_ref().unwrap_or(&f.skin.textura) } else { &f.skin.textura };
+        let s = f.textura();
         color_a_juego(s.en(f.t))
     }
 
@@ -478,7 +479,7 @@ impl Motor {
     fn resplandor(&mut self, fs: &[Figura], p: &Plano, forma: f64) -> Option<(Texture, Texture)> {
         let hay = fs
             .iter()
-            .any(|f| f.skin.capas.iter().any(|c| c.brilla) || f.particulas.as_ref().is_some_and(|s| s.cuadros(&f.en, p.puesta.ojo, p.puesta.giro).iter().any(|c| c.aditivo)));
+            .any(|f| f.viste().2.iter().any(|c| c.brilla) || f.particulas.as_ref().is_some_and(|s| s.cuadros(&f.en, p.puesta.ojo, p.puesta.giro).iter().any(|c| c.aditivo)));
         if p.luces.brillo <= 0.0 || !hay {
             return None;
         }

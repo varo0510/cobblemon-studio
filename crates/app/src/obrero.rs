@@ -3,8 +3,9 @@ use crate::al_dia::{self, Nueva};
 use crate::datos::Datos;
 use crate::graba::{Encargo, Listo, hace};
 use crate::pulso::Pulso;
+use crate::vigia::Vigia;
 use eframe::{egui, egui_wgpu::RenderState, wgpu};
-use lector::fuente::Imagen;
+use lector::fuente::{Estado, Imagen};
 use lector::indice::Indice;
 use lector::paquete::{Modelos, Paquete};
 use lector::skin::{Biblioteca, Origen, Skin};
@@ -47,6 +48,8 @@ pub enum Hecho {
     Modelos(Box<Result<Option<(Paquete, Indice)>, String>>),
     /// Con la versión de los modelos con que se ha abierto: si entretanto han llegado otros, no vale.
     Skin(Clave, String, Result<Arc<Skin>, String>),
+    /// Han cambiado sus archivos: hay que volver a leerla.
+    Cambia(Clave),
     Mini {
         tanda: u64,
         cual: usize,
@@ -78,6 +81,7 @@ struct Comun {
     cola: Mutex<Cola>,
     hay: Condvar,
     para_foto: AtomicBool,
+    vigia: Mutex<Vigia>,
     uso: RwLock<EnUso>,
     datos: Datos,
     manda: Mutex<Sender<Hecho>>,
@@ -112,6 +116,7 @@ impl Obrero {
             cola: Mutex::default(),
             hay: Condvar::new(),
             para_foto: AtomicBool::new(false),
+            vigia: Mutex::default(),
             uso: RwLock::new(uso),
             datos,
             manda: Mutex::new(manda),
@@ -120,7 +125,24 @@ impl Obrero {
         });
         let (tarjeta, suyo) = (r.adapter.clone(), c.clone());
         let _ = std::thread::Builder::new().name("fotos".into()).spawn(move || pinta(&suyo, &tarjeta));
+        let suyo = Arc::downgrade(&c);
+        let _ = std::thread::Builder::new().name("vigia".into()).spawn(move || {
+            loop {
+                std::thread::sleep(std::time::Duration::from_millis(400));
+                let Some(c) = suyo.upgrade().filter(|c| !c.cola.lock().unwrap_or_else(|e| e.into_inner()).fin) else { return };
+                let v = c.vigia.lock().unwrap_or_else(|e| e.into_inner()).mira();
+                v.into_iter().for_each(|k| c.dice(Hecho::Cambia(k)));
+            }
+        });
         Obrero { c, llega }
+    }
+    /// Sigue los archivos de una skin. `ya`: los que hay no valen; solo interesa si cambian.
+    pub fn vigila(&self, k: Clave, archivos: Vec<(PathBuf, Estado)>, ya: bool) {
+        let mut v = self.c.vigia.lock().unwrap_or_else(|e| e.into_inner());
+        if ya { v.sigue_desde_ahora(k, archivos) } else { v.sigue(k, archivos) }
+    }
+    pub fn vigila_solo(&self, quedan: impl Fn(&Clave) -> bool) {
+        self.c.vigia.lock().unwrap_or_else(|e| e.into_inner()).solo(quedan);
     }
     /// Cambia los modelos por otros más nuevos.
     pub fn usa(&self, u: EnUso) {
@@ -160,10 +182,8 @@ impl Obrero {
         let c = self.c.clone();
         std::thread::spawn(move || {
             let uso = c.en_uso();
-            // (un pack con algo imprevisto no puede dejar la app esperando para siempre)
-            let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| uso.biblioteca.abre(&k.0, k.1)))
-                .unwrap_or_else(|_| Err("ese Pokémon tiene algo que la app no sabe leer".into()));
-            c.dice(Hecho::Skin(k, uso.version, r.map(Arc::new)));
+            let r = abre(&uso, &k.0, k.1);
+            c.dice(Hecho::Skin(k, uso.version, r));
         });
     }
     /// Una tanda nueva de miniaturas: lo que quedara de la anterior ya no interesa.
@@ -203,6 +223,12 @@ impl Drop for Obrero {
     }
 }
 
+/// (un pack con algo imprevisto no puede dejar la app esperando para siempre, ni llevarse lo que se está guardando)
+fn abre(uso: &EnUso, o: &Origen, shiny: bool) -> Result<Arc<Skin>, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| uso.biblioteca.abre(o, shiny)))
+        .unwrap_or_else(|_| Err("ese Pokémon tiene algo que la app no sabe leer".into()))
+        .map(Arc::new)
+}
 pub fn figuras(r: &Reparto) -> Vec<Figura> {
     r.iter().map(|(a, s)| Figura::nueva(a.clone(), s.clone())).collect()
 }
@@ -307,7 +333,7 @@ fn pinta(c: &Comun, tarjeta: &wgpu::Adapter) {
                     c.dice(Hecho::Avance(x));
                     !c.para_foto.load(Ordering::Relaxed)
                 };
-                let r = catch_unwind(AssertUnwindSafe(|| hace(&mut m, *f, &sigue, &|o| c.en_uso().biblioteca.abre(o, true).ok().map(Arc::new))));
+                let r = catch_unwind(AssertUnwindSafe(|| hace(&mut m, *f, &sigue, &|o, shiny| abre(&c.en_uso(), o, shiny))));
                 sana = r.is_ok();
                 c.dice(Hecho::Foto(r.unwrap_or_else(|_| Err(mal()))));
             }

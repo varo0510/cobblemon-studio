@@ -43,15 +43,29 @@ pub struct Carpeta {
     /// No es un pack, sino una carpeta cualquiera: de ella solo salen los proyectos de Blockbench y sus imágenes.
     proyectos: bool,
     lista: OnceLock<Vec<String>>,
+    leidos: Mutex<HashMap<PathBuf, Estado>>,
+}
+/// Cómo está un archivo: cuándo cambió y cuánto ocupa.
+pub type Estado = (std::time::SystemTime, u64);
+pub fn estado(p: &Path) -> Option<Estado> {
+    let m = fs::metadata(p).ok()?;
+    Some((m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len()))
 }
 
 impl Carpeta {
     pub fn nueva(raiz: &Path) -> Carpeta {
         let base = raiz.join("assets");
         let proyectos = !base.is_dir();
-        Carpeta { base: if proyectos { raiz.to_path_buf() } else { base }, proyectos, lista: OnceLock::new() }
+        Carpeta { base: if proyectos { raiz.to_path_buf() } else { base }, proyectos, lista: OnceLock::new(), leidos: Mutex::default() }
     }
 
+    /// Lo que se ha leído hasta ahora, y cómo estaba.
+    pub fn leidos(&self) -> Vec<(PathBuf, Estado)> {
+        self.leidos.lock().unwrap_or_else(|e| e.into_inner()).iter().map(|(p, e)| (p.clone(), *e)).collect()
+    }
+    fn anota(&self, p: &Path, e: Estado) {
+        self.leidos.lock().unwrap_or_else(|e| e.into_inner()).insert(p.into(), e);
+    }
     pub fn lista(&self) -> &[String] {
         fn mira(d: &Path, pre: &str, out: &mut Vec<String>, hondo: u32) {
             let Ok(r) = fs::read_dir(d) else { return };
@@ -88,11 +102,12 @@ impl Carpeta {
         type Leidos = HashMap<PathBuf, (std::time::SystemTime, u64, Arc<serde_json::Value>)>;
         static YA: Mutex<Option<Leidos>> = Mutex::new(None);
         let (espacio, r) = rel.split_once(':').unwrap_or(("cobblemon", rel));
-        let p = dentro(&self.base, &format!("{espacio}/{r}"))?;
+        let p = dentro(&self.base, &if self.proyectos { rel.to_string() } else { format!("{espacio}/{r}") })?;
         let m = fs::metadata(&p).map_err(|_| format!("no está: {rel}"))?;
         let (cuando, largo) = (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len());
         let mut ya = YA.lock().unwrap_or_else(|e| e.into_inner());
         if let Some((_, _, v)) = ya.get_or_insert_default().get(&p).filter(|x| x.0 == cuando && x.1 == largo) {
+            self.anota(&p, (cuando, largo));
             return Ok(v.clone());
         }
         drop(ya);
@@ -110,7 +125,13 @@ impl Carpeta {
     pub fn lee(&self, rel: &str) -> Res<Vec<u8>> {
         let (espacio, r) = rel.split_once(':').unwrap_or(("cobblemon", rel));
         let r = if self.proyectos { rel.to_string() } else { format!("{espacio}/{r}") };
-        fs::read(dentro(&self.base, &r)?).map_err(|_| format!("no está: {rel}"))
+        let p = dentro(&self.base, &r)?;
+        let antes = estado(&p); // (antes de leerlo: si cambia a la vez, se nota después)
+        let b = fs::read(&p).map_err(|_| format!("no está: {rel}"))?;
+        if let Some(e) = antes {
+            self.anota(&p, e);
+        }
+        Ok(b)
     }
 }
 

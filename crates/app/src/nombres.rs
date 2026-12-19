@@ -13,6 +13,10 @@ pub struct Ficha {
     pub fuente: Origen,
 }
 impl Ficha {
+    /// Como en un aviso o en un archivo: lo de «modelo» no dice nada.
+    pub fn corto(&self) -> String {
+        if matches!(self.fuente, Origen::Suelto { .. }) { self.nombre.clone() } else { self.entero() }
+    }
     pub fn entero(&self) -> String {
         if self.forma.is_empty() { self.nombre.clone() } else { format!("{} {}", self.nombre, self.forma) }
     }
@@ -118,6 +122,13 @@ pub fn de_fuente(f: &Origen) -> Ficha {
         Origen::Cobblemon { geo, nombre } => return de_indice(&Entrada { name: nombre.clone(), geo: geo.clone(), ..Default::default() }),
     };
     Ficha { num: None, busca: llano(&format!("{nombre} {forma}")), nombre, forma, fuente: f.clone() }
+}
+
+/// Cómo se llama un diseño, sin repetir el nombre del Pokémon: `raichu_cap_unova` → «Cap unova».
+pub fn de_traje(n: &str, primero: &str, especie: &str) -> String {
+    let resto = |base: &str| n.strip_prefix(base).filter(|_| !base.is_empty()).map(|r| r.trim_matches(['_', '-', ' ', '.']).to_string());
+    let r = resto(primero).or_else(|| resto(&especie.to_lowercase())).unwrap_or(n.into());
+    if r.is_empty() { "Normal".into() } else { bonito(&r) }
 }
 
 /// Primero lo que se llama así; luego lo que empieza así; luego lo que lo contiene. Un número busca en la Pokédex.
