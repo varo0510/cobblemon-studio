@@ -175,7 +175,45 @@ pub fn coloca(skin: &Skin, a: &Actor, t: f64, corre: bool) -> Colocado {
     Colocado { huesos, visible, base }
 }
 
+/// Cuánto se diferencian dos posturas del mismo Pokémon, en unidades del modelo.
+fn distancia(a: &Colocado, b: &Colocado) -> f64 {
+    let uno = |(a, b): (&DMat4, &DMat4)| (a.w_axis - b.w_axis).length() + 8.0 * ((a.x_axis - b.x_axis).length() + (a.y_axis - b.y_axis).length() + (a.z_axis - b.z_axis).length());
+    let n = a.huesos.len().max(1) as f64;
+    a.huesos.iter().zip(&b.huesos).map(uno).sum::<f64>() / n + 4.0 * a.visible.iter().zip(&b.visible).filter(|x| x.0 != x.1).count() as f64 / n
+}
+/// Cuántos segundos grabar para que el final enlace con el principio: lo más parecido a lo pedido en que todo vuelve a su sitio. Muchos
+/// respiran con fórmulas que no dicen cuánto duran, y con una duración cualquiera el bucle daba un tirón.
+pub fn bucle(fs: &[Figura], pide: f64, fps: f64) -> f64 {
+    let vivos: Vec<&Figura> = fs.iter().filter(|f| f.actor.animado && f.actor.anim.is_none()).collect();
+    if vivos.is_empty() {
+        return pide;
+    }
+    let paso = 1.0 / fps;
+    let en = |f: &Figura, t: f64| coloca(&f.skin, &f.actor, t, true);
+    // (el principio y hacia dónde va: la misma postura yendo al revés también sería un tirón)
+    let inicio: Vec<(Colocado, Colocado)> = vivos.iter().map(|f| (en(f, f.actor.t), en(f, f.actor.t + 2.0 * paso))).collect();
+    let coste = |l: f64| {
+        let uno = |(f, i): (&&Figura, &(Colocado, Colocado))| {
+            let t = f.actor.t + l;
+            // (y las texturas animadas, por el mismo cuadro)
+            let series = f.skin.capas.iter().map(|c| &c.normal).chain([&f.skin.textura]);
+            let cuadro = |s: &lector::skin::Serie, t: f64| Arc::as_ptr(s.en(t));
+            let cambian = series.filter(|s| cuadro(s, f.actor.t + 0.25 * paso) != cuadro(s, t + 0.25 * paso)).count() as f64;
+            distancia(&i.0, &en(f, t)) + distancia(&i.1, &en(f, t + 2.0 * paso)) + 0.02 * cambian
+        };
+        vivos.iter().zip(&inicio).map(uno).sum::<f64>() + 0.01 * (l - pide).abs()
+    };
+    let (a, b) = ((pide * 0.6).max(1.0), (pide * 1.6).min(12.0));
+    let n = |s: f64| (s * fps).round() as usize;
+    (n(a)..=n(b)).map(|k| k as f64 * paso).map(|l| (coste(l), l)).min_by(|x, y| x.0.total_cmp(&y.0)).map_or(pide, |x| x.1)
+}
+
 impl Figura {
+    /// Cerca del final de un bucle de `largo` segundos, se va fundiendo con cómo empezó: `k` de 0 a 1.
+    pub fn funde(&mut self, largo: f64, k: f64) {
+        let b = coloca(&self.skin, &self.actor, self.t - largo, true);
+        self.en.huesos.iter_mut().zip(b.huesos).for_each(|(a, b)| *a = *a * (1.0 - k) + b * k);
+    }
     /// La parte que se quiere girar al tocar un hueso: un párpado o la boca llevan a la cabeza.
     pub fn parte(&self, mut hueso: usize) -> usize {
         const DETALLE: [&str; 13] = ["eye", "pupil", "lid", "iris", "brow", "teeth", "tooth", "fang", "tongue", "mouth", "cheek", "nostril", "expression"];

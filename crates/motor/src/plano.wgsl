@@ -66,14 +66,16 @@ fn grano(p: vec2f) -> f32 { return fract(52.9829189 * fract(dot(p, vec2f(0.06711
   if (tipo == 2 || tipo == 3) { f += (grano(vec2f(u.x, 1.0 - u.y) * D.b.xy) - 0.5) / 255.0; }   // (sin escalones en el degradado)
   var c = f * a * (1.0 - m.a) + m.rgb;
   var al = m.a + a * (1.0 - m.a);
+  var brilla = 0.0;
   if (D.a.y > 0.0) {
     let n = textureSampleLevel(t1, suave, vec2f(u.x, 1.0 - u.y), 0.0).rgb;
     var h = textureSampleLevel(t2, suave, vec2f(u.x, 1.0 - u.y), 0.0).rgb;
     h = clamp(h * smoothstep(0.03, 0.1, mayor(h)) * D.a.y * (1.0 - min(1.0, mayor(n) / 0.55)), vec3f(0.0), vec3f(1.0));
     c = c + h - c * h;
+    brilla = mayor(h);
     al = max(al, 1.0 - (1.0 - al) * (1.0 - mayor(h)));
   }
   // (el GIF necesita saber qué es fondo: liso 253, con tonos 254)
-  if (D.b.z > 0.0 && m.a < 0.02 && al > 0.99) { al = select(254.0, 253.0, tipo == 1) / 255.0; }
+  if (D.b.z > 0.0 && m.a < 0.02 && al > 0.99 && brilla < 0.002) { al = select(254.0, 253.0, tipo == 1) / 255.0; }
   return vec4f(saturate(c), saturate(al));
 }
