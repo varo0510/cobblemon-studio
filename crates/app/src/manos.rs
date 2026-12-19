@@ -77,7 +77,7 @@ impl App {
                 ui.set_max_width(w - 10.0);
                 let l = self.h.estado().logo.clone();
                 if self.llano(ui, if l.is_some() { "Cambiar el logo" } else { "Poner un logo" }, true) {
-                    self.obrero.pregunta(Para::Logo, || rfd::FileDialog::new().add_filter("Imágenes", &["png", "jpg", "jpeg", "webp"]).pick_file());
+                    self.pregunta(Para::Logo, || rfd::FileDialog::new().add_filter("Imágenes", &["png", "jpg", "jpeg", "webp"]).pick_file());
                 }
                 if let Some(l) = l {
                     let pon = |f: fn(&mut Logo, f64)| {

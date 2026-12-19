@@ -20,15 +20,24 @@ y publica un zip de 18 MB con lo que se usa. La app mira su ficha al abrirse; si
 iconos (`crates/lector/src/paquete.rs`). Sin internet sigue con el que tenga. Los generadores del índice viven allí; `datos/indice.json` es solo la
 lista de partida y la de las pruebas.
 
-## Entrega 4, preparada y sin publicar
+## Entrega 4: publicada la 1.0.0 (2026-12-19)
 - `instalador/instalador.nsi`, `crates/app/src/al_dia.rs`, `.github/workflows/release.yml`. Entra como actualización de la app vieja: mismo repositorio
   (`varo0510/cobblemon-studio`), nombre, carpeta y firma. **La clave solo está en los secretos de ese repositorio: borrarlo corta las actualizaciones.**
-- `pruebas/actualiza.py` la prueba entera. Sin probar: el flujo en GitHub (compila con MSVC; aquí solo hay GNU) y el salto desde una 0.x de verdad.
+- `pruebas/actualiza.py` la prueba entera. Sin probar: el salto desde una 0.x de verdad.
 
 ## Resuelto: al abrirla, a veces se quedaba parada
 El hilo de iconos y fotos compartía canal (`Device`) con la ventana. Cuando esta cambia de tamaño, wgpu exige que por él no pase nada más; si pasaba, fallaba
 y la app quedaba rota. Ahora ese hilo tiene el suyo (`Motor::aparte`). `pruebas/aparte.py` lo prueba: abre la app sin que se vea y la estira mientras
 hace iconos; antes caía 1 de cada 4, ahora 0 de 48. Los fallos internos se apuntan en `registro.txt`, en la carpeta de datos.
+
+## Auditoría de la 1.0.0 (2026-12-19), arreglada en la 1.0.1
+- **Packs** (`skin.rs`): se juntan todos los archivos de la especie por `order`, la base cuenta (la del pack o la de Cobblemon, capas incluidas: el
+  índice lleva ahora el nombre de cada capa), cada uno usa solo sus animaciones, y se lee lo escrito a la antigua o con manga ancha. Láminas sin grosor.
+- **Escenas**: lo que falta (una carpeta, un fondo) no se borra nunca; si no se puede guardar, se reintenta y se pregunta antes de cambiar; papelera.
+- **Lo guardado es lo que se ve**, también animado y con partículas. Cerrar a medias espera. Una sola copia abierta (`unica.rs`).
+- Pruebas con skins de verdad: `crates/lector/tests/juntas.rs` y `crates/motor/tests/aire.rs`, con `SKINS=<carpeta>` y `--ignored`.
+- **Sin hacer:** `condition` de las variaciones, `tint` y `scrolling` de las capas, `position`/`scale` de `transformedParts`; láminas exactamente en el
+  mismo plano (manda el orden de pintado); probar un reinicio real de la tarjeta.
 
 ## Sin comprobar
 - La fluidez de la ventana real, y verla con los ojos: abre, baja los modelos en unos 4 s y cierra bien, pero no hay captura.

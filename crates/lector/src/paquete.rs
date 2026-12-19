@@ -63,6 +63,9 @@ impl Modelos {
     pub fn de_sitio(raiz: &Path, sitio: &str) -> Modelos {
         Modelos { raiz: raiz.into(), sitio: sitio.into() }
     }
+    fn suma(&self, version: &str) -> PathBuf {
+        self.raiz.join(format!("modelos-{version}.sha256"))
+    }
     fn archivo(&self, version: &str) -> PathBuf {
         self.raiz.join(format!("modelos-{version}.zip"))
     }
@@ -73,7 +76,12 @@ impl Modelos {
         v.sort();
         v.iter().rev().find_map(|(_, n)| {
             let version = n.strip_prefix("modelos-")?.strip_suffix(".zip")?;
-            let p = Paquete::de(version, fs::read(self.raiz.join(n)).ok()?).ok()?;
+            let b = fs::read(self.raiz.join(n)).ok()?;
+            // (estropeado por dentro se abre igual, pero le faltan Pokémon: entonces no vale, y se vuelve a bajar)
+            if fs::read_to_string(self.suma(version)).is_ok_and(|s| s.trim() != suma_de(&b)) {
+                return None;
+            }
+            let p = Paquete::de(version, b).ok()?;
             p.indice().is_ok().then_some(p)
         })
     }
@@ -109,7 +117,7 @@ impl Modelos {
                 return Err("cancelado".into());
             }
         }
-        let suma: String = Sha256::digest(&b).iter().map(|x| format!("{x:02x}")).collect();
+        let suma = suma_de(&b);
         if suma != f.sha256.to_lowercase() {
             return Err("los modelos no han llegado enteros".into());
         }
@@ -117,6 +125,7 @@ impl Modelos {
         p.indice()?;
         let archivo = self.archivo(&f.version);
         crate::fuente::escribe(&archivo, p.archivo.clone().into_inner().get_ref()).map_err(|e| format!("no se pueden guardar los modelos: {e}"))?;
+        let _ = crate::fuente::escribe(&self.suma(&f.version), suma.as_bytes());
         Ok(p)
     }
 
@@ -124,14 +133,17 @@ impl Modelos {
     pub fn limpia(&self, version: &str) {
         for e in fs::read_dir(&self.raiz).into_iter().flatten().flatten() {
             let n = e.file_name().to_string_lossy().into_owned();
-            let viejo = n.strip_prefix("modelos-").is_some_and(|x| x.ends_with(".zip") || x.ends_with(".tmp"));
-            if viejo && e.path() != self.archivo(version) {
+            let viejo = n.strip_prefix("modelos-").is_some_and(|x| x.ends_with(".zip") || x.ends_with(".tmp") || x.ends_with(".sha256"));
+            if viejo && e.path() != self.archivo(version) && e.path() != self.suma(version) {
                 let _ = fs::remove_file(e.path());
             }
         }
     }
 }
 
+fn suma_de(b: &[u8]) -> String {
+    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+}
 fn corte(e: std::io::Error) -> String {
     format!("la descarga se ha cortado: {e}")
 }
@@ -228,8 +240,15 @@ mod pruebas {
         m.limpia(&p.version);
         let mut hay: Vec<_> = fs::read_dir(&d).unwrap().flatten().map(|e| e.file_name().into_string().unwrap()).collect();
         hay.sort();
-        assert_eq!(hay, ["modelos-dos.zip", "preferencias.json"]);
+        assert_eq!(hay, ["modelos-dos.sha256", "modelos-dos.zip", "preferencias.json"]);
         assert_eq!(m.guardado().unwrap().lee("a/ñ.txt").unwrap(), "adiós".as_bytes());
+        // unos bytes cambiados en medio: se abre, pero ya no vale
+        let bueno = fs::read(d.join("modelos-dos.zip")).unwrap();
+        let mut malo = bueno.clone();
+        malo[45] ^= 0xff;
+        fs::write(d.join("modelos-dos.zip"), malo).unwrap();
+        assert!(m.guardado().is_none());
+        fs::write(d.join("modelos-dos.zip"), bueno).unwrap();
         // uno guardado que se ha estropeado no cuenta; y una ficha rara tampoco
         fs::write(d.join("modelos-dos.zip"), b"basura").unwrap();
         assert!(m.guardado().is_none());

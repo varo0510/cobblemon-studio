@@ -74,6 +74,30 @@ impl Carpeta {
         })
     }
 
+    /// Un JSON, guardando los pequeños (resolvers, posers, partículas) ya leídos: un pack con muchos Pokémon los relee por cada uno.
+    pub fn json(&self, rel: &str) -> Res<Arc<serde_json::Value>> {
+        type Leidos = HashMap<PathBuf, (std::time::SystemTime, u64, Arc<serde_json::Value>)>;
+        static YA: Mutex<Option<Leidos>> = Mutex::new(None);
+        let (espacio, r) = rel.split_once(':').unwrap_or(("cobblemon", rel));
+        let p = dentro(&self.base, &format!("{espacio}/{r}"))?;
+        let m = fs::metadata(&p).map_err(|_| format!("no está: {rel}"))?;
+        let (cuando, largo) = (m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len());
+        let mut ya = YA.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, _, v)) = ya.get_or_insert_default().get(&p).filter(|x| x.0 == cuando && x.1 == largo) {
+            return Ok(v.clone());
+        }
+        drop(ya);
+        let v = Arc::new(crate::json(&self.lee(rel)?)?);
+        if largo < 64 << 10 {
+            let mut ya = YA.lock().unwrap_or_else(|e| e.into_inner());
+            let ya = ya.get_or_insert_default();
+            if ya.len() > 20_000 {
+                ya.clear();
+            }
+            ya.insert(p, (cuando, largo, v.clone()));
+        }
+        Ok(v)
+    }
     pub fn lee(&self, rel: &str) -> Res<Vec<u8>> {
         let (espacio, r) = rel.split_once(':').unwrap_or(("cobblemon", rel));
         fs::read(dentro(&self.base, &format!("{espacio}/{r}"))?).map_err(|_| format!("no está: {rel}"))

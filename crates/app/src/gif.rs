@@ -4,7 +4,8 @@ use lector::fuente::Imagen;
 use std::collections::HashMap;
 
 /// Tamaño, colores y tolerancia de cada intento: si pasa del límite, el siguiente.
-const INTENTOS: [(f64, usize, i32); 8] = [(1.0, 255, 7), (1.0, 255, 10), (1.0, 200, 13), (0.92, 200, 12), (0.84, 160, 12), (0.76, 128, 14), (0.62, 96, 16), (0.48, 64, 18)];
+const INTENTOS: [(f64, usize, i32); 10] =
+    [(1.0, 255, 7), (1.0, 255, 10), (1.0, 200, 13), (0.92, 200, 12), (0.84, 160, 12), (0.76, 128, 14), (0.62, 96, 16), (0.48, 64, 18), (0.38, 48, 20), (0.3, 32, 24)];
 /// El índice de «aquí no cambia nada».
 const NADA: u8 = 255;
 
@@ -42,7 +43,7 @@ impl Gif {
             }
         }
         // (ni el más pequeño cabe: se da igualmente, y quien lo pide decide)
-        if mejor.is_empty() { self.codifica(INTENTOS[7].0, INTENTOS[7].1, INTENTOS[7].2, 0, &|_| sigue(0.99)).map(Option::unwrap_or_default) } else { Ok(mejor) }
+        if mejor.is_empty() { self.codifica(INTENTOS[9].0, INTENTOS[9].1, INTENTOS[9].2, 0, &|_| sigue(0.99)).map(Option::unwrap_or_default) } else { Ok(mejor) }
     }
 
     /// `None`: se ha pasado del límite (se deja en cuanto pasa).

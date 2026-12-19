@@ -735,3 +735,217 @@ fn gif_video_angulos_y_sesion() {
     b.espera("que pare", |b| b.a().guardar.va.is_none());
     b.espera("que limpie", |_| std::fs::read_dir(p.parent().unwrap()).unwrap().count() == 0);
 }
+
+/// Una skin inventada en una carpeta que luego se quita y vuelve.
+fn pack(d: &Path) {
+    let geo = r#"{"minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"body","cubes":[{"origin":[-5,0,-6],"size":[10,16,12],"uv":[0,0]}]}]}]}"#;
+    escribe(&d.join("assets/cobblemon/cubito.geo.json"), geo.as_bytes()).unwrap();
+}
+impl Banco {
+    fn datos(&self) -> Datos {
+        Datos { raiz: self.raiz.clone() }
+    }
+    fn guardada(&mut self, que: &str, f: impl Fn(&motor::escena::Escena) -> bool) {
+        self.espera(que, |b| b.datos().escenas().first().is_some_and(|g| f(&g.estado)));
+    }
+}
+
+#[test]
+fn lo_que_falta_no_se_pierde() {
+    let Some(mut b) = banco("falta") else { return };
+    let (d, fuera) = (b.raiz.join("pack usb"), b.raiz.join("desenchufado"));
+    pack(&d);
+    let fondo = b.raiz.join("mar.png");
+    image::RgbaImage::from_pixel(64, 36, image::Rgba([20, 90, 160, 255])).save(&fondo).unwrap();
+    b.h.state_mut().0.pon(lector::skin::Origen::Suelto { raiz: d.clone(), rel: "cubito.geo.json".into() }, true, false);
+    b.espera("el cubito", |b| b.nombres().len() == 2);
+    b.h.state_mut().0.suma_fondo(&fondo);
+    b.al_dia();
+    b.guardada("que se guarde", |e| e.actores.len() == 2 && e.fondo.imagen.is_some());
+    let imagen = b.a().h.estado().fondo.imagen.clone().unwrap();
+    let ver = b.raiz.join("guardado aparte.png");
+    // se van la carpeta y la imagen; se abre y se sigue trabajando
+    std::fs::rename(&d, &fuera).unwrap();
+    std::fs::rename(&imagen, &ver).unwrap();
+    b.h.state_mut().0.cierra();
+    b.h = ventana(&b.raiz);
+    b.al_dia();
+    assert_eq!((b.nombres().len(), b.a().h.deshara()), (2, None), "la escena ha cambiado sola");
+    b.retrata("25 falta la carpeta");
+    b.elige("Luz", "Atardecer");
+    b.guardada("que se guarde la luz", |e| e.luz.estilo == "atardecer");
+    let g = b.datos().escenas().remove(0).estado;
+    assert!(g.actores.len() == 2 && g.fondo.imagen.as_ref() == Some(&imagen), "se ha perdido lo que faltaba: {g:?}");
+    // la foto sale con lo que hay
+    let p = b.raiz.join("sin el.png");
+    b.h.state_mut().0.guarda_en(p.clone());
+    b.espera("la foto", |b| b.a().guardar.va.is_none());
+    assert!(p.exists());
+    // y al volver, vuelve
+    std::fs::rename(&fuera, &d).unwrap();
+    assert!(b.h.state_mut().0.abre_carpeta(&d));
+    b.al_dia();
+    b.espera("el cubito otra vez", |b| b.a().cuantos() == 2);
+}
+
+#[test]
+fn si_no_se_puede_guardar_se_sigue_intentando() {
+    let Some(mut b) = banco("bloqueo") else { return };
+    // (un archivo donde tendría que ir la carpeta: no hay manera de escribir)
+    let e = b.raiz.join("escenas");
+    let _ = std::fs::remove_dir_all(&e);
+    std::fs::create_dir_all(&b.raiz).unwrap();
+    std::fs::write(&e, "x").unwrap();
+    b.elige("Luz", "Atardecer");
+    b.espera("el aviso", |b| b.h.query_by_label_contains("Lo sigo intentando").is_some());
+    // cambiar de escena no lo tira sin preguntar
+    b.pulsa("Charizard. Mis escenas");
+    b.pulsa("Escena nueva");
+    assert_eq!(b.a().h.estado().luz.estilo, "atardecer");
+    assert!(b.h.query_by_label("Cambiar igualmente").is_some());
+    std::fs::remove_file(&e).unwrap();
+    b.h.state_mut().0.cierra();
+    assert_eq!(b.datos().escenas().remove(0).estado.luz.estilo, "atardecer");
+}
+
+#[test]
+fn mirar_los_ajustes_no_cambia_nada() {
+    let Some(mut b) = banco("mirar") else { return };
+    b.quieta();
+    // más allá de lo que llegan los deslizadores: con el ratón se puede
+    b.h.state_mut().0.h.cambia("lejos", None, |e| {
+        e.actores[0].x = 260.0;
+        e.luz.sol.dir = Some([0.3, -0.9, -0.4]);
+    });
+    b.al_dia();
+    let (estado, pasos) = (b.a().h.estado().clone(), b.a().h.version);
+    for ap in ["Pokémon", "Luz", "Cámara", "Fondo", "Pose"] {
+        if b.a().abierto != Some(Apartado::Pokemon) || ap != "Pokémon" {
+            b.pulsa(ap);
+        }
+        if b.a().lado.is_none() {
+            b.pulsa("Ajustar");
+        }
+        b.al_dia();
+    }
+    assert!(b.a().h.version == pasos && b.a().h.estado().actores[0].x == estado.actores[0].x && b.a().h.estado().luz == estado.luz, "abrir «Ajustar» cambia la escena");
+    // arrastrar el sol es un paso, también con el panel delante
+    b.pulsa("Luz");
+    let (n, s) = (b.a().h.version, b.h.get_by_label_contains("Sol. Arr").rect().center());
+    b.arrastra(PointerButton::Primary, s, s + vec2(-40.0, -60.0));
+    assert!(b.a().h.version > n);
+    b.tecla(Modifiers::COMMAND, Key::Z);
+    assert_eq!(b.a().h.estado().luz, estado.luz);
+}
+
+#[test]
+fn papelera_copias_y_sesiones() {
+    let Some(mut b) = banco("papelera") else { return };
+    b.elige("Luz", "Atardecer");
+    b.guardada("que se guarde", |e| e.luz.estilo == "atardecer");
+    b.pulsa("Charizard. Mis escenas");
+    b.pulsa("Duplicar la escena");
+    assert_eq!(b.datos().escenas().len(), 2);
+    b.h.get_all_by_label("Borrar").next().unwrap().click();
+    b.h.step();
+    b.al_dia();
+    assert_eq!((b.datos().escenas().len(), b.datos().borradas().len()), (1, 1));
+    b.retrata("26 borradas");
+    let n = b.h.get_all_by_label_contains("Recuperar ").next().unwrap();
+    n.scroll_to_me();
+    n.click();
+    b.h.step();
+    b.h.step();
+    assert_eq!((b.datos().escenas().len(), b.datos().borradas().len()), (2, 0));
+    // dos sesiones en la misma carpeta no se pisan
+    b.pulsa("Guardar");
+    b.pulsa("Sesión completa");
+    let d = b.raiz.join("sesiones");
+    let fuera = [
+        "Combate",
+        "Ataque",
+        "De espaldas",
+        "Cabeza",
+        "Shiny",
+        "Vuelta",
+        "Combate en movimiento",
+        "Ataque en movimiento",
+        "Ataque especial en movimiento",
+        "Estado en movimiento",
+        "Grito",
+    ];
+    b.h.state_mut().0.guardar.fuera = fuera.map(String::from).into();
+    for n in [1, 2] {
+        b.h.state_mut().0.guarda_en(d.clone());
+        b.espera("la sesión", |b| b.a().guardar.va.is_none());
+        assert_eq!(std::fs::read_dir(&d).unwrap().count(), n);
+    }
+    // quitar un fondo propio lo aparta, y se puede recuperar
+    let f = b.raiz.join("mar.png");
+    image::RgbaImage::from_pixel(8, 8, image::Rgba([9, 9, 99, 255])).save(&f).unwrap();
+    b.h.state_mut().0.suma_fondo(&f);
+    b.pulsa("Fondo");
+    b.pulsa("Ajustar");
+    b.al_dia();
+    b.pulsa("Quitar esta de «Mis fondos»");
+    assert_eq!(b.datos().fondos().len(), 0);
+    b.pulsa("Recuperarla");
+    assert_eq!(b.datos().fondos().len(), 1);
+}
+
+#[test]
+fn el_tamano_al_abrir() {
+    let t = app::tamano_inicial;
+    assert_eq!(t((2560.0, 1400.0)), (1440.0, 900.0, false));
+    // un portátil de 1080p al 125 % y al 175 %: cabe, y se abre entera
+    assert!(t((1536.0, 824.0)).1 < 790.0 && !t((1536.0, 824.0)).2);
+    assert!(t((1097.0, 570.0)).2 && t((1097.0, 570.0)).1 > 480.0);
+}
+
+/// Una textura mayor de lo que admite la tarjeta, o algo que haga fallar un icono, no tumba la app ni impide guardar.
+#[test]
+fn una_textura_enorme() {
+    let Some(mut b) = banco("enorme") else { return };
+    let d = b.raiz.join("grande");
+    pack(&d);
+    image::RgbaImage::from_fn(33000, 16, |x, _| image::Rgba([(x / 130) as u8, 120, 60, 255])).save(d.join("assets/cobblemon/cubito.png")).unwrap();
+    assert!(b.h.state_mut().0.abre_carpeta(&d));
+    b.h.step();
+    b.pulsa("Cubito modelo");
+    b.espera("el cubito", |b| b.nombres()[0].contains("cubito"));
+    b.al_dia();
+    b.retrata("27 textura enorme");
+    let p = b.raiz.join("foto.png");
+    b.h.state_mut().0.guarda_en(p.clone());
+    b.espera("la foto", |b| b.a().guardar.va.is_none());
+    assert!(p.exists());
+}
+
+/// Animado, en mitad de una vuelta que no es la primera: lo guardado y lo parado son lo que se veía.
+#[test]
+fn animado_se_guarda_lo_que_se_ve() {
+    let Some(mut b) = banco("animado") else { return };
+    b.pulsa("Pose");
+    b.espera("las poses", |b| b.a().tira_lista());
+    b.h.get_by_label("Corriendo").scroll_to_me();
+    (0..40).for_each(|_| b.h.step());
+    b.pulsa("Corriendo");
+    b.espera("que dé más de una vuelta", |b| b.a().instantes()[0] > 2.4);
+    b.pulsa("Guardar");
+    b.pulsa("×1");
+    (0..5).for_each(|_| b.h.step());
+    let p = b.raiz.join("corre.png");
+    b.h.state_mut().0.guarda_en(p.clone()); // (desde aquí se queda quieta, guardando ese instante)
+    let t = b.a().instantes()[0];
+    b.espera("la foto", |b| b.a().guardar.va.is_none());
+    let f = Imagen::lee(&std::fs::read(&p).unwrap()).unwrap();
+    // la misma, parada justo ahí
+    b.h.state_mut().0.lleva_a(t);
+    b.h.state_mut().0.reproduce();
+    b.al_dia();
+    let (w, h) = (b.a().vista().unwrap().w, b.a().vista().unwrap().h);
+    assert_eq!((f.w, f.h), (w, h));
+    let v = b.a().vista().unwrap();
+    let mal = v.rgba.iter().zip(&f.rgba).filter(|(a, c)| a.abs_diff(**c) > 24).count();
+    assert!(mal * 200 < v.rgba.len(), "la foto no es lo que se veía: {mal} de {}", v.rgba.len());
+}

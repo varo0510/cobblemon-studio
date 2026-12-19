@@ -5,6 +5,8 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Deserialize, Default)]
 #[serde(default)]
 pub struct CapaIndice {
+    /// Cómo la llama el juego: una capa de un pack con el mismo nombre la sustituye.
+    pub n: String,
     pub t: Vec<String>,
     pub s: Option<Vec<String>>,
     pub fps: f64,
@@ -63,6 +65,11 @@ impl Indice {
     /// Un modelo de Cobblemon por su nombre exacto.
     pub fn por_nombre(&self, nombre: &str) -> Option<&Entrada> {
         self.models.iter().find(|m| m.name == nombre)
+    }
+    /// El de una especie con esos aspectos (`alolan`, `mega_x`, `female`…), si tiene uno propio.
+    pub fn de_aspectos(&self, especie: &str, aspectos: &[&str]) -> Option<&Entrada> {
+        let suyo = |m: &&Entrada| m.name.strip_prefix(especie).and_then(|r| r.strip_prefix('_')).is_some_and(|r| aspectos.iter().any(|a| a.replace('-', "_") == r));
+        self.models.iter().find(suyo)
     }
     /// El modelo normal de una especie: el que se llama como ella, o el primero de su carpeta (`0001_bulbasaur/`).
     pub fn de_especie(&self, especie: &str) -> Option<&Entrada> {

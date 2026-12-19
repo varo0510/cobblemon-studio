@@ -139,7 +139,7 @@ impl Canal {
         }
     }
     /// `t`: dentro de la animación (fotogramas). `seguido`: sin cortar en cada vuelta (fórmulas: el seno fluye).
-    pub fn en(&self, t: f64, seguido: f64, dura: f64, bucle: bool) -> [f64; 3] {
+    pub fn en(&self, t: f64, seguido: f64) -> [f64; 3] {
         let f = match self {
             Canal::Fijo(v) => return v.each_ref().map(|c| c.en(seguido)),
             Canal::Fotogramas(f) => f,
@@ -155,8 +155,8 @@ impl Canal {
             return if t < a.t { &a.llega } else { &a.sale }.each_ref().map(|c| c.en(t));
         }
         if t >= z.t {
-            // en bucle, del último de vuelta al primero: sin corte
-            return if bucle && dura > z.t { mezcla(&z.sale, &a.sale, (t - z.t) / (dura - z.t)) } else { z.sale.each_ref().map(|c| c.en(t)) };
+            // (también en un bucle: el juego espera en el último hasta que acaba la vuelta)
+            return z.sale.each_ref().map(|c| c.en(t));
         }
         let mut i = 0;
         while i < f.len() - 1 && f[i + 1].t < t {
@@ -209,7 +209,8 @@ impl Clip {
                 }
             }
         }
-        let bucle = matches!(a.get("loop"), Some(Value::Bool(true))) || a.get("loop").and_then(Value::as_str) == Some("true");
+        // (sin duración dicha, el juego no la repite)
+        let bucle = dicha.is_some() && (matches!(a.get("loop"), Some(Value::Bool(true))) || a.get("loop").and_then(Value::as_str) == Some("true"));
         Clip { nombre: nombre.into(), dura: dicha.unwrap_or(ultimo), sin_fin: dicha.is_none(), bucle, huesos, sueltas }
     }
     /// Los dos relojes de un instante. `fijo`: congelado (en un bucle, el último fotograma es el último y no vuelve al primero).
@@ -224,7 +225,7 @@ mod pruebas {
     use super::*;
     use serde_json::json;
     fn en(v: Value, t: f64) -> [f64; 3] {
-        Canal::lee(&v).unwrap().en(t, t, 2.0, false)
+        Canal::lee(&v).unwrap().en(t, t)
     }
     #[test]
     fn canales() {

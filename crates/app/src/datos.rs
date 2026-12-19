@@ -85,6 +85,33 @@ impl Datos {
         let b = std::fs::read(self.escena(id).join("escena.json")).map_err(|e| e.to_string())?;
         serde_json::from_slice(&b).map_err(|e| format!("el archivo de la escena está dañado ({e})"))
     }
+    pub fn hay_escena(&self, id: &str) -> bool {
+        self.escena(id).join("escena.json").exists()
+    }
+    /// Otra igual, con su foto.
+    pub fn duplica_escena(&self, id: &str) -> Result<(), String> {
+        let g = self.abre_escena(id)?;
+        let otra = Guardada { id: self.id_nuevo(), nombre: Some(format!("{} (copia)", g.titulo())), fecha: ahora(), ..g };
+        self.guarda_escena(&otra)?;
+        let _ = std::fs::copy(self.foto_escena(id), self.foto_escena(&otra.id));
+        Ok(())
+    }
+    /// Las que se han borrado, la última primero.
+    pub fn borradas(&self) -> Vec<Guardada> {
+        let lee = |p: PathBuf| serde_json::from_slice(&std::fs::read(p.join("escena.json")).ok()?).ok();
+        let mut v: Vec<Guardada> = std::fs::read_dir(self.raiz.join("borradas")).into_iter().flatten().flatten().filter_map(|e| lee(e.path())).collect();
+        v.sort_by(|a, b| b.fecha.cmp(&a.fecha));
+        v
+    }
+    /// Cuántas hay que no se pueden leer.
+    pub fn rotas(&self) -> usize {
+        std::fs::read_dir(self.raiz.join("escenas"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().join("escena.json").exists() && self.abre_escena(&e.file_name().to_string_lossy()).is_err())
+            .count()
+    }
     /// Todas, la última primero. Las que no se pueden leer se quedan en su carpeta, sin estorbar a las demás.
     pub fn escenas(&self) -> Vec<Guardada> {
         let mut v: Vec<Guardada> =
@@ -113,6 +140,14 @@ impl Datos {
     /// Copia una imagen a «Mis fondos»: así sigue ahí aunque se borre la original. Si ya hay otra con ese nombre, no la pisa.
     pub fn suma_fondo(&self, de: &Path) -> Result<PathBuf, String> {
         self.suma_a("fondos", de)
+    }
+    /// Lo aparta de «Mis fondos» a la papelera propia. Da dónde ha quedado.
+    pub fn quita_fondo(&self, p: &Path) -> Result<PathBuf, String> {
+        let d = self.raiz.join("borradas").join("fondos");
+        std::fs::create_dir_all(&d).map_err(|e| e.to_string())?;
+        let a = d.join(format!("{}_{}", ahora(), p.file_name().unwrap_or_default().to_string_lossy()));
+        std::fs::rename(p, &a).map_err(|e| e.to_string())?;
+        Ok(a)
     }
     pub fn suma_a(&self, carpeta: &str, de: &Path) -> Result<PathBuf, String> {
         let b = std::fs::read(de).map_err(|e| e.to_string())?;

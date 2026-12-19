@@ -81,14 +81,11 @@ fn cubo(q: &Value, hueso: usize, pivote: [f64; 3], tam_tex: [f64; 2]) -> Cubo {
     let infla = numero(&q["inflate"]).unwrap_or(0.0);
     let mut de = [-(org[0] + tam[0]), org[1], org[2]];
     let mut a = [0, 1, 2].map(|i| de[i] + tam[i]);
-    // una lámina no tiene cantos: el grosor de mentira solo la separa de sí misma
+    // (una lámina no tiene cantos. Ni grosor: uno de mentira, por poco que fuera, tapaba la pupila de uno de los dos ojos)
     let fino = tam.map(|x| x == 0.0 && infla == 0.0);
     for i in 0..3 {
         de[i] -= infla;
         a[i] += infla;
-        if de[i] == a[i] {
-            a[i] += 0.05;
-        }
     }
     let por_caras = q["uv"].as_object();
     let cara = |c: usize| por_caras.and_then(|u| u.get(CARAS[c])).filter(|f| !f["uv"].is_null());
@@ -153,8 +150,8 @@ fn cubo(q: &Value, hueso: usize, pivote: [f64; 3], tam_tex: [f64; 2]) -> Cubo {
     }
     let piv = DVec3::from(pivote);
     let base = if q["rotation"].is_array() {
-        let p = if q["pivot"].is_array() { trio(&q["pivot"]) } else { [org[0], 0.0, 0.0] };
-        let p = DVec3::new(-p[0], p[1], p[2]);
+        // (sin pivote propio, gira alrededor del de su hueso)
+        let p = if q["pivot"].is_array() { DVec3::from(trio(&q["pivot"])) * DVec3::new(-1.0, 1.0, 1.0) } else { piv };
         DMat4::from_rotation_translation(giro_zyx(radianes(trio(&q["rotation"]))), p - piv) * DMat4::from_translation(-p)
     } else {
         DMat4::from_translation(-piv)
@@ -326,5 +323,14 @@ mod pruebas {
         let m = Modelo::lee(&m).unwrap();
         assert!(m.huesos.iter().all(|h| h.padre.is_none()) && !m.dentro(0, 2));
         assert_eq!(m.cubos.len(), 1);
+    }
+    /// Una pupila va a 0,01 por delante de la lámina del ojo: con cualquier grosor de mentira, uno de los dos ojos la tapaba.
+    #[test]
+    fn una_lamina_no_tiene_grosor() {
+        for x in [7.52, -7.52] {
+            let c = uno(json!({"origin": [x, 0, 0], "size": [0, 5, 3], "uv": [0, 0]}));
+            assert!(c.pos.iter().all(|p| p[0] == -x as f32) && c.plano && c.indices.len() == 12, "{:?}", c.pos);
+            assert!(c.normal[0][0] == 1.0 && c.normal[4][0] == -1.0, "{:?}", c.normal);
+        }
     }
 }

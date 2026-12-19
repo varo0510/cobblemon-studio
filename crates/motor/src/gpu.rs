@@ -300,7 +300,7 @@ impl Motor {
             return g.clone();
         }
         self.texturas.retain(|_, x| x.0.strong_count() > 0);
-        let t = sube(&self.d, &self.q, i);
+        let t = sube(&self.d, &self.q, &cabe(i, self.d.limits().max_texture_dimension_2d));
         let g = self.d.create_bind_group(&BindGroupDescriptor {
             label: None,
             layout: &self.g_textura,
@@ -482,7 +482,7 @@ impl Motor {
         if p.luces.brillo <= 0.0 || !hay {
             return None;
         }
-        let (h, w) = (ALTO_HALO, ((ALTO_HALO as f64 * forma).round() as u32).max(1));
+        let (h, w) = (ALTO_HALO, ((ALTO_HALO as f64 * forma).round() as u32).clamp(1, self.d.limits().max_texture_dimension_2d));
         let t = Trozo { ancho: forma, alto: 1.0, x: 0.0, y: 0.0, w: forma, h: 1.0 };
         let vp = p.puesta.proyeccion(&t) * p.puesta.vista();
         let l = self.lote(fs, p, vp, 1, true, None);
@@ -683,11 +683,8 @@ impl Motor {
         let Some(r) = es.fondo.imagen.as_ref().filter(|_| matches!(es.fondo.tipo, TipoFondo::Imagen | TipoFondo::Pano)) else { return Ok(()) };
         if self.fondo.as_ref().is_none_or(|f| f.0 != *r) {
             let i = std::fs::read(r).map_err(|e| e.to_string()).and_then(|b| Imagen::lee(&b)).map_err(|e| format!("No se pudo abrir la imagen del fondo: {e}"))?;
-            let max = self.d.limits().max_texture_dimension_2d;
-            if i.w > max || i.h > max {
-                return Err(format!("La imagen del fondo es demasiado grande para esta tarjeta (más de {max} píxeles de lado)."));
-            }
-            self.fondo = Some((r.clone(), sube(&self.d, &self.q, &i)));
+            // (la de la ventana admite menos que la de las fotos: se ve reducida y se guarda entera)
+            self.fondo = Some((r.clone(), sube(&self.d, &self.q, &cabe(&i, self.d.limits().max_texture_dimension_2d))));
         }
         Ok(())
     }
@@ -834,6 +831,16 @@ fn lienzo(d: &Device, width: u32, height: u32, format: TextureFormat, sample_cou
         usage,
         view_formats: &[],
     })
+}
+/// Una textura más grande de lo que admite la tarjeta, reducida: se lee por proporción, así que cae en el mismo sitio.
+fn cabe(i: &Imagen, max: u32) -> std::borrow::Cow<'_, Imagen> {
+    if i.w <= max && i.h <= max {
+        return std::borrow::Cow::Borrowed(i);
+    }
+    let (w, h) = (i.w.min(max), i.h.min(max));
+    let de = |x: u32, n: u32, m: u32| (x as u64 * m as u64 / n as u64) as usize;
+    let rgba = (0..h).flat_map(|y| (0..w).flat_map(move |x| -> [u8; 4] { i.rgba[(de(y, h, i.h) * i.w as usize + de(x, w, i.w)) * 4..][..4].try_into().unwrap() })).collect();
+    std::borrow::Cow::Owned(Imagen { w, h, rgba })
 }
 fn sube(d: &Device, q: &Queue, i: &Imagen) -> Texture {
     let t = TextureDescriptor {

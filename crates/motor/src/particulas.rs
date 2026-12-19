@@ -357,6 +357,8 @@ pub struct Simulador {
     azar: Azar,
     escala: f64,
     num: u32,
+    /// Lo más que puede seguir en el aire algo desde que se suelta: lo que dura su emisor y lo que vive la última.
+    pub memoria: f64,
 }
 
 fn punto_en(en: &Colocado, p: &(usize, DMat4)) -> (DVec3, DQuat) {
@@ -382,8 +384,25 @@ fn trozo(c: &Clase, d: &Datos, azar: &mut Azar) -> [f64; 4] {
 
 impl Simulador {
     pub fn nuevo(skin: &Skin) -> Simulador {
-        let clases = skin.particulas.iter().filter_map(|(id, j)| Clase::lee(skin, id, j)).collect();
-        Simulador { clases, emisores: vec![], vivas: vec![], azar: Azar::nuevo(1), escala: 1.0, num: 0 }
+        let clases: Vec<Clase> = skin.particulas.iter().filter_map(|(id, j)| Clase::lee(skin, id, j)).collect();
+        let mut azar = Azar::nuevo(1);
+        let mut dura = |c: &Clase| {
+            // (puede ser una fórmula con azar: se mira unas cuantas veces)
+            let mut uno = |f: &F| {
+                (0..8)
+                    .map(|_| {
+                        f.0.valor(&mut En {
+                            d: &Datos { r: std::array::from_fn(|_| azar.uno()), er: [1.0; 4], vida: 1.0, ..Default::default() },
+                            curvas: &[],
+                            azar: &mut Azar::nuevo(7),
+                        })
+                    })
+                    .fold(0.0, f64::max)
+            };
+            uno(&c.vida) + if c.ritmo.is_some() { uno(&c.activo) } else { 0.0 }
+        };
+        let memoria = clases.iter().map(&mut dura).fold(3.0, f64::max).min(15.0);
+        Simulador { memoria, clases, emisores: vec![], vivas: vec![], azar: Azar::nuevo(1), escala: 1.0, num: 0 }
     }
 
     pub fn vacia(&mut self, escala: f64) {
