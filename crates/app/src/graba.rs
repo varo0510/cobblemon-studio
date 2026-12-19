@@ -4,11 +4,13 @@ use crate::obrero::{Reparto, figuras, guarda_imagen};
 use crate::poses::{Pose, VISTAS};
 use crate::video::Video;
 use lector::fuente::{Imagen, escribe};
+use lector::skin::{Origen, Skin};
 use motor::camara::{Encuadre, encuadra, encuadra_vuelta};
 use motor::escena::Escena;
 use motor::rotulo::{encima, parches};
 use motor::{Motor, Pedido};
 use std::path::PathBuf;
+use std::sync::Arc;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mov {
@@ -63,13 +65,16 @@ pub struct Listo {
     pub archivo: PathBuf,
     /// En una sesión: cuántas de cuántas.
     pub tomas: Option<(usize, usize)>,
+    /// Cuánto pesa, si no se ha podido bajar del límite.
+    pub pesa: Option<usize>,
 }
 type Sigue<'a> = &'a (dyn Fn(f32) -> bool + Sync);
 const FPS_GIF: u32 = 25;
 const FPS_VIDEO: u32 = 30;
 
-pub fn hace(m: &mut Motor, e: Encargo, sigue: Sigue) -> Result<Listo, String> {
-    let listo = |archivo: PathBuf| Listo { archivo, tomas: None };
+/// `abre`: la skin de otro Pokémon (la shiny, cuando es otro modelo).
+pub fn hace(m: &mut Motor, e: Encargo, sigue: Sigue, abre: &dyn Fn(&Origen) -> Option<Arc<Skin>>) -> Result<Listo, String> {
+    let mut pesa = None;
     let (w, h) = (e.ancho, e.alto);
     match &e.trabajo {
         Trabajo::Foto => {
@@ -79,6 +84,7 @@ pub fn hace(m: &mut Motor, e: Encargo, sigue: Sigue) -> Result<Listo, String> {
         }
         Trabajo::Gif { mov, segundos, limite } => {
             let b = gif(m, &e.escena, &e.reparto, *mov, (w, h), *segundos, *limite, sigue)?;
+            pesa = (*limite > 0 && b.len() > *limite).then_some(b.len());
             escribe(&e.archivo, &b).map_err(|e| e.to_string())?;
         }
         Trabajo::Video { mov, segundos } => {
@@ -87,9 +93,9 @@ pub fn hace(m: &mut Motor, e: Encargo, sigue: Sigue) -> Result<Listo, String> {
             v.acaba()?;
         }
         Trabajo::Angulos => guarda_imagen(&e.archivo, &angulos(m, &e, sigue)?)?,
-        Trabajo::Sesion { tomas, base, limite } => return sesion(m, &e, tomas, base, *limite, sigue),
+        Trabajo::Sesion { tomas, base, limite } => return sesion(m, &e, tomas, base, *limite, sigue, abre),
     }
-    Ok(listo(e.archivo))
+    Ok(Listo { archivo: e.archivo, tomas: None, pesa })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -172,7 +178,7 @@ fn angulos(m: &mut Motor, e: &Encargo, sigue: Sigue) -> Result<Imagen, String> {
 }
 
 /// Fotos y GIF de presentación del Pokémon elegido, él solo, con su luz y su fondo.
-fn sesion(m: &mut Motor, e: &Encargo, tomas: &[Toma], base: &str, limite: usize, sigue: Sigue) -> Result<Listo, String> {
+fn sesion(m: &mut Motor, e: &Encargo, tomas: &[Toma], base: &str, limite: usize, sigue: Sigue, abre: &dyn Fn(&Origen) -> Option<Arc<Skin>>) -> Result<Listo, String> {
     let Some((a, skin)) = e.reparto.iter().find(|x| Some(x.0.id) == e.escena.elegido).or(e.reparto.first()) else { return Err("no hay ningún Pokémon".into()) };
     let mut van = 0;
     for (n, t) in tomas.iter().enumerate() {
@@ -181,7 +187,8 @@ fn sesion(m: &mut Motor, e: &Encargo, tomas: &[Toma], base: &str, limite: usize,
             let mut a =
                 motor::escena::Actor { x: 0.0, y: 0.0, z: 0.0, giro: 0.0, postura: Some(t.pose.postura.into()), anim: t.pose.anim.clone(), shiny: t.shiny || a.shiny, ..a.clone() };
             (a.t, a.animado) = if t.gif.is_some() { (0.0, true) } else { (t.pose.t, false) };
-            let r: Reparto = vec![(a.clone(), skin.clone())];
+            let otra = if a.shiny && skin.shiny_aparte { abre(&a.fuente) } else { None };
+            let r: Reparto = vec![(a.clone(), otra.unwrap_or_else(|| skin.clone()))];
             let fs = figuras(&r);
             let mut es = Escena { elegido: Some(a.id), actores: vec![a], forma: None, texto: Default::default(), logo: None, a_mano: false, ..e.escena.clone() };
             es.camara = Some(encuadra(&fs, es.elegido, &Encuadre { forma: 1.0, ..t.encuadre }));
@@ -198,5 +205,5 @@ fn sesion(m: &mut Motor, e: &Encargo, tomas: &[Toma], base: &str, limite: usize,
             Err(x) => return Err(format!("se guardaron {van} de {}, y ahí falló: {x}", tomas.len())),
         }
     }
-    Ok(Listo { archivo: e.archivo.clone(), tomas: Some((van, tomas.len())) })
+    Ok(Listo { archivo: e.archivo.clone(), tomas: Some((van, tomas.len())), pesa: None })
 }

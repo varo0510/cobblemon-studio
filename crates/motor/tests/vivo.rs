@@ -100,3 +100,17 @@ fn lo_senalado_solo_se_ve_en_la_vista_y_el_fondo_se_marca() {
     assert!(marcada.rgba[3] == 253 && fondo > 3000 && resto > 1500, "{fondo} {resto}");
     assert!(marcada.pixeles().zip(antes.pixeles()).all(|(a, b)| a[..3] == b[..3]), "marcar el fondo cambia los colores");
 }
+
+/// Una animación puede aplastar una pieza del todo: girarla con el ratón no puede dejar números imposibles en la escena.
+#[test]
+fn girar_una_pieza_aplastada() {
+    let (es, mut f) = inventado();
+    let c = Motor::camara(&es, std::slice::from_ref(&f), 1.0);
+    let cabeza = f.skin.modelo.hueso("head").unwrap();
+    for t in [glam::DVec3::new(0.0, 1.0, 1.0), glam::DVec3::new(1.0, 0.0, 0.0), glam::DVec3::ZERO] {
+        f.en.huesos[cabeza] *= glam::DMat4::from_scale(t);
+        let g = f.agarra(cabeza, c.giro).gira(30.0, 12.0);
+        assert!(g.iter().all(|x| x.is_finite()), "{g:?}");
+        f.lleva(f.t, false);
+    }
+}

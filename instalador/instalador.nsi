@@ -79,6 +79,13 @@ Function .onInit
   ${EndIf}
 FunctionEnd
 
+Function Reabre
+  ${If} $Reabre == 1
+  ${AndIf} ${FileExists} "$INSTDIR\${BIN}"
+    Exec '"$INSTDIR\${BIN}"'
+  ${EndIf}
+FunctionEnd
+
 ; Espera a que la app se cierre: mientras está abierta, Windows no deja cambiar su archivo.
 !macro EsperaCierre un
 Function ${un}EsperaCierre
@@ -99,6 +106,9 @@ Function ${un}EsperaCierre
     Goto otra
   ${EndIf}
   MessageBox MB_RETRYCANCEL|MB_ICONEXCLAMATION "${NOMBRE} sigue abierta. Ciérrala y pulsa Reintentar." /SD IDCANCEL IDRETRY reintenta
+  !if "${un}" == ""
+    Call Reabre ; (la que ya estaba)
+  !endif
   SetErrorLevel 2
   Quit
   reintenta:
@@ -120,8 +130,24 @@ Section "instala"
     SetErrorLevel 3
     Quit
   ${EndIf}
+  ; (si alguien la ha vuelto a abrir justo ahora, se espera otra vez; y la versión solo se apunta si de verdad ha cambiado)
+  StrCpy $5 0
+  cambia:
+  ClearErrors
   Delete "$INSTDIR\${BIN}"
   Rename "$INSTDIR\${BIN}.nueva" "$INSTDIR\${BIN}"
+  ${If} ${Errors}
+    IntOp $5 $5 + 1
+    ${If} $5 < 40
+      Sleep 250
+      Goto cambia
+    ${EndIf}
+    Delete "$INSTDIR\${BIN}.nueva"
+    MessageBox MB_ICONSTOP "No se ha podido cambiar ${NOMBRE}: sigue la versión de antes." /SD IDOK
+    Call Reabre
+    SetErrorLevel 4
+    Quit
+  ${EndIf}
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "${CLAVE}" "DisplayName" "${NOMBRE}"
@@ -146,9 +172,7 @@ Section "instala"
 SectionEnd
 
 Function .onInstSuccess
-  ${If} $Reabre == 1
-    Exec '"$INSTDIR\${BIN}"'
-  ${EndIf}
+  Call Reabre
 FunctionEnd
 
 Section "Uninstall"

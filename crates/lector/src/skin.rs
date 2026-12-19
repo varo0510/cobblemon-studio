@@ -3,7 +3,8 @@
 use crate::anim::Clip;
 use crate::fuente::{Album, Almacen, Carpeta, Imagen};
 use crate::geo::Modelo;
-use crate::indice::{Entrada, Indice, PoseIndice, PosesIndice};
+use crate::indice::{CapaIndice, Entrada, Indice, PoseIndice, PosesIndice};
+use crate::molang::{Entorno, Tabla, compila};
 use crate::{Res, json, numero, ruta, sin_espacio, trio};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
@@ -37,15 +38,18 @@ pub enum Origen {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Serie {
     pub fps: f64,
+    /// Se queda en el último en vez de volver a empezar.
+    pub una: bool,
     pub fotogramas: Vec<Arc<Imagen>>,
 }
 impl Serie {
     fn fija(i: Imagen) -> Serie {
-        Serie { fps: 0.0, fotogramas: vec![Arc::new(i)] }
+        Serie { fps: 0.0, una: false, fotogramas: vec![Arc::new(i)] }
     }
     pub fn en(&self, t: f64) -> &Arc<Imagen> {
         let n = if self.fps > 0.0 { (t.max(0.0) * self.fps) as usize } else { 0 };
-        &self.fotogramas[n % self.fotogramas.len()]
+        let hay = self.fotogramas.len();
+        &self.fotogramas[if self.una { n.min(hay - 1) } else { n % hay }]
     }
 }
 
@@ -63,6 +67,8 @@ pub struct Capa {
 pub struct Pose {
     pub tipos: Vec<String>,
     pub batalla: bool,
+    /// Su condición se cumple para un Pokémon quieto en el suelo.
+    pub vale: bool,
     pub animaciones: Vec<String>,
     pub gestos: Vec<String>,
     pub acciones: Vec<(String, String)>,
@@ -100,11 +106,20 @@ pub struct Skin {
     pub particulas: Vec<(String, Value)>,
     /// La shiny de esta skin es otro modelo: hay que leerla aparte.
     pub shiny_aparte: bool,
+    /// Solo existe en shiny: se pone ya así.
+    pub solo_shiny: bool,
     pack: Option<Arc<Carpeta>>,
 }
 
-static BEDROCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"q\.bedrock(_primary|_stateful)?\(\s*'([^']+)'\s*,\s*'([^']+)'").unwrap());
-static GESTO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"q\.bedrock_quirk\(\s*'([^']+)'\s*,\s*'([^']+)'").unwrap());
+static BEDROCK: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"^\s*(?:(?:q|query)\.)?bedrock(_primary|_stateful)?\(\s*['"]?([^'",()]+?)['"]?\s*,\s*['"]?([^'",()]+?)['"]?\s*[,)]"#).unwrap());
+/// Cualquier forma de nombrar una animación: `q.bedrock('grupo', …)`, `q.bedrock_quirk('grupo', …)`…
+static GRUPO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"bedrock\w*\(\s*\\?['"]?([^'",()\\]+?)\\?['"]?\s*,"#).unwrap());
+/// El nombre de un archivo, sin carpetas ni terminaciones: `a/farigiraf.animation.json` → `farigiraf`
+fn raiz_de(r: &str) -> &str {
+    r.rsplit('/').next().unwrap_or(r).split('.').next().unwrap_or("")
+}
+static GESTO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"bedrock_quirk\(\s*['"]?([^'",()]+?)['"]?\s*,\s*['"]?([^'",()]+?)['"]?\s*[,)]"#).unwrap());
 
 fn parte_poser(s: &str) -> Option<(String, Junta)> {
     let m = BEDROCK.captures(s)?;
@@ -114,6 +129,36 @@ fn parte_poser(s: &str) -> Option<(String, Junta)> {
         None => Junta::Base,
     };
     Some((format!("animation.{}.{}", &m[2], &m[3]), j))
+}
+/// ¿Se cumple para un Pokémon quieto en el suelo? Lo que no se sabe (montado, en el aire…) es que no; lo que no se entiende, que sí.
+fn quieto(v: &Value) -> bool {
+    let una = |s: &str| compila(s, Tabla::Animacion, &|_, _| None).is_none_or(|e| e.valor(&mut Quieto) != 0.0);
+    match v {
+        Value::Bool(b) => *b,
+        Value::String(s) => una(s),
+        Value::Array(a) => a.iter().all(quieto),
+        _ => true,
+    }
+}
+struct Quieto;
+impl Entorno for Quieto {
+    fn var(&mut self, _: u16) -> f64 {
+        0.0
+    }
+}
+/// Animaciones que suenan ahora: escritas tal cual, o con su condición.
+fn ya(v: &Value) -> Vec<String> {
+    match v {
+        Value::Array(a) => a.iter().filter_map(|x| x.as_str().or_else(|| x["animation"].as_str().filter(|_| quieto(&x["condition"])))).map(str::to_string).collect(),
+        v => textos(v),
+    }
+}
+/// Una imagen nombrada en un resolver: una, o varias seguidas.
+#[derive(Clone)]
+struct Dibujo {
+    rutas: Vec<String>,
+    fps: f64,
+    una: bool,
 }
 fn textos(v: &Value) -> Vec<String> {
     match v {
@@ -131,10 +176,15 @@ impl Poser {
         let pose = |p: &Value| {
             let partes = || p["transformedParts"].as_array().into_iter().flatten().filter_map(|t| Some((t["part"].as_str()?.to_string(), t)));
             Pose {
-                tipos: textos(&p["poseTypes"]),
+                tipos: if p["allPoseTypes"] == Value::Bool(true) {
+                    ["STAND", "NONE", "WALK", "SLEEP"].map(String::from).to_vec()
+                } else {
+                    textos(&p["poseTypes"]).iter().map(|t| t.to_uppercase()).collect()
+                },
+                vale: quieto(&p["condition"]),
                 batalla: p["isBattle"].as_bool().unwrap_or(false),
-                animaciones: textos(&p["animations"]),
-                gestos: textos(&p["quirks"]),
+                animaciones: ya(&p["animations"]),
+                gestos: ya(&p["quirks"]),
                 acciones: parejas(&p["namedAnimations"]),
                 ocultos: partes().filter(|t| t.1["isVisible"] == Value::Bool(false)).map(|t| t.0).collect(),
                 giros: partes().filter(|t| t.1["rotation"].is_array()).map(|t| (t.0, trio(&t.1["rotation"]))).collect(),
@@ -176,6 +226,7 @@ impl Poser {
             let pose = Pose {
                 tipos: tipos.iter().map(|t| t.to_string()).collect(),
                 batalla,
+                vale: true,
                 animaciones: ns.iter().map(llama).collect(),
                 ocultos: x.ocultos,
                 giros: x.giros.iter().map(|(n, r)| (n.clone(), trio(r))).collect(),
@@ -218,7 +269,12 @@ impl Skin {
             _ => &[],
         };
         let suya = |x: &&(String, Pose)| (que == "battle") == x.1.batalla && x.1.tipos.iter().any(|t| tipos.contains(&t.as_str()));
-        let (nombre, pose) = p.iter().find(|x| x.0 == que).or_else(|| p.iter().find(suya)).or_else(|| p.iter().find(|x| que == "battle" && x.1.batalla))?;
+        let (nombre, pose) = p
+            .iter()
+            .find(|x| x.0 == que)
+            .or_else(|| p.iter().find(|x| x.1.vale && suya(x)))
+            .or_else(|| p.iter().find(suya))
+            .or_else(|| p.iter().find(|x| que == "battle" && x.1.batalla))?;
         let clips = pose.animaciones.iter().filter_map(|s| parte_poser(s)).map(|x| x.0).filter(|c| self.clip(c).is_some()).collect();
         Some(Postura { nombre, clips, pose })
     }
@@ -259,7 +315,7 @@ impl Skin {
 
 /// La textura gris que se pone cuando falta la buena.
 fn relleno(m: &Modelo) -> Serie {
-    let (w, h) = (m.ancho.min(1024.0) as u32, m.alto.min(1024.0) as u32);
+    let (w, h) = (m.ancho.clamp(1.0, 1024.0) as u32, m.alto.clamp(1.0, 1024.0) as u32);
     let color = |x: u32, y: u32| if (x / 4 + y / 4).is_multiple_of(2) { [165, 170, 181, 255] } else { [185, 189, 198, 255] };
     let rgba = (0..h).flat_map(|y| (0..w).flat_map(move |x| color(x, y))).collect();
     Serie::fija(Imagen { w, h, rgba })
@@ -288,7 +344,7 @@ pub struct Biblioteca {
 
 struct CapaPack {
     nombre: String,
-    textura: (f64, Vec<String>),
+    textura: Dibujo,
     brilla: bool,
     translucida: bool,
     solo_delante: bool,
@@ -314,6 +370,17 @@ impl Biblioteca {
         }
     }
 
+    /// Una capa de las de Cobblemon.
+    fn capa(&self, c: &CapaIndice) -> Option<Capa> {
+        Some(Capa {
+            nombre: c.n.clone(),
+            brilla: c.e == 1,
+            translucida: c.tr == 1,
+            solo_delante: c.c == 1,
+            normal: vale_capa(self.serie(&c.t, c.fps))?,
+            shiny: c.s.as_ref().and_then(|s| vale_capa(self.serie(s, c.fps))),
+        })
+    }
     fn serie(&self, rutas: &[String], fps: f64) -> Res<Serie> {
         let fotogramas = rutas.iter().map(|r| self.album.abre(r, || self.almacen.lee(r))).collect::<Res<Vec<_>>>()?;
         if fotogramas.is_empty() {
@@ -326,7 +393,7 @@ impl Biblioteca {
         } else {
             8.0
         };
-        Ok(Serie { fps, fotogramas })
+        Ok(Serie { fps, una: false, fotogramas })
     }
 
     /// Una imagen de un pack; o la de Cobblemon, si el pack la nombra y no la trae.
@@ -364,47 +431,43 @@ impl Biblioteca {
         let rutas = e.texs.clone().unwrap_or_else(|| e.tex.iter().cloned().collect());
         let textura = o_relleno(self.serie(&rutas, e.fps), &modelo, &mut avisos);
         let shiny = e.tex_shiny.as_ref().and_then(|t| self.serie(t, e.fps).ok());
-        let capas = e.capas.iter().filter_map(|c| {
-            Some(Capa {
-                nombre: String::new(),
-                brilla: c.e == 1,
-                translucida: c.tr == 1,
-                solo_delante: c.c == 1,
-                normal: vale_capa(self.serie(&c.t, c.fps))?,
-                shiny: c.s.as_ref().and_then(|s| vale_capa(self.serie(s, c.fps))),
-            })
-        });
+        let capas = e.capas.iter().filter_map(|c| self.capa(c));
         let capas = capas.collect();
         Ok(sin_pack(e, modelo, clips, avisos, textura, shiny, capas, None))
     }
 
     fn de_pack(&self, c: Arc<Carpeta>, especie: &str, aspecto: &str, shiny: bool) -> Res<Skin> {
         let todos = c.lista();
-        let lee = |r: &str| json(&c.lee(r)?);
-        let suyos: Vec<Value> = todos.iter().filter(|r| es_resolver(r)).filter_map(|r| lee(r).ok()).filter(|r| especie_de(r) == especie).collect();
-        let mut partes = aspecto.split('+');
-        let primero = partes.next().unwrap_or("");
-        let extras: Vec<&str> = partes.collect();
-        let vale = |v: &Value| {
+        let lee = |r: &str| c.json(r);
+        // como Cobblemon: se juntan las variaciones de TODOS los archivos de la especie, por su `order`, y en cada cosa manda la
+        // última cuyos aspectos tenga todos el Pokémon. Las que no piden ninguno son la base, y también cuentan.
+        let mut archivos: Vec<(i64, Arc<Value>)> = todos
+            .iter()
+            .filter(|r| es_resolver(r))
+            .filter_map(|r| lee(r).ok())
+            .filter(|r| especie_de(r) == especie)
+            .map(|r| (numero(&r["order"]).unwrap_or(0.0) as i64, r))
+            .collect();
+        archivos.sort_by_key(|x| x.0);
+        let todas: Vec<&Value> = archivos.iter().flat_map(|x| variaciones(&x.1)).collect();
+        let pedidos: HashSet<&str> = aspecto.split('+').filter(|x| !x.is_empty()).collect();
+        // (la que lo distingue: con algún aspecto suyo y ninguno de otro)
+        let suya = |v: &Value| {
             let a = aspectos_de(v);
-            let es = if primero.is_empty() { a.is_empty() } else { primero != "shiny" && a.iter().any(|x| x == primero) };
-            es && (tiene(v, "model") || tiene(v, "texture"))
+            let sin: Vec<&String> = a.iter().filter(|x| *x != "shiny").collect();
+            (tiene(v, "model") || tiene(v, "texture") || tiene(v, "layers")) && sin.iter().all(|x| pedidos.contains(x.as_str())) && (pedidos.is_empty() || !sin.is_empty())
         };
-        let elegido = suyos.iter().find(|r| variaciones(r).iter().any(vale)).ok_or_else(|| {
+        let suyas: Vec<&&Value> = todas.iter().filter(|v| suya(v)).collect();
+        if suyas.is_empty() {
             let con = if aspecto.is_empty() { String::new() } else { format!(" con el aspecto «{aspecto}»") };
-            format!("No encuentro en el pack un resolver de {especie}{con}")
-        })?;
-
-        // como Cobblemon: en orden, cada variación cuyos aspectos tenga TODOS el Pokémon; las capas van por nombre
+            return Err(format!("No encuentro en el pack un resolver de {especie}{con}"));
+        }
+        // (hay skins que solo existen en shiny: si no, se vería el Pokémon de siempre)
+        let solo_shiny = !pedidos.is_empty() && suyas.iter().all(|v| aspectos_de(v).iter().any(|a| a == "shiny"));
         let junta = |shiny: bool| -> Junto {
-            let mut es: HashSet<&str> = extras.iter().copied().chain([primero]).collect();
-            if shiny {
-                es.insert("shiny");
-            }
             let (mut out, mut capas) = (Map::new(), None::<Vec<(String, &Value)>>);
-            for v in variaciones(elegido) {
-                let a = aspectos_de(v);
-                if (a.is_empty() && !primero.is_empty()) || !a.iter().all(|x| es.contains(x.as_str())) {
+            for v in &todas {
+                if !aspectos_de(v).iter().all(|x| pedidos.contains(x.as_str()) || (shiny && x == "shiny")) {
                     continue;
                 }
                 for k in ["model", "poser", "texture"] {
@@ -414,8 +477,8 @@ impl Biblioteca {
                 }
                 let Some(ls) = v["layers"].as_array() else { continue };
                 let m = capas.get_or_insert_default();
-                for (i, l) in ls.iter().enumerate() {
-                    let n = l["name"].as_str().filter(|s| !s.is_empty()).map_or_else(|| format!("capa{i}"), str::to_string);
+                for l in ls {
+                    let n = l["name"].as_str().unwrap_or("").to_string();
                     match m.iter_mut().find(|x| x.0 == n) {
                         Some(x) => x.1 = l,
                         None => m.push((n, l)),
@@ -426,44 +489,46 @@ impl Biblioteca {
         };
         let (normal, con) = (junta(false), junta(true));
         let modelo_de = |j: &Junto| j.0.get("model").cloned();
-        let shiny_aparte = !shiny && modelo_de(&con).is_some() && modelo_de(&normal).is_some() && modelo_de(&con) != modelo_de(&normal);
-        let (mut n, capas_n) = if shiny { con.clone() } else { normal };
-        // una skin que solo cambia la textura no dice el modelo: es el de la especie
-        if !n.contains_key("model") {
-            for v in suyos.iter().flat_map(variaciones).filter(|v| aspectos_de(v).is_empty()) {
-                for k in ["model", "poser", "texture"] {
-                    if !n.contains_key(k) && tiene(v, k) {
-                        n.insert(k.into(), v[k].clone());
-                    }
-                }
-            }
-        }
-        let texto = |k: &str| n.get(k).and_then(Value::as_str).map(sin_espacio).unwrap_or("");
+        let shiny_aparte = !shiny && modelo_de(&con).is_some() && modelo_de(&con) != modelo_de(&normal);
+        let (n, capas_n) = if shiny { con.clone() } else { normal };
+        let crudo = |k: &str| n.get(k).and_then(Value::as_str).unwrap_or("");
+        let texto = |k: &str| sin_espacio(crudo(k));
 
-        // el modelo: por el nombre del archivo, o por su identificador
+        // el modelo: por el nombre del archivo (mejor el del espacio de nombres que dice), o por su identificador
         let cual = texto("model").trim_end_matches(".geo");
+        let espacio = crudo("model").split_once(':').map_or("cobblemon", |x| x.0);
         // lo de Cobblemon: el modelo que se nombra si es suyo (typhlosion_hisuian en un pack de typhlosion), o el de la especie
         let exacto = if cual.is_empty() { None } else { self.indice.por_nombre(cual) };
-        let serie = exacto.or_else(|| self.indice.de_especie(especie));
+        let de_especie = || self.indice.de_aspectos(especie, &pedidos.iter().copied().collect::<Vec<_>>()).or_else(|| self.indice.de_especie(especie));
+        let serie = exacto.or_else(de_especie);
         let geos = || todos.iter().filter(|r| es_de(r, "models") && r.ends_with(".geo.json"));
-        let por_nombre = || geos().find(|r| r.ends_with(&format!("/{cual}.geo.json"))).map(|r| lee(r));
+        let de_aqui = |r: &&String| r.split_once(':').map_or("cobblemon", |x| x.0) == espacio;
+        let llama = |r: &&String| r.ends_with(&format!("/{cual}.geo.json"));
+        let por_nombre = || geos().filter(llama).find(de_aqui).or_else(|| geos().find(llama)).map(|r| lee(r));
         let por_id = || geos().filter_map(|r| lee(r).ok()).find(|g| g["minecraft:geometry"][0]["description"]["identifier"].as_str() == Some(&format!("geometry.{cual}"))).map(Ok);
         let suyo = if cual.is_empty() { None } else { por_nombre().or_else(por_id) };
         let modelo = match (suyo, serie) {
-            (Some(g), _) => Modelo::lee(&g?)?,
+            (Some(g), _) => Modelo::lee(&*g?)?,
             (None, Some(e)) if cual.is_empty() || cual == especie || exacto.is_some() => Modelo::lee(&json(&self.almacen.lee(&e.geo)?)?)?,
             _ if cual.is_empty() => return Err(format!("La variación {aspecto} no tiene modelo")),
             _ => return Err(format!("No encuentro {cual}.geo.json: ni en el pack ni entre los modelos de Cobblemon")),
         };
+        // debajo de lo del pack está lo de Cobblemon, salvo que el pack traiga su propia base
+        let base_propia = todas.iter().any(|v| aspectos_de(v).is_empty() && tiene(v, "model"));
+        let debajo = serie.filter(|_| !base_propia);
 
         // texturas y capas
         let rutas = |t: &Value| match t.as_str() {
-            Some(s) => (0.0, vec![ruta(s).to_string()]),
-            None => (numero(&t["fps"]).filter(|x| *x != 0.0).unwrap_or(8.0), textos(&t["frames"]).iter().map(|f| ruta(f).to_string()).collect()),
+            Some(s) => Dibujo { rutas: vec![ruta(s).to_string()], fps: 0.0, una: false },
+            None => Dibujo {
+                rutas: textos(&t["frames"]).iter().map(|f| ruta(f).to_string()).collect(),
+                fps: numero(&t["fps"]).filter(|x| *x > 0.0).unwrap_or(1.0),
+                una: t["loop"] == Value::Bool(false),
+            },
         };
-        let abre = |t: &(f64, Vec<String>)| -> Res<Serie> {
-            let fotogramas = t.1.iter().map(|r| self.imagen_de(&c, r)).collect::<Res<Vec<_>>>()?;
-            if fotogramas.is_empty() { Err("no está: sin imágenes".into()) } else { Ok(Serie { fps: t.0, fotogramas }) }
+        let abre = |t: &Dibujo| -> Res<Serie> {
+            let fotogramas = t.rutas.iter().map(|r| self.imagen_de(&c, r)).collect::<Res<Vec<_>>>()?;
+            if fotogramas.is_empty() { Err("no está: sin imágenes".into()) } else { Ok(Serie { fps: t.fps, una: t.una, fotogramas }) }
         };
         let capas_de = |ls: &Option<Vec<(String, &Value)>>| -> Vec<CapaPack> {
             let con_textura = ls.iter().flatten().filter(|(_, l)| tiene(l, "texture") && l["enabled"] != Value::Bool(false));
@@ -471,21 +536,23 @@ impl Biblioteca {
                 let si = |k: &str| l[k] == Value::Bool(true) || l[k].as_str() == Some("true");
                 CapaPack { nombre: n.clone(), textura: rutas(&l["texture"]), brilla: si("emissive"), translucida: si("translucent"), solo_delante: si("translucent_cull") }
             };
-            con_textura.map(capa).filter(|c| c.textura.1.first().is_some_and(|r| c.brilla || todos.contains(r))).collect()
+            con_textura.map(capa).collect()
         };
         let mut avisos = Vec::new();
         let base = n.get("texture").map(&rutas);
-        let textura = o_relleno(base.as_ref().map_or(Err("no está".into()), abre), &modelo, &mut avisos);
+        let de_serie = |e: &Entrada| self.serie(&e.texs.clone().unwrap_or_else(|| e.tex.iter().cloned().collect()), e.fps);
+        let textura = base.as_ref().map_or_else(|| serie.map_or(Err("no está".into()), de_serie), abre);
+        let textura = o_relleno(textura, &modelo, &mut avisos);
         let (tex_shiny, capas_shiny) = match con.0.get("texture") {
             Some(t) if Some(t) != n.get("texture") => (Some(rutas(t)), Some(capas_de(if con.1.is_some() { &con.1 } else { &capas_n }))),
             _ => {
-                let suya = base.map(|(fps, rs)| (fps, rs.iter().map(|r| nombre_shiny(r)).collect::<Vec<_>>()));
-                (suya.filter(|t| t.1.first().is_some_and(|r| todos.contains(r))), None)
+                let suya = base.clone().map(|d| Dibujo { rutas: d.rutas.iter().map(|r| nombre_shiny(r)).collect(), ..d });
+                (suya.filter(|t| t.rutas.first().is_some_and(|r| todos.contains(r))), None)
             }
         };
-        let shiny = tex_shiny.and_then(|t| abre(&t).ok());
+        let shiny = tex_shiny.and_then(|t| abre(&t).ok()).or_else(|| if base.is_none() { self.serie(serie?.tex_shiny.as_ref()?, serie?.fps).ok() } else { None });
         let capas = capas_de(&capas_n).into_iter().filter_map(|x| {
-            let otra = capas_shiny.iter().flatten().find(|y| y.nombre == x.nombre && y.textura.1 != x.textura.1);
+            let otra = capas_shiny.iter().flatten().find(|y| y.nombre == x.nombre && y.textura.rutas != x.textura.rutas);
             Some(Capa {
                 normal: vale_capa(abre(&x.textura))?,
                 shiny: otra.and_then(|y| vale_capa(abre(&y.textura))),
@@ -495,27 +562,67 @@ impl Biblioteca {
                 solo_delante: x.solo_delante,
             })
         });
-        let capas = capas.collect();
+        // las de Cobblemon, debajo; una del pack con el mismo nombre la sustituye (o la quita, si va apagada)
+        let del_pack: Vec<&str> = capas_n.iter().flatten().map(|x| x.0.as_str()).collect();
+        let suyas = debajo.into_iter().flat_map(|e| &e.capas).filter(|c| if c.n.is_empty() { del_pack.is_empty() } else { !del_pack.contains(&c.n.as_str()) });
+        let capas: Vec<Capa> = suyas.filter_map(|c| self.capa(c)).chain(capas).collect();
 
-        // animaciones: las de todo el pack (las del poser pueden estar en cualquier archivo)
+        let pos = format!("/{}.json", texto("poser"));
+        let poser = todos.iter().find(|r| es_de(r, "posers") && r.ends_with(&pos)).and_then(|r| match lee(r) {
+            Ok(p) => Some(p),
+            // (roto, no impide verlo: con la postura de Cobblemon)
+            Err(_) => {
+                avisos.push("poser-roto");
+                None
+            }
+        });
+        // animaciones: las de los grupos que nombra su poser y las que se llaman como él. En un pack con muchos Pokémon, las de los
+        // demás no son suyas: con todas juntas, cada pose salía del primero del abecedario que tuviera una con ese nombre.
+        let nombrados: HashSet<String> = poser.iter().flat_map(|p| GRUPO.captures_iter(&p.to_string()).map(|m| m[1].to_string()).collect::<Vec<_>>()).collect();
+        let del_grupo = |g: &str| g == especie || g == cual || nombrados.contains(g);
         let mut anims = Map::new();
-        let mut une = |v: Value| {
-            if let Some(a) = v["animations"].as_object() {
+        for r in todos.iter().filter(|r| es_de(r, "animations") && r.ends_with(".json")) {
+            // (el grupo es el nombre del archivo: los demás ni se abren)
+            if !del_grupo(raiz_de(r)) {
+                continue;
+            }
+            if let Ok(v) = lee(r)
+                && let Some(a) = v["animations"].as_object()
+            {
                 anims.extend(a.clone());
             }
-        };
-        for r in todos.iter().filter(|r| es_de(r, "animations") && r.ends_with(".json")) {
-            lee(r).into_iter().for_each(&mut une);
         }
-        let pos = format!("/{}.json", texto("poser"));
-        let poser = todos.iter().find(|r| es_de(r, "posers") && r.ends_with(&pos)).map(|r| lee(r)).transpose()?;
+        // (o en un archivo que se llama de otra manera, si en ninguno se llaman así)
+        let sin: Vec<&String> = nombrados.iter().filter(|g| !anims.keys().any(|n| n.split('.').nth(1) == Some(g))).collect();
+        if !sin.is_empty() {
+            for r in todos.iter().filter(|r| es_de(r, "animations") && r.ends_with(".json") && !del_grupo(raiz_de(r))) {
+                if let Ok(v) = lee(r)
+                    && let Some(a) = v["animations"].as_object()
+                {
+                    anims.extend(a.iter().filter(|(n, _)| n.split('.').nth(1).is_some_and(|g| sin.iter().any(|x| *x == g))).map(|(n, a)| (n.clone(), a.clone())));
+                }
+            }
+        }
+        // un poser del pack puede usar las de Cobblemon sin traerlas
+        for g in &nombrados {
+            let ya = anims.keys().any(|n| n.split('.').nth(1) == Some(g));
+            let de = |e: &&Entrada| e.anim.as_deref().map_or_else(|| raiz_de(&e.geo) == g, |a| raiz_de(a) == g);
+            if !ya
+                && let Some(Ok(mut v)) = self.indice.models.iter().find(de).map(|e| self.animaciones(e))
+                && let Some(a) = v["animations"].as_object_mut()
+            {
+                anims.extend(std::mem::take(a));
+            }
+        }
         let suya = |n: &str| n.split('.').nth(1) == Some(especie);
         let (mut poses, mut de_cobblemon) = (None, Vec::new());
+        if poser.is_none() {
+            poses = serie.and_then(|e| e.poses.as_ref());
+        }
         if poser.is_none()
             && !anims.keys().any(|n| suya(n))
             && let Some(e) = serie
         {
-            poses = e.poses.as_ref();
             if let Ok(v) = self.animaciones(e)
                 && let Some(a) = v["animations"].as_object()
             {
@@ -532,7 +639,7 @@ impl Biblioteca {
         let particulas = todos.iter().filter(|r| sin_espacio(r).starts_with("bedrock/particles/") && r.ends_with(".json")).filter_map(|r| {
             let p = lee(r).ok()?;
             let id = sin_espacio(p["particle_effect"]["description"]["identifier"].as_str()?).to_string();
-            Some((id, p))
+            Some((id, (*p).clone()))
         });
         let particulas = particulas.collect();
         Ok(Skin {
@@ -548,6 +655,7 @@ impl Biblioteca {
             corte: 0.1,
             particulas,
             shiny_aparte,
+            solo_shiny,
             pack: Some(c.clone()),
         })
     }
@@ -590,7 +698,22 @@ fn sin_pack(
     }
     let poser = Poser::de_serie(&ns, e.poses.as_ref());
     let corte = e.corte.unwrap_or(0.1) as f32;
-    Skin { especie: e.name.clone(), aspecto: String::new(), avisos, modelo, clips, poser, textura, shiny, capas, corte, particulas: vec![], shiny_aparte: false, pack }
+    Skin {
+        especie: e.name.clone(),
+        aspecto: String::new(),
+        avisos,
+        modelo,
+        clips,
+        poser,
+        textura,
+        shiny,
+        capas,
+        corte,
+        particulas: vec![],
+        shiny_aparte: false,
+        solo_shiny: false,
+        pack,
+    }
 }
 
 /// ¿Está en una de las carpetas donde el juego busca esto? `bedrock/models/…`, `bedrock/pokemon/models/…`
@@ -628,7 +751,7 @@ fn nombre_shiny(r: &str) -> String {
 pub fn aspectos(c: &Carpeta) -> Vec<(String, String)> {
     let mut out: Vec<(String, String)> = Vec::new();
     for r in c.lista().iter().filter(|r| es_resolver(r)) {
-        let Ok(r) = c.lee(r).and_then(|b| json(&b)) else { continue };
+        let Ok(r) = c.json(r) else { continue };
         for v in variaciones(&r).iter().filter(|v| tiene(v, "model") || tiene(v, "texture")) {
             let a = aspectos_de(v);
             let sin: Vec<String> = a.iter().filter(|x| *x != "shiny").cloned().collect();
@@ -645,7 +768,7 @@ pub fn aspectos(c: &Carpeta) -> Vec<(String, String)> {
 pub fn sueltos(c: &Carpeta) -> Vec<String> {
     let mut usados = HashSet::new();
     for r in c.lista().iter().filter(|r| es_resolver(r)) {
-        let Ok(r) = c.lee(r).and_then(|b| json(&b)) else { continue };
+        let Ok(r) = c.json(r) else { continue };
         usados.extend(variaciones(&r).iter().filter_map(|v| v["model"].as_str()).map(|m| sin_espacio(m).trim_end_matches(".geo").to_string()));
     }
     let nombre = |r: &str| r.rsplit('/').next().unwrap_or("").trim_end_matches(".geo.json").to_string();
@@ -741,6 +864,94 @@ mod pruebas {
         assert!(abre("nada").err().unwrap().contains("nada"));
         let c = Carpeta::nueva(&d);
         assert_eq!((aspectos(&c), sueltos(&c).len()), (vec![("raro".into(), "bruja".into())], 0));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// Un pack con muchos: a cada uno, sus animaciones; y quien no trae las suyas, las de Cobblemon, no las del vecino.
+    #[test]
+    fn cada_uno_con_sus_animaciones() {
+        let d = std::env::temp_dir().join(format!("skin varios {}", std::process::id()));
+        let b = d.join("assets/cobblemon/bedrock/pokemon");
+        let geo = r#"{"minecraft:geometry":[{"description":{"identifier":"geometry.x"},"bones":[{"name":"body","cubes":[{"origin":[0,0,0],"size":[1,1,1],"uv":[0,0]}]}]}]}"#;
+        for (n, otras) in [("annihilape", vec!["ground_idle", "water_idle"]), ("farigiraf", vec!["ground_idle", "cry"]), ("porygonz", vec![])] {
+            escribe(&b.join(format!("models/{n}/{n}_christmas.geo.json")), geo.as_bytes()).unwrap();
+            let poser = if n == "porygonz" { "" } else { &format!(r#""poser":"cobblemon:{n}","#) };
+            let r = format!(r#"{{"species":"cobblemon:{n}","variations":[{{"aspects":["christmas"],{poser}"model":"cobblemon:{n}_christmas.geo","texture":"cobblemon:t.png"}}]}}"#);
+            escribe(&b.join(format!("resolvers/{n}/1_{n}.json")), r.as_bytes()).unwrap();
+            if !otras.is_empty() {
+                let a: Vec<String> = otras.iter().map(|a| format!(r#""animation.{n}.{a}":{{"loop":true,"animation_length":1}}"#)).collect();
+                escribe(&b.join(format!("animations/{n}/{n}.animation.json")), format!(r#"{{"animations":{{{}}}}}"#, a.join(",")).as_bytes()).unwrap();
+                let p = format!(r#"{{"poses":{{"standing":{{"poseTypes":["STAND"],"animations":["q.bedrock('{n}','ground_idle')"]}}}}}}"#);
+                escribe(&b.join(format!("posers/{n}.json")), p.as_bytes()).unwrap();
+            }
+        }
+        let b = Biblioteca::nueva(Indice::default(), Almacen::Vacio);
+        let de = |n: &str| {
+            let s = b.abre(&Origen::Pack { raiz: d.clone(), especie: n.into(), aspecto: "christmas".into() }, false).unwrap();
+            let pie = s.postura("standing").map(|p| p.clips).unwrap_or_default();
+            (s.clips.iter().map(|c| c.nombre.clone()).collect::<Vec<_>>(), pie)
+        };
+        assert_eq!(de("farigiraf"), (vec!["animation.farigiraf.ground_idle".into(), "animation.farigiraf.cry".into()], vec!["animation.farigiraf.ground_idle".into()]));
+        assert_eq!(de("annihilape").0.len(), 2);
+        assert_eq!(de("porygonz"), (vec![], vec![]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// Lo que hace el juego con varios archivos de la misma especie, la base, el orden y lo mal escrito.
+    #[test]
+    fn se_resuelve_como_en_el_juego() {
+        let d = std::env::temp_dir().join(format!("skin resuelve {}", std::process::id()));
+        let b = d.join("assets/cobblemon/bedrock/pokemon");
+        let pon = |r: &str, t: &str| escribe(&b.join(r), t.as_bytes()).unwrap();
+        let geo = |n: usize| {
+            format!(
+                r#"{{"minecraft:geometry":[{{"description":{{"identifier":"geometry.x"}},"bones":[{{"name":"body","cubes":[{}]}}]}}]}}"#,
+                vec![r#"{"origin":[0,0,0],"size":[1,1,1],"uv":[0,0]}"#; n].join(",")
+            )
+        };
+        (1..=3).for_each(|n| pon(&format!("models/x{n}.geo.json"), &geo(n)));
+        for (n, c) in [("rojo", [200, 0, 0, 255]), ("azul", [0, 0, 200, 255])] {
+            let mut p = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(2, 2, image::Rgba(c)).write_to(&mut p, image::ImageFormat::Png).unwrap();
+            escribe(&d.join(format!("assets/cobblemon/textures/{n}.png")), p.get_ref()).unwrap();
+        }
+        let r = |orden: i32, v: &str| format!(r#"{{"species":"cobblemon:x","order":{orden},"variations":[{v}]}}"#);
+        // la base, con su capa; y la misma skin en dos archivos: manda el de más `order`, aunque se lea antes
+        pon(
+            "resolvers/x/z_base.json",
+            &r(
+                0,
+                r#"{"aspects":[],"poser":"cobblemon:x","model":"cobblemon:x1.geo","texture":"cobblemon:textures/rojo.png","layers":[{"name":"fuego","texture":"cobblemon:textures/rojo.png","emissive":true}]}"#,
+            ),
+        );
+        pon("resolvers/x/a.json", &r(5, r#"{"aspects":["bruja"],"model":"cobblemon:x2.geo","texture":"cobblemon:textures/azul.png"}"#));
+        pon("resolvers/x/b.json", &r(1, r#"{"aspects":["bruja"],"model":"cobblemon:x1.geo","texture":"cobblemon:textures/rojo.png"}"#));
+        // dos megas, cada una en su archivo; y una que solo existe en shiny
+        pon("resolvers/x/c.json", &r(6, r#"{"aspects":["mega","bruja"],"model":"cobblemon:x3.geo"}"#));
+        pon("resolvers/x/d.json", &r(6, r#"{"aspects":["mega","mago"],"model":"cobblemon:x2.geo"}, {"aspects":["shiny","radiante"],"texture":"cobblemon:textures/azul.png"}"#));
+        // un poser escrito a la antigua, con comentarios y condiciones
+        pon(
+            "posers/x.json",
+            r#"{ // nota
+            "poses": {"aire": {"poseTypes": ["STAND"], "condition": "q.in_air", "animations": ["bedrock(x, volar)"]},
+                      "suelo": {"poseTypes": ["stand"], "animations": ["bedrock(x, ground_idle)", {"animation": "q.bedrock('x', 'siesta')", "condition": "!q.is_ridden"}, {"animation": "q.bedrock('x', 'montado')", "condition": "q.is_ridden"}]}},
+            "scale": .5 }"#,
+        );
+        let a = |n: &str| format!(r#""animation.x.{n}":{{"loop":true,"animation_length":1}}"#);
+        pon("animations/x/x.animation.json", &format!(r#"{{"animations":{{{}}}}}"#, ["ground_idle", "siesta", "montado", "volar"].map(a).join(",")));
+        let b = Biblioteca::nueva(Indice::default(), Almacen::Vacio);
+        let abre = |a: &str| b.abre(&Origen::Pack { raiz: d.clone(), especie: "x".into(), aspecto: a.into() }, false).unwrap();
+        let color = |s: &Serie| if s.en(0.0).rgba[0] > 100 { "rojo" } else { "azul" };
+        let ve = |a: &str| {
+            let s = abre(a);
+            (s.modelo.cubos.len(), color(&s.textura), s.capas.len(), s.solo_shiny)
+        };
+        assert_eq!((ve(""), ve("bruja"), ve("mega+bruja"), ve("mega+mago")), ((1, "rojo", 1, false), (2, "azul", 1, false), (3, "azul", 1, false), (2, "rojo", 1, false)));
+        assert_eq!(ve("radiante"), (1, "rojo", 1, true));
+        assert_eq!(color(abre("radiante").shiny.as_ref().unwrap()), "azul");
+        assert_eq!(abre("bruja").postura("standing").unwrap().clips, ["animation.x.ground_idle", "animation.x.siesta"]);
+        assert!(b.abre(&Origen::Pack { raiz: d.clone(), especie: "x".into(), aspecto: "nada".into() }, false).is_err());
+        // un poser que no hay quien lo lea no impide verla
+        escribe(&d.join("assets/cobblemon/bedrock/pokemon/posers/x.json"), b"{\"poses\": roto").unwrap();
+        assert!(abre("bruja").avisos.contains(&"poser-roto"));
         std::fs::remove_dir_all(&d).unwrap();
     }
 }

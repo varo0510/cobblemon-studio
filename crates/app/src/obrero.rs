@@ -228,7 +228,7 @@ fn icono(uso: &EnUso, c: &Comun, m: &mut Motor, o: &Origen) -> Result<Imagen, St
         return Ok(i);
     }
     let s = Arc::new(uso.biblioteca.abre(o, false)?);
-    let a = Actor { t: 0.6, particulas: false, ..Actor::nuevo(1, o.clone()) };
+    let a = Actor { t: 0.6, shiny: s.solo_shiny, particulas: false, ..Actor::nuevo(1, o.clone()) };
     let mut e = Escena { actores: vec![a.clone()], elegido: Some(1), ..Default::default() };
     e.luz.estilo = "suave".into();
     let i = mini(m, e, &[Figura::nueva(a, s)], None, LADO_ICONO)?;
@@ -264,8 +264,19 @@ fn pinta(c: &Comun, tarjeta: &wgpu::Adapter) {
     }
     let mut m = match Motor::aparte(tarjeta) {
         Ok(m) => m,
-        // (sin él no hay iconos ni se puede guardar: que se sepa)
-        Err(e) => return c.dice(Hecho::Foto(Err(e))),
+        // (sin él no hay iconos ni se puede guardar: que se sepa cada vez que se intente)
+        Err(e) => loop {
+            let mut g = c.cola.lock().unwrap_or_else(|e| e.into_inner());
+            while !g.fin && g.foto.is_none() {
+                g = c.hay.wait(g).unwrap_or_else(|e| e.into_inner());
+            }
+            if g.fin {
+                return;
+            }
+            g.foto = None;
+            drop(g);
+            c.dice(Hecho::Foto(Err(e.clone())));
+        },
     };
     loop {
         let toca = {
@@ -286,28 +297,43 @@ fn pinta(c: &Comun, tarjeta: &wgpu::Adapter) {
                 g = c.hay.wait(g).unwrap_or_else(|e| e.into_inner());
             }
         };
+        // (que algo falle no puede llevarse el hilo por delante: sin él no hay iconos ni se puede guardar)
+        use std::panic::{AssertUnwindSafe, catch_unwind};
+        let mal = || "algo imprevisto ha fallado".to_string();
+        let sana;
         match toca {
             Toca::Foto(f) => {
                 let sigue = |x: f32| {
                     c.dice(Hecho::Avance(x));
                     !c.para_foto.load(Ordering::Relaxed)
                 };
-                // (que algo falle al guardar no puede dejar la app esperando)
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| hace(&mut m, *f, &sigue))).unwrap_or_else(|_| Err("algo imprevisto ha fallado".into()));
-                c.dice(Hecho::Foto(r));
+                let r = catch_unwind(AssertUnwindSafe(|| hace(&mut m, *f, &sigue, &|o| c.en_uso().biblioteca.abre(o, true).ok().map(Arc::new))));
+                sana = r.is_ok();
+                c.dice(Hecho::Foto(r.unwrap_or_else(|_| Err(mal()))));
             }
             Toca::Mini(x) => {
-                let rotulos = if x.tanda == 0 { motor::rotulo::parches(x.lado, x.lado, &x.escena) } else { vec![] };
-                if let Ok(mut imagen) = mini(&mut m, x.escena, &figuras(&x.reparto), x.encuadre.as_ref(), x.lado) {
-                    motor::rotulo::encima(&mut imagen, &rotulos, false);
-                    c.dice(Hecho::Mini { tanda: x.tanda, cual: x.cual, imagen });
+                let (tanda, cual) = (x.tanda, x.cual);
+                let r = catch_unwind(AssertUnwindSafe(|| {
+                    let rotulos = if x.tanda == 0 { motor::rotulo::parches(x.lado, x.lado, &x.escena) } else { vec![] };
+                    let mut i = mini(&mut m, x.escena, &figuras(&x.reparto), x.encuadre.as_ref(), x.lado)?;
+                    motor::rotulo::encima(&mut i, &rotulos, false);
+                    Ok::<_, String>(i)
+                }));
+                sana = r.is_ok();
+                if let Ok(Ok(imagen)) = r {
+                    c.dice(Hecho::Mini { tanda, cual, imagen });
                 }
             }
             Toca::Icono(o) => {
                 let uso = c.en_uso();
-                let r = icono(&uso, c, &mut m, &o);
-                c.dice(Hecho::Icono(o, uso.version, r));
+                let r = catch_unwind(AssertUnwindSafe(|| icono(&uso, c, &mut m, &o)));
+                sana = r.is_ok();
+                c.dice(Hecho::Icono(o, uso.version, r.unwrap_or_else(|_| Err(mal()))));
             }
+        }
+        // (tras un fallo, la tarjeta puede haber quedado a medias)
+        if !sana && let Ok(otro) = Motor::aparte(tarjeta).or_else(|_| Motor::nuevo(false)) {
+            m = otro;
         }
     }
 }

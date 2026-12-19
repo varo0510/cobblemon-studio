@@ -64,9 +64,23 @@ impl Agarre {
         [[x, y, z], [x + pi, pi - y, z + pi]]
             .map(|v| [0, 1, 2].map(|k| (corto((v[k] - self.base[k]).to_degrees()) * 10.0).round() / 10.0))
             .into_iter()
+            .filter(|v| v.iter().all(|x| x.is_finite()))
             .min_by(|a, b| a.iter().map(|x| x.abs()).sum::<f64>().total_cmp(&b.iter().map(|x| x.abs()).sum()))
-            .unwrap()
+            .unwrap_or_default()
     }
+}
+
+/// El giro de algo colocado, aunque la animación lo haya aplastado: lo que falte se saca de los otros ejes.
+fn giro_de(m: &DMat4) -> DQuat {
+    let mut e = [m.x_axis, m.y_axis, m.z_axis].map(|c| c.truncate().normalize_or_zero());
+    for i in 0..3 {
+        let (j, k) = ((i + 1) % 3, (i + 2) % 3);
+        if e[i] == DVec3::ZERO {
+            e[i] = e[j].cross(e[k]).normalize_or_zero();
+        }
+    }
+    let q = DQuat::from_mat3(&glam::DMat3::from_cols(e[0], e[1], e[2]));
+    if q.is_finite() && q.length_squared() > 0.5 { q.normalize() } else { DQuat::IDENTITY }
 }
 
 fn suma(skin: &Skin, lista: &[(&str, f64, bool)]) -> Cambios {
@@ -76,11 +90,11 @@ fn suma(skin: &Skin, lista: &[(&str, f64, bool)]) -> Cambios {
         let largo = if c.dura == 0.0 { 1.0 } else { c.dura };
         // lo que no es un bucle se repite desde el principio (una postura hecha con una animación que acaba)
         let t = if !fijo && !c.bucle && !c.sin_fin { t.rem_euclid(largo) } else { *t };
-        let (dentro, seguido, dura) = c.relojes(t, *fijo);
+        let (dentro, seguido, _) = c.relojes(t, *fijo);
         for h in &c.huesos {
             let Some(i) = skin.modelo.hueso(&h.hueso) else { continue };
             let x = d[i].get_or_insert(NADA);
-            let en = |x: &Option<lector::anim::Canal>, nada: f64| x.as_ref().map_or([nada; 3], |k| k.en(dentro, seguido, dura, c.bucle));
+            let en = |x: &Option<lector::anim::Canal>, nada: f64| x.as_ref().map_or([nada; 3], |k| k.en(dentro, seguido));
             let (r, p, s) = (en(&h.giro, 0.0), en(&h.sitio, 0.0), en(&h.talla, 1.0));
             let (r, p) = ([-r[0].to_radians(), -r[1].to_radians(), r[2].to_radians()], [-p[0], p[1], p[2]]);
             for k in 0..3 {
@@ -177,7 +191,7 @@ impl Figura {
     }
     pub fn agarra(&self, hueso: usize, giro_camara: f64) -> Agarre {
         let a = &self.actor;
-        let gira = |m: &DMat4| m.to_scale_rotation_translation().1;
+        let gira = giro_de;
         let padre = self.skin.modelo.huesos[hueso].padre.map_or_else(|| DQuat::from_rotation_y(a.giro.to_radians()), |p| gira(&self.en.huesos[p]));
         Agarre { mundo: gira(&self.en.huesos[hueso]), padre, base: self.en.base[hueso], der: crate::camara::ejes(giro_camara, 0.0).der }
     }
@@ -185,19 +199,25 @@ impl Figura {
     pub fn nueva(actor: Actor, skin: Arc<Skin>) -> Figura {
         let particulas = (!skin.particulas.is_empty()).then(|| Simulador::nuevo(&skin));
         let mut f = Figura { actor, skin, en: Colocado::default(), t: 0.0, particulas };
-        let t = f.actor.t;
-        f.lleva(t, false);
+        // (animado se coloca como corre en pantalla: si no, lo guardado salía en otra pose)
+        let (t, corre) = (f.actor.t, f.actor.animado);
+        f.lleva(t, corre);
         f
     }
+    /// El instante en que está, dentro de su animación: parado ahí se ve lo mismo que pasaba por la pantalla.
+    pub fn instante(&self) -> f64 {
+        let c = self.actor.anim.as_deref().and_then(|n| self.skin.clip(n)).filter(|c| c.dura > 0.0 && !c.sin_fin);
+        c.map_or(self.t, |c| self.t.rem_euclid(c.dura))
+    }
 
-    /// El Pokémon y sus partículas, al instante `t`: se rehacen los 3 segundos de antes, que es lo que tarda en llenarse el aire.
+    /// El Pokémon y sus partículas, al instante `t`: se rehace lo de antes, desde donde aún puede quedar algo en el aire.
     pub fn lleva(&mut self, t: f64, corre: bool) {
         self.en = coloca(&self.skin, &self.actor, t, corre);
         self.t = t;
         let Some(mut s) = self.particulas.take() else { return };
         s.vacia(self.actor.escala);
         if self.actor.particulas {
-            for i in (1..=30).rev() {
+            for i in (1..=(s.memoria * 10.0).ceil() as usize).rev() {
                 let (t0, t1) = (t - i as f64 / 10.0, t - (i - 1) as f64 / 10.0);
                 let en = coloca(&self.skin, &self.actor, t1, corre);
                 s.tramo(&self.skin, &self.actor, &en, t0, t1);

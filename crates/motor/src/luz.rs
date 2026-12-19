@@ -2,6 +2,8 @@
 use crate::escena::{Foco, Luz};
 use glam::{DMat4, DVec3};
 use lector::fuente::Imagen;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, Weak};
 
 pub struct Estilo {
     pub id: &'static str,
@@ -148,7 +150,24 @@ impl Puestas {
 }
 
 /// El fondo que va a juego: el tono que más ocupa en la skin, apagado y lejos de la claridad del modelo.
-pub fn color_a_juego(im: &Imagen) -> [u8; 3] {
+/// (Se pregunta en cada cuadro y hay que mirar la textura entera: la respuesta se guarda mientras la imagen exista.)
+pub fn color_a_juego(im: &Arc<Imagen>) -> [u8; 3] {
+    type Sabidos = HashMap<usize, (Weak<Imagen>, [u8; 3])>;
+    static YA: Mutex<Option<Sabidos>> = Mutex::new(None);
+    let k = Arc::as_ptr(im) as usize;
+    let mut ya = YA.lock().unwrap_or_else(|e| e.into_inner());
+    let ya = ya.get_or_insert_default();
+    if let Some((w, c)) = ya.get(&k)
+        && w.upgrade().is_some_and(|x| Arc::ptr_eq(&x, im))
+    {
+        return *c;
+    }
+    ya.retain(|_, x| x.0.strong_count() > 0);
+    let c = calcula_a_juego(im);
+    ya.insert(k, (Arc::downgrade(im), c));
+    c
+}
+fn calcula_a_juego(im: &Imagen) -> [u8; 3] {
     let mut cubos = [0f64; 36];
     let (mut suma, mut n, mut cr) = (0.0, 0.0, 0.0);
     for p in im.pixeles().filter(|p| p[3] >= 128) {
@@ -205,7 +224,7 @@ mod pruebas {
     }
     #[test]
     fn el_fondo_de_una_skin_naranja_es_oscuro_y_anaranjado() {
-        let c = color_a_juego(&Imagen { w: 1, h: 1, rgba: vec![240, 130, 30, 255] });
+        let c = calcula_a_juego(&Imagen { w: 1, h: 1, rgba: vec![240, 130, 30, 255] });
         assert!(c[0] > c[1] && c[1] > c[2] && c[0] < 90, "{c:?}");
     }
 }

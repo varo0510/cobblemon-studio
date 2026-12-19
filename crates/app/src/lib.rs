@@ -14,6 +14,8 @@ mod reloj;
 pub mod tema;
 #[allow(clippy::approx_constant)]
 mod trazos;
+#[cfg(windows)]
+pub mod unica;
 pub mod video;
 
 use al_dia::Nueva;
@@ -73,6 +75,13 @@ enum Accion {
     Reintentar(Origen, bool),
     AbreCarpeta(PathBuf),
     Recupera(String),
+    /// De dónde está a dónde estaba.
+    RecuperaFondo(PathBuf, PathBuf),
+    /// Volver a buscar lo que no estaba.
+    Busca,
+    /// Cambiar de escena aunque la de ahora no se haya podido guardar. Sin nombre, a una nueva.
+    Cambia(Option<String>),
+    CierraYa,
     BajaModelos,
     Actualiza,
 }
@@ -183,6 +192,19 @@ pub struct App {
     skins: HashMap<Clave, Arc<Skin>>,
     trayendo: HashSet<Clave>,
     poniendo: Option<Poner>,
+    /// Lo que la escena nombra y no se puede abrir (una carpeta que ya no está). Se pinta sin ello, pero la escena no se toca.
+    ausentes: HashSet<Clave>,
+    /// Lo mismo, con la imagen del fondo.
+    fondo_mal: Option<PathBuf>,
+    /// Hay un cuadro de Windows abierto: de uno en uno.
+    preguntando: bool,
+    /// Se ha pedido cerrar mientras se guardaba: al acabar, se cierra.
+    cerrando: bool,
+    /// Ya se ha dicho que la escena no se puede guardar.
+    no_guarda: bool,
+    delante: bool,
+    borradas: Vec<Guardada>,
+    rotas: usize,
 
     motor: Motor,
     vivo: Vivo,
@@ -279,6 +301,14 @@ impl App {
             skins: HashMap::new(),
             trayendo: HashSet::new(),
             poniendo: None,
+            ausentes: HashSet::new(),
+            fondo_mal: None,
+            preguntando: false,
+            cerrando: false,
+            no_guarda: false,
+            delante: true,
+            borradas: vec![],
+            rotas: 0,
             motor,
             vivo: Vivo::default(),
             figuras: vec![],
@@ -355,6 +385,7 @@ impl App {
         self.iconos.clear();
         self.pedidos.clear();
         self.trayendo.clear();
+        self.ausentes.clear();
         self.skins.clear();
         self.pintada = None;
         self.tira = Tira::default();
@@ -456,7 +487,7 @@ impl App {
         let ancho = s.modelo.cubos.iter().flat_map(|c| [c.min[0].abs(), c.max[0].abs()]).fold(4.0f32, f32::max).min(60.0) as f64 + 3.0;
         let pone = |e: &mut Escena| {
             let id = e.actores.iter().map(|a| a.id + 1).max().unwrap_or(1);
-            let mut a = Actor { animado: true, ..Actor::nuevo(id, p.clave.0.clone()) };
+            let mut a = Actor { animado: true, shiny: s.solo_shiny, ..Actor::nuevo(id, p.clave.0.clone()) };
             let i = e.actores.iter().position(|x| Some(x.id) == e.elegido).unwrap_or(0);
             if p.junto && !e.actores.is_empty() {
                 a.x = if e.actores.len() % 2 == 1 { medida.max.x + ancho } else { medida.min.x - ancho }.round();
@@ -478,6 +509,7 @@ impl App {
         for a in &s.avisos {
             match *a {
                 "textura-rota" => self.avisa(format!("La textura de {} no se puede leer: va sin ella.", ficha.entero()), true),
+                "poser-roto" => self.avisa(format!("El archivo de posturas de {} está mal escrito: va con las de Cobblemon.", ficha.entero()), false),
                 "sin-textura" => self.avisa(format!("{} no trae textura: se ve en gris.", ficha.entero()), false),
                 _ => {}
             }
@@ -496,6 +528,7 @@ impl App {
             if v.is_empty() {
                 continue;
             }
+            self.busca_ausentes();
             self.iconos.retain(|o, _| !v.iter().any(|f| f.fuente == *o));
             self.de_carpeta = v;
             self.carpeta = Some(p.to_path_buf());
@@ -551,6 +584,9 @@ impl App {
     fn recibe(&mut self, ctx: &egui::Context) {
         while let Ok(h) = self.obrero.llega.try_recv() {
             self.pulso.pendientes.fetch_sub(1, Relaxed);
+            if matches!(h, Hecho::Elegido(..)) {
+                self.preguntando = false;
+            }
             match h {
                 Hecho::Version(n) => {
                     self.avisa_con(format!("Hay una versión nueva de Cobblemon Studio: la {}.", n.version), false, Some(("Actualizar", Accion::Actualiza)));
@@ -564,6 +600,7 @@ impl App {
                     let suya = self.poniendo.as_ref().is_some_and(|p| p.clave == k);
                     match r {
                         Ok(s) => {
+                            self.ausentes.remove(&k);
                             self.skins.insert(k, s);
                             self.pintada = None;
                             if suya {
@@ -576,7 +613,10 @@ impl App {
                 Hecho::Mini { tanda: 0, cual, imagen } => {
                     // (la foto de la escena guardada)
                     if let Some((_, id)) = self.foto_de.take_if(|f| f.0 == cual) {
-                        let _ = obrero::guarda_imagen(&self.datos.foto_escena(&id), &imagen);
+                        // (si la acaban de borrar, escribirla la resucitaría a medias)
+                        if self.datos.hay_escena(&id) {
+                            let _ = obrero::guarda_imagen(&self.datos.foto_escena(&id), &imagen);
+                        }
                         self.fotos_escena.insert(id, (ahora(), textura(ctx, "escena", &imagen)));
                     }
                 }
@@ -594,6 +634,10 @@ impl App {
                 Hecho::Avance(x) => self.guardar.va = self.guardar.va.map(|_| x),
                 Hecho::Foto(r) => {
                     self.guardar.va = None;
+                    // (si se quería cerrar, ahora; salvo que haya fallado: eso hay que verlo)
+                    if std::mem::take(&mut self.cerrando) && r.as_ref().err().is_none_or(|e| e == "cancelado") {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
                     match r {
                         Ok(l) => {
                             let p = l.archivo;
@@ -606,6 +650,15 @@ impl App {
                                 self.avisa_con(t, false, Some(("Abrir carpeta", Accion::AbreCarpeta(p))));
                                 continue;
                             }
+                            if let Some(b) = l.pesa {
+                                self.avisa(
+                                    format!(
+                                        "El GIF pesa {} MB, más de lo que pedías: no se puede encoger más sin estropearlo. Prueba con menos segundos o un fondo liso.",
+                                        (b as f64 / 1e6).round()
+                                    ),
+                                    true,
+                                );
+                            }
                             let n = p.file_name().unwrap_or_default().to_string_lossy().into_owned();
                             let d = p.parent().unwrap_or(&p).to_path_buf();
                             self.avisa_con(format!("Guardado: {n}"), false, Some(("Abrir carpeta", Accion::AbreCarpeta(d))));
@@ -614,7 +667,7 @@ impl App {
                         Err(e) => self.avisa(format!("No se ha guardado: {e}"), true),
                     }
                 }
-                Hecho::Elegido(_, None) => {}
+                Hecho::Elegido(_, None) => self.preguntando = false,
                 Hecho::Elegido(Para::Carpeta, Some(p)) => {
                     self.abre_carpeta(&p);
                 }
@@ -627,13 +680,44 @@ impl App {
     }
     fn no_llega(&mut self, k: Clave, suya: bool, e: &str) {
         let n = self.ficha(&k.0).entero();
-        let junto = self.poniendo.as_ref().is_some_and(|p| p.junto);
-        self.avisa_con(format!("No se pudo abrir {n}: {}", e.trim_end_matches('.')), true, Some(("Reintentar", Accion::Reintentar(k.0.clone(), junto))));
+        let e = e.trim_end_matches('.');
         if suya {
-            self.poniendo = None;
-        } else if !self.h.descarta() {
-            // (una escena guardada que nombra algo que ya no está: se ve sin ello)
-            self.h.anota(|e| e.actores.retain(|a| a.fuente != k.0));
+            let junto = self.poniendo.take().is_some_and(|p| p.junto);
+            return self.avisa_con(format!("No se pudo abrir {n}: {e}"), true, Some(("Reintentar", Accion::Reintentar(k.0, junto))));
+        }
+        // (la escena no se toca: se pinta sin él, y si vuelve su carpeta, vuelve él)
+        self.avisa_con(format!("{n} no está ({e}). Sigue guardado en la escena: vuelve cuando vuelva su carpeta."), true, Some(("Buscar otra vez", Accion::Busca)));
+        self.ausentes.insert(k);
+        self.pintada = None;
+    }
+    fn busca_ausentes(&mut self) {
+        if !self.ausentes.is_empty() {
+            self.ausentes.clear();
+            self.pintada = None;
+        }
+    }
+    /// La escena como se puede pintar: si la imagen del fondo no está, con el que va a juego.
+    fn pintable(&self, mut e: Escena) -> Escena {
+        if e.fondo.imagen.is_some() && e.fondo.imagen == self.fondo_mal {
+            e.fondo = Default::default();
+        }
+        e
+    }
+    /// Lo que se mira al volver a la ventana: pueden haber cambiado cosas en las carpetas.
+    fn vuelve(&mut self, ctx: &egui::Context) {
+        let ya = ctx.input(|i| i.focused);
+        if ya && !self.delante {
+            self.mios = self.datos.fondos();
+            if self.fondo_mal.take().is_some() {
+                self.falta_pintar = true;
+            }
+        }
+        self.delante = ya;
+    }
+    /// Abre un cuadro de Windows, si no hay otro.
+    fn pregunta(&mut self, para: Para, f: impl FnOnce() -> Option<PathBuf> + Send + 'static) {
+        if !std::mem::replace(&mut self.preguntando, true) {
+            self.obrero.pregunta(para, f);
         }
     }
 
@@ -647,7 +731,7 @@ impl App {
         let mut faltan = false;
         for a in &e.actores {
             let k = self.clave(a);
-            if !self.skins.contains_key(&k) {
+            if !self.skins.contains_key(&k) && !self.ausentes.contains(&k) {
                 faltan = true;
                 self.trae(k);
             }
@@ -657,7 +741,7 @@ impl App {
         }
         let mut antes = std::mem::take(&mut self.figuras);
         for a in &e.actores {
-            let s = self.skins[&self.clave(a)].clone();
+            let Some(s) = self.skins.get(&self.clave(a)).cloned() else { continue };
             let ya = antes.iter().position(|f| f.actor.id == a.id && Arc::ptr_eq(&f.skin, &s)).map(|i| antes.remove(i));
             let f = match ya {
                 Some(f) if f.actor == *a => f,
@@ -712,7 +796,7 @@ impl App {
         let reposo = Duration::from_millis(140);
         // (quieto un momento, se va afinando hasta ser la foto)
         if cambia || self.cambio.elapsed() >= reposo {
-            let e = self.pintada.clone().unwrap_or_default();
+            let e = self.pintable(self.pintada.clone().unwrap_or_default());
             match self.motor.vista(&mut self.vivo, &e, &self.figuras, w, h, cambia) {
                 Ok(quedan) => {
                     self.falta_pintar = false;
@@ -721,10 +805,13 @@ impl App {
                     }
                 }
                 Err(x) => {
-                    self.falta_pintar = false;
-                    self.avisa(x, true);
-                    if e.fondo.imagen.is_some() && !self.h.descarta() {
-                        self.h.anota(|e| e.fondo = Default::default());
+                    self.falta_pintar = e.fondo.imagen.is_some();
+                    if self.falta_pintar {
+                        self.fondo_mal = e.fondo.imagen;
+                        self.avisa(format!("{}. Se ve con el que va a juego; la escena no cambia.", x.trim_end_matches('.')), true);
+                        ctx.request_repaint();
+                    } else {
+                        self.avisa(x, true);
                     }
                 }
             }
@@ -757,6 +844,17 @@ impl App {
     }
     pub fn vista(&self) -> Result<Imagen, String> {
         self.motor.baja_vista(&self.vivo)
+    }
+    /// Por dónde va cada uno, y llevarlos a otro instante. (Para las pruebas.)
+    pub fn instantes(&self) -> Vec<f64> {
+        self.figuras.iter().map(|f| f.t).collect()
+    }
+    pub fn lleva_a(&mut self, t: f64) {
+        self.figuras.iter_mut().for_each(|f| f.lleva(t, true));
+    }
+    /// Cuántos Pokémon se ven. (Para las pruebas.)
+    pub fn cuantos(&self) -> usize {
+        self.figuras.len()
     }
     /// ¿Están todas las miniaturas del apartado abierto? (Para las pruebas.)
     pub fn tira_lista(&self) -> bool {
@@ -805,7 +903,7 @@ impl App {
     /// Para o anima. Al parar, cada uno se queda en el instante en que se ve; al animar, sigue desde ahí.
     pub fn reproduce(&mut self) {
         let va = self.h.estado().actores.iter().any(|a| a.animado);
-        let ts: HashMap<u32, f64> = self.figuras.iter().map(|f| (f.actor.id, (f.t * 1000.0).round() / 1000.0)).collect();
+        let ts: HashMap<u32, f64> = self.figuras.iter().map(|f| (f.actor.id, (f.instante() * 1000.0).round() / 1000.0)).collect();
         self.h.cambia(if va { "parar" } else { "animar" }, None, |e| {
             for a in &mut e.actores {
                 if a.animado {
@@ -836,7 +934,7 @@ impl App {
             (e.camara, e.a_mano) = (None, false);
         });
     }
-    fn suma_fondo(&mut self, p: &Path) {
+    pub fn suma_fondo(&mut self, p: &Path) {
         match self.datos.suma_fondo(p) {
             Ok(p) => {
                 self.mios = self.datos.fondos();
@@ -914,7 +1012,7 @@ impl App {
     fn elige(&mut self, i: &Item) {
         if *i == Item::Nuevo {
             let pide = || rfd::FileDialog::new().add_filter("Imágenes", &["png", "jpg", "jpeg", "webp"]).pick_file();
-            return self.obrero.pregunta(Para::Fondo, pide);
+            return self.pregunta(Para::Fondo, pide);
         }
         let que = match i {
             Item::Pose(_) => "pose",
@@ -926,7 +1024,7 @@ impl App {
         self.h.cambia(&format!("{que}: {}", App::nombre_item(i)), None, |e| App::aplica(e, i));
     }
     fn reparto(&self, e: &Escena) -> Option<Reparto> {
-        e.actores.iter().map(|a| Some((a.clone(), self.skins.get(&self.clave(a))?.clone()))).collect()
+        e.actores.iter().filter(|a| !self.ausentes.contains(&self.clave(a))).map(|a| Some((a.clone(), self.skins.get(&self.clave(a))?.clone()))).collect()
     }
     /// Encarga las miniaturas del apartado abierto, si lo que enseñan ha cambiado.
     fn pide_tira(&mut self, ctx: &egui::Context) {
@@ -997,6 +1095,7 @@ impl App {
                 _ => {}
             }
             let Some(reparto) = self.reparto(&x) else { return };
+            let x = self.pintable(x);
             v.push(Mini { tanda, cual, escena: x, reparto, encuadre: Some(q), lado: 180 });
         }
         self.obrero.minis(v);
@@ -1022,14 +1121,14 @@ impl App {
             Que::Sesion => n,
         }
     }
-    fn pide_donde(&self) {
+    fn pide_donde(&mut self) {
         let n = self.nombre_archivo();
         if self.guardar.que == Que::Sesion {
-            return self.obrero.pregunta(Para::Guardar, || rfd::FileDialog::new().pick_folder());
+            return self.pregunta(Para::Guardar, || rfd::FileDialog::new().pick_folder());
         }
         let x = n.rsplit('.').next().unwrap_or("png").to_string();
         let tipo = if x == "mp4" { "Vídeo MP4".to_string() } else { format!("Imagen {}", x.to_uppercase()) };
-        self.obrero.pregunta(Para::Guardar, move || rfd::FileDialog::new().set_file_name(n).add_filter(tipo, &[x]).save_file());
+        self.pregunta(Para::Guardar, move || rfd::FileDialog::new().set_file_name(n).add_filter(tipo, &[x]).save_file());
     }
     /// El tamaño de lo que se mueve, con la forma de la foto y medidas pares (un vídeo no las admite de otra manera).
     fn medida_movil(&self, mayor: f64) -> (u32, u32) {
@@ -1079,7 +1178,7 @@ impl App {
         pon("Ataque", p("Ataque"), enc(-35.0, 2.0, 0.84), &|_| None);
         pon("De espaldas", pie.clone(), enc(150.0, 8.0, 0.84), &|_| None);
         pon("Cabeza", pie.clone().filter(|_| cabeza), cara(0.64), &|_| None);
-        pon("Shiny", pie.clone().filter(|_| f.skin.shiny.is_some()), normal, &|_| None);
+        pon("Shiny", pie.clone().filter(|_| f.skin.shiny.is_some() || f.skin.shiny_aparte), normal, &|_| None);
         pon("Vuelta", pie, normal, &|_| Some((Mov::Vuelta, 6.0)));
         pon("Combate en movimiento", p("Combate"), normal, &|_| Some((Mov::Mece, 4.0)));
         for n in ["Ataque", "Ataque especial", "Estado"] {
@@ -1093,7 +1192,7 @@ impl App {
         if self.guardar.va.is_some() || self.figuras.is_empty() {
             return;
         }
-        let mut e = self.h.estado().clone();
+        let mut e = self.pintable(self.h.estado().clone());
         for a in &mut e.actores {
             if let Some(f) = self.figuras.iter().find(|f| f.actor.id == a.id) {
                 a.t = f.t;
@@ -1112,7 +1211,12 @@ impl App {
                 if tomas.is_empty() {
                     return self.avisa("Elige al menos una toma.", false);
                 }
-                (Trabajo::Sesion { tomas, base: self.nombre_archivo(), limite }, (0, 0))
+                // (otra sesión en la misma carpeta no pisa la de antes)
+                let hay: Vec<String> = std::fs::read_dir(&archivo).into_iter().flatten().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+                let n = self.nombre_archivo();
+                let libre = |b: &String| !hay.iter().any(|h| h.strip_prefix(b.as_str()).is_some_and(|r| r.starts_with("_0") || r.starts_with("_1")));
+                let base = (1..).map(|i| if i == 1 { n.clone() } else { format!("{n}_sesion{i}") }).find(libre).unwrap();
+                (Trabajo::Sesion { tomas, base, limite }, (0, 0))
             }
         };
         // (ni un JPG ni un vídeo pueden ir sin fondo)
@@ -1126,14 +1230,16 @@ impl App {
 
     // ---------------------------------------------------------------- escenas
     /// Se guarda sola, un momento después del último cambio.
-    fn autoguarda(&mut self, ctx: &egui::Context, ya: bool) {
+    /// `false`: hay algo sin guardar.
+    fn autoguarda(&mut self, ctx: &egui::Context, ya: bool) -> bool {
         self.pide_foto_escena();
         if self.h.version == self.guardada {
-            return;
+            return true;
         }
         let cuando = *self.toca_guardar.get_or_insert_with(|| Instant::now() + Duration::from_millis(800));
         if !ya && let Some(falta) = cuando.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()) {
-            return ctx.request_repaint_after(falta);
+            ctx.request_repaint_after(falta);
+            return false;
         }
         self.toca_guardar = None;
         let id = self.id.get_or_insert_with(|| self.datos.id_nuevo()).clone();
@@ -1147,11 +1253,40 @@ impl App {
                     self.datos.guarda_preferencias(&self.prefs);
                 }
                 self.falta_foto = true;
-                self.lista = self.datos.escenas();
+                self.no_guarda = false;
+                self.lee_lista();
+                true
             }
             Err(e) => {
-                self.guardada = self.h.version; // (no se insiste en cada cuadro: se volverá a intentar con el próximo cambio)
-                self.avisa(format!("La escena no se ha podido guardar sola: {e}"), true);
+                // (se sigue intentando, y se dice una vez)
+                let luego = Duration::from_secs(15);
+                self.toca_guardar = Some(Instant::now() + luego);
+                ctx.request_repaint_after(luego);
+                if !std::mem::replace(&mut self.no_guarda, true) {
+                    self.avisa(format!("La escena no se ha podido guardar: {e}. Lo sigo intentando."), true);
+                }
+                false
+            }
+        }
+    }
+    fn lee_lista(&mut self) {
+        (self.lista, self.borradas, self.rotas) = (self.datos.escenas(), self.datos.borradas(), self.datos.rotas());
+    }
+    /// A otra escena (sin nombre, a una nueva), con la de ahora guardada antes.
+    fn cambia_escena(&mut self, ctx: &egui::Context, id: Option<String>, aunque: bool) {
+        if !self.autoguarda(ctx, true) && !aunque {
+            return self.avisa_con(
+                "Lo último que has hecho en esta escena no se ha podido guardar. Si cambias, se pierde.",
+                true,
+                Some(("Cambiar igualmente", Accion::Cambia(id))),
+            );
+        }
+        match id {
+            None => self.escena_nueva(),
+            Some(i) => {
+                if let Err(e) = self.abre_escena(&i) {
+                    self.avisa(format!("No se pudo abrir la escena: {e}"), true);
+                }
             }
         }
     }
@@ -1164,13 +1299,22 @@ impl App {
         self.falta_foto = false;
         self.fotos_hechas += 1;
         self.foto_de = Some((self.fotos_hechas, id));
-        self.obrero.mini_suelta(Mini { tanda: 0, cual: self.fotos_hechas, escena: self.h.estado().clone(), reparto, encuadre: Some(Encuadre::default()), lado: 160 });
+        self.obrero.mini_suelta(Mini {
+            tanda: 0,
+            cual: self.fotos_hechas,
+            escena: self.pintable(self.h.estado().clone()),
+            reparto,
+            encuadre: Some(Encuadre::default()),
+            lado: 160,
+        });
     }
     fn abre_escena(&mut self, id: &str) -> Result<(), String> {
         let g = self.datos.abre_escena(id)?;
         self.h.carga(g.estado);
         self.guardada = self.h.version;
         (self.id, self.nombre, self.poniendo, self.toca_guardar) = (Some(g.id), g.nombre, None, None);
+        (self.fondo_mal, self.no_guarda) = (None, false);
+        self.ausentes.clear();
         // (si se cerró la app sin darle tiempo a hacerla)
         self.falta_foto = !self.datos.foto_escena(id).exists();
         self.prefs.ultima = self.id.clone();
@@ -1180,14 +1324,14 @@ impl App {
     fn escena_nueva(&mut self) {
         self.h.carga(Escena::default());
         self.guardada = self.h.version;
-        (self.id, self.nombre, self.falta_foto) = (None, None, false);
+        (self.id, self.nombre, self.falta_foto, self.toca_guardar, self.no_guarda) = (None, None, false, None, false);
         self.primero();
     }
     fn borra_escena(&mut self, id: &str) {
         if let Err(e) = self.datos.borra_escena(id) {
             return self.avisa(format!("No se pudo borrar: {e}"), true);
         }
-        self.lista = self.datos.escenas();
+        self.lee_lista();
         if self.id.as_deref() == Some(id) {
             self.guardada = self.h.version;
             let otra = self.lista.first().map(|g| g.id.clone());
@@ -1212,7 +1356,7 @@ impl App {
         if let Err(e) = r {
             self.avisa(format!("No se pudo cambiar el nombre: {e}"), true);
         }
-        self.lista = self.datos.escenas();
+        self.lee_lista();
     }
     /// Lo último que hace la app al cerrarse.
     pub fn cierra(&mut self) {
@@ -1242,14 +1386,33 @@ impl App {
             Accion::AbreCarpeta(p) => {
                 let _ = std::process::Command::new("explorer").arg(p).spawn();
             }
+            Accion::Busca => self.busca_ausentes(),
+            Accion::Cambia(id) => self.cambia_escena(ctx, id, true),
+            Accion::CierraYa => self.obrero.cancela_foto(),
+            Accion::RecuperaFondo(de, a) => {
+                if let Err(e) = std::fs::rename(&de, &a) {
+                    self.avisa(format!("No se pudo recuperar: {e}"), true);
+                }
+                self.mios = self.datos.fondos();
+                (self.fondo_mal, self.falta_pintar) = (None, true);
+            }
             Accion::Recupera(id) => {
                 if let Err(e) = self.datos.recupera_escena(&id) {
                     self.avisa(format!("No se pudo recuperar: {e}"), true);
                 }
-                self.lista = self.datos.escenas();
+                self.lee_lista();
             }
         }
     }
+}
+
+/// El tamaño con que se abre, y si debe abrirse entera: en un portátil con la pantalla ampliada no caben 900 puntos de alto.
+pub fn tamano_inicial((w, h): (f32, f32)) -> (f32, f32, bool) {
+    const BARRA: f32 = 34.0; // (la del título)
+    if w < 700.0 || h < 400.0 {
+        return (1440.0, 900.0, false); // (no se sabe)
+    }
+    (1440.0f32.min(w - 16.0), 900.0f32.min(h - BARRA - 8.0), w < 1300.0 || h < 760.0)
 }
 
 /// «pack» no dice nada: mejor la carpeta de la skin.
@@ -1264,6 +1427,12 @@ pub struct Ventana(pub App);
 impl eframe::App for Ventana {
     fn ui(&mut self, ui: &mut egui::Ui, _: &mut eframe::Frame) {
         self.0.pulso.pasadas.fetch_add(1, Relaxed);
+        // (cerrar mientras se guarda tiraría la foto o el vídeo a medias)
+        if ui.input(|i| i.viewport().close_requested()) && self.0.guardar.va.is_some() {
+            ui.ctx().send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.0.cerrando = true;
+            self.0.avisa_con("Se está guardando: me cierro en cuanto acabe.", false, Some(("Dejarlo y cerrar", Accion::CierraYa)));
+        }
         self.0.ui(ui);
     }
     /// Aunque Windows no deje dibujar (tapada, minimizada), lo que llega de los otros hilos se atiende.

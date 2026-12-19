@@ -37,6 +37,8 @@ impl App {
     pub fn ui(&mut self, ui: &mut Ui) {
         let ctx = ui.ctx().clone();
         self.recibe(&ctx);
+        self.h.cogido = ctx.input(|i| i.pointer.any_down());
+        self.vuelve(&ctx);
         viste(&ctx, self.tema);
         self.teclado(&ctx);
         self.sueltan(&ctx);
@@ -113,7 +115,8 @@ impl App {
         if escribe {
             return;
         }
-        if k(Key::Escape) {
+        // (con un desplegable abierto, Escape lo cierra a él)
+        if k(Key::Escape) && !egui::Popup::is_any_open(ctx) {
             if self.lado.is_some() { self.lado = None } else { self.abierto = None }
         }
         if k(Key::Delete)
@@ -153,8 +156,9 @@ impl App {
             if self.abre_carpeta(p) {
                 self.abierto = Some(Apartado::Pokemon);
             }
-        } else if let Some(p) = v.iter().find(|p| [".png", ".jpg", ".jpeg", ".webp"].iter().any(|x| es(p, x))) {
-            self.suma_fondo(p);
+        } else if v.iter().any(|p| [".png", ".jpg", ".jpeg", ".webp"].iter().any(|x| es(p, x))) {
+            // (todas van a «Mis fondos»; se ve la última)
+            v.iter().filter(|p| [".png", ".jpg", ".jpeg", ".webp"].iter().any(|x| es(p, x))).for_each(|p| self.suma_fondo(p));
             self.abierto = Some(Apartado::Fondo);
         } else {
             self.avisa("Eso no se puede poner en escena: vale un modelo (.geo.json), una carpeta de skins o una imagen para el fondo.", true);
@@ -493,10 +497,10 @@ impl App {
                     }
                 }
                 if fila(ui, "mas", "Abrir una carpeta o pack", None, false).0 {
-                    self.obrero.pregunta(Para::Carpeta, || rfd::FileDialog::new().pick_folder());
+                    self.pregunta(Para::Carpeta, || rfd::FileDialog::new().pick_folder());
                 }
                 if fila(ui, "archivo", "Abrir un modelo", None, false).0 {
-                    self.obrero.pregunta(Para::Modelo, || rfd::FileDialog::new().add_filter("Modelo de Cobblemon (.geo.json)", &["json"]).pick_file());
+                    self.pregunta(Para::Modelo, || rfd::FileDialog::new().add_filter("Modelo de Cobblemon (.geo.json)", &["json"]).pick_file());
                 }
             });
         });
@@ -585,6 +589,7 @@ impl App {
                 for a in &es.actores {
                     let (q, _) = ui.allocate_exact_size(vec2(ui.available_width(), 52.0), Sense::hover());
                     let f = self.ficha(&a.fuente);
+                    let falta = self.ausentes.contains(&self.clave(a));
                     let (n, on) = (f.entero(), self.elegido().map(|x| x.id) == Some(a.id));
                     if on {
                         ui.painter().rect_filled(q, CornerRadius::same(R), HUECO2);
@@ -597,7 +602,10 @@ impl App {
                     }
                     let s = zona(ui, dentro(q, 4.0, 4.0, q.width() - 92.0, 44.0), ("quien", a.id), &format!("Elegir a {n}"), true, Some(on));
                     let t = dentro(q, 57.0, 0.0, q.width() - 145.0, 52.0);
-                    if f.forma.is_empty() {
+                    if falta {
+                        escribe(ui.painter(), dentro(t, 0.0, 8.0, t.width(), 18.0), Align2::LEFT_CENTER, &f.nombre, rotulo(13.5), TENUE);
+                        escribe(ui.painter(), dentro(t, 0.0, 26.0, t.width(), 16.0), Align2::LEFT_CENTER, "no está", texto(12.0), MAL);
+                    } else if f.forma.is_empty() {
                         escribe(ui.painter(), t, Align2::LEFT_CENTER, &f.nombre, rotulo(13.5), PAPEL);
                     } else {
                         escribe(ui.painter(), dentro(t, 0.0, 8.0, t.width(), 18.0), Align2::LEFT_CENTER, &f.nombre, rotulo(13.5), PAPEL);
@@ -794,7 +802,7 @@ impl App {
     }
     fn ajusta_pose(&mut self, ui: &mut Ui) {
         let Some(a) = self.elegido().cloned() else { return nota(ui, "Pon un Pokémon en escena.") };
-        let Some((skin, t)) = self.figura().map(|f| (f.skin.clone(), f.t)) else { return };
+        let Some((skin, t, parado)) = self.figura().map(|f| (f.skin.clone(), f.t, f.instante())) else { return };
         let nombre = |n: &str| legible(&n.split('.').skip(1).collect::<Vec<_>>().join(" "));
         let con = |primero: &str| -> Vec<(String, String)> {
             std::iter::once((String::new(), primero.to_string())).chain(skin.clips.iter().map(|c| (c.nombre.clone(), nombre(&c.nombre)))).collect()
@@ -812,7 +820,7 @@ impl App {
         if marca(ui, "En movimiento", &mut va).changed() {
             self.con_elegido("movimiento", None, |a| {
                 if !va {
-                    a.t = (t * 1000.0).round() / 1000.0;
+                    a.t = (parado * 1000.0).round() / 1000.0;
                 }
                 a.animado = va;
             });
@@ -972,6 +980,18 @@ impl App {
             let _ = std::fs::create_dir_all(&p);
             self.hace(&ui.ctx().clone(), crate::Accion::AbreCarpeta(p));
         }
+        if let Some(p) = f.imagen.filter(|p| self.mios.contains(p))
+            && self.llano(ui, "Quitar esta de «Mis fondos»", true)
+        {
+            match self.datos.quita_fondo(&p) {
+                Ok(a) => {
+                    self.h.cambia("fondo a juego", None, |e| e.fondo = Default::default());
+                    self.mios = self.datos.fondos();
+                    self.avisa_con("Quitada de «Mis fondos».", false, Some(("Recuperarla", crate::Accion::RecuperaFondo(a, p))));
+                }
+                Err(e) => self.avisa(format!("No se pudo quitar: {e}"), true),
+            }
+        }
     }
     fn ajusta_camara(&mut self, ui: &mut Ui) {
         let Some(c) = self.h.estado().camara else { return };
@@ -1029,7 +1049,8 @@ impl App {
     }
     fn guardar(&mut self, ui: &mut Ui) {
         ui.label(egui::RichText::new("Guardar").font(rotulo(19.0)));
-        let libre = self.guardar.va.is_none();
+        // (con el cuadro de Windows abierto tampoco: lo que se guarda es lo que había al abrirlo)
+        let libre = self.guardar.va.is_none() && !self.preguntando;
         // (si la forma de la foto ya no es la del tamaño elegido, manda lo que se ve)
         if let Some((w, h)) = TAMANOS[self.guardar.tam].1
             && self.h.estado().forma.is_none_or(|f| (f - w as f64 / h as f64).abs() > 0.005)
@@ -1107,7 +1128,7 @@ impl App {
             }
             None => {
                 let n = QUE.iter().find(|q| q.0 == que).map_or("Guardar", |q| q.2);
-                if boton(ui, r, n, !self.figuras.is_empty(), true).clicked() {
+                if boton(ui, r, n, libre && !self.figuras.is_empty(), true).clicked() {
                     self.pide_donde();
                 }
             }
@@ -1159,8 +1180,7 @@ impl App {
         ui.label(egui::RichText::new("Mis escenas").font(rotulo(19.0)));
         nota(ui, "Se guardan solas mientras trabajas.");
         if self.llano(ui, "Escena nueva", self.guardar.va.is_none()) {
-            self.autoguarda(&ui.ctx().clone(), true);
-            self.escena_nueva();
+            self.cambia_escena(&ui.ctx().clone(), None, false);
         }
         for g in self.lista.clone() {
             let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 86.0), Sense::hover());
@@ -1199,21 +1219,39 @@ impl App {
                     escribe(ui.painter(), dentro(r, 91.0, 12.0, r.width() - 100.0, 22.0), Align2::LEFT_CENTER, g.titulo(), rotulo(14.0), PAPEL);
                 }
                 escribe(ui.painter(), dentro(r, 91.0, 33.0, r.width() - 100.0, 18.0), Align2::LEFT_CENTER, &cuando(g.fecha), texto(12.0), TENUE);
-                let b = |k: f32| dentro(r, r.width() - 62.0 + k * 28.0, 54.0, 27.0, 27.0);
+                let b = |k: f32| dentro(r, r.width() - 90.0 + k * 28.0, 54.0, 27.0, 27.0);
                 if boton_icono(ui, b(0.0), "texto", "Cambiar el nombre", true, None).clicked() {
                     self.renombra = Some((g.id.clone(), g.titulo().into()));
-                } else if boton_icono(ui, b(1.0), "quita", "Borrar", true, None).clicked() {
+                } else if boton_icono(ui, b(1.0), "duplica", "Duplicar la escena", true, None).clicked() {
+                    if on {
+                        self.autoguarda(&ui.ctx().clone(), true);
+                    }
+                    if let Err(e) = self.datos.duplica_escena(&g.id) {
+                        self.avisa(format!("No se pudo duplicar: {e}"), true);
+                    }
+                    self.lee_lista();
+                } else if boton_icono(ui, b(2.0), "quita", "Borrar", true, None).clicked() {
                     self.borra_escena(&g.id);
                 } else if s.clicked() && !on {
-                    self.autoguarda(&ui.ctx().clone(), true);
-                    if let Err(e) = self.abre_escena(&g.id) {
-                        self.avisa(format!("No se pudo abrir la escena: {e}"), true);
-                    }
+                    self.cambia_escena(&ui.ctx().clone(), Some(g.id.clone()), false);
                 }
             });
         }
         if self.lista.is_empty() {
             nota(ui, "Aún no hay ninguna: aparecerá aquí en cuanto cambies algo.");
+        }
+        if self.rotas > 0 {
+            nota(ui, &format!("Hay {} que no se pueden leer: su archivo está dañado. Siguen en la carpeta «escenas».", self.rotas));
+        }
+        if !self.borradas.is_empty() {
+            titulo(ui, "Borradas");
+            for g in self.borradas.iter().take(5).cloned().collect::<Vec<_>>() {
+                ui.push_id(&g.id, |ui| {
+                    if self.llano(ui, &format!("Recuperar {}, {}", g.titulo(), cuando(g.fecha).to_lowercase()), true) {
+                        self.hace(&ui.ctx().clone(), crate::Accion::Recupera(g.id.clone()));
+                    }
+                });
+            }
         }
         titulo(ui, &format!("Cobblemon Studio {}", crate::al_dia::VERSION));
         if let Some(v) = self.nueva.as_ref().map(|n| n.version.clone())
@@ -1242,6 +1280,8 @@ impl App {
                 p.rect_stroke(q, CornerRadius::same(11), Stroke::new(1.0, MAL.gamma_multiply(0.6)), StrokeKind::Inside);
             }
             p.galley(pos2(q.left() + 16.0, q.center().y - g.size().y / 2.0), g, PAPEL);
+            // (para los lectores de pantalla)
+            ui.interact(q, ui.scope_id().with(("dice", i)), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, &a.texto));
             if let Some((n, x)) = &a.accion {
                 let b = Rect::from_min_size(pos2(q.right() - wb + 4.0, q.center().y - 16.0), vec2(wb - 14.0, 32.0));
                 egui::Area::new(ui.scope_id().with(("aviso", i))).order(egui::Order::Foreground).fixed_pos(b.min).show(ui.ctx(), |ui| {

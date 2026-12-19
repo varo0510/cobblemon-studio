@@ -227,16 +227,22 @@ pub fn desliza(ui: &mut Ui, nombre: &str, v: &mut f64, (min, max): (f64, f64), p
     let mut s = ui.interact(pista, ui.scope_id().with(("desliza", nombre)), Sense::click_and_drag());
     let x0 = *v;
     let util = pista.shrink2(vec2(8.0, 0.0));
+    let mut tocado = false;
     if let Some(p) = s.interact_pointer_pos().filter(|_| s.dragged() || s.clicked()) {
+        tocado = true;
         *v = min + (max - min) * ((p.x - util.left()) / util.width()).clamp(0.0, 1.0) as f64;
         *v = (*v / paso).round() * paso;
     }
     if s.has_focus() {
         ui.memory_mut(|m| m.set_focus_lock_filter(s.id, egui::EventFilter { horizontal_arrows: true, ..Default::default() }));
         let d = ui.input(|i| i.num_presses(egui::Key::ArrowRight) as f64 - i.num_presses(egui::Key::ArrowLeft) as f64);
+        tocado |= d != 0.0;
         *v += d * paso.max((max - min) / 100.0);
     }
-    *v = v.clamp(min, max);
+    // (solo si se toca: con el ratón sobre la foto se puede ir más allá, y enseñarlo no debe cambiarlo)
+    if tocado {
+        *v = v.clamp(min, max);
+    }
     if *v != x0 {
         s.mark_changed();
     }
@@ -247,7 +253,7 @@ pub fn desliza(ui: &mut Ui, nombre: &str, v: &mut f64, (min, max): (f64, f64), p
     let (p, acento) = (ui.painter(), ui.visuals().selection.stroke.color);
     escribe(p, dentro(r, 0.0, 0.0, r.width() - w - 8.0, 18.0), Align2::LEFT_CENTER, nombre, texto(13.0), TENUE);
     escribe(p, dentro(r, r.width() - w - 1.0, 0.0, w + 1.0, 18.0), Align2::RIGHT_CENTER, &t, texto(13.0), PAPEL);
-    let x = util.left() + util.width() * ((valor - min) / (max - min)) as f32;
+    let x = util.left() + util.width() * ((valor - min) / (max - min)).clamp(0.0, 1.0) as f32;
     let y = pista.center().y;
     p.line_segment([pos2(util.left(), y), pos2(util.right(), y)], Stroke::new(4.0, Color32::from_white_alpha(45)));
     p.line_segment([pos2(util.left(), y), pos2(x, y)], Stroke::new(4.0, acento.gamma_multiply(0.6)));

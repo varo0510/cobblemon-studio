@@ -52,6 +52,15 @@ pub enum Fun {
     Primero,
     Cero,
     Azar,
+    Asen,
+    Acos,
+    Atan,
+    Signo,
+    ConSigno,
+    Hermite,
+    GiraHacia,
+    AGrados,
+    ARadianes,
 }
 
 /// Las animaciones y las partículas no conocen las mismas funciones; `random` en una animación no es azar (parpadearía).
@@ -134,6 +143,12 @@ fn fichas(s: &str) -> Option<Vec<Ficha>> {
                 }
             }
             out.push(Ficha::Id(s[a..i].to_string()));
+        } else if b[i] == b'\'' {
+            // (un texto solo sirve para compararlo con otro: un número que sale de él)
+            let fin = i + 1 + s[i + 1..].find('\'')?;
+            let n = s[i + 1..fin].bytes().fold(7u32, |h, c| h.wrapping_mul(31).wrapping_add(c as u32));
+            out.push(Ficha::Num(1e6 + n as f64));
+            i = fin + 1;
         } else {
             let op = OPS.iter().find(|o| s.as_bytes()[i..].starts_with(o.as_bytes()))?;
             i += op.len();
@@ -210,7 +225,8 @@ impl Lector<'_> {
             }
             Ficha::Op(_) => None,
             Ficha::Id(id) => {
-                let (pre, nom) = id.split_once('.')?;
+                // (como en el juego, un nombre suelto o desconocido vale 0 él solo, no la fórmula entera)
+                let (pre, nom) = id.split_once('.').unwrap_or(("", &id));
                 let mut args = None;
                 if self.come("(") {
                     let mut v = Vec::new();
@@ -227,16 +243,16 @@ impl Lector<'_> {
                 }
                 if pre == "math" {
                     if nom == "pi" {
-                        return args.is_none().then_some(Expr::Num(std::f64::consts::PI));
+                        return Some(Expr::Num(std::f64::consts::PI));
                     }
-                    return Some(Expr::Fun(funcion(nom, self.tabla)?, args?));
+                    return Some(funcion(nom, self.tabla).zip(args).map_or(Expr::Num(0.0), |(f, a)| Expr::Fun(f, a)));
                 }
                 let pre = match pre {
                     "query" | "q" => "query",
                     "variable" | "v" => "variable",
                     "temp" | "t" => "temp",
                     "context" | "c" => "context",
-                    _ => return None,
+                    _ => return Some(Expr::Num(0.0)),
                 };
                 Some(if args.is_none() { (self.vars)(pre, nom).map_or(Expr::Num(0.0), Expr::Var) } else { Expr::Num(0.0) })
             }
@@ -261,11 +277,20 @@ fn funcion(nom: &str, t: Tabla) -> Option<Fun> {
         "lerp" => Fun::Lerp,
         "min" => Fun::Min,
         "max" => Fun::Max,
-        "ln" if solo_anim => Fun::Ln,
-        "trunc" if solo_anim => Fun::Trunc,
-        "atan2" if solo_anim => Fun::Atan2,
-        "die_roll" if solo_anim => Fun::Cero,
-        "random" => {
+        "ln" => Fun::Ln,
+        "trunc" => Fun::Trunc,
+        "atan2" => Fun::Atan2,
+        "asin" => Fun::Asen,
+        "acos" => Fun::Acos,
+        "atan" => Fun::Atan,
+        "sign" => Fun::Signo,
+        "copy_sign" => Fun::ConSigno,
+        "hermite_blend" => Fun::Hermite,
+        "lerp_rotate" | "lerprotate" => Fun::GiraHacia,
+        "r2d" => Fun::AGrados,
+        "d2r" => Fun::ARadianes,
+        "die_roll" | "die_roll_integer" => Fun::Cero,
+        "random" | "random_integer" => {
             if solo_anim {
                 Fun::Primero
             } else {
@@ -281,8 +306,8 @@ pub fn compila(texto: &str, tabla: Tabla, vars: &dyn Fn(&str, &str) -> Option<u1
     let s = texto.to_lowercase();
     let mut l = Lector { f: fichas(&s)?, i: 0, hondo: 0, tabla, vars };
     let e = l.ternario()?;
-    l.come(";");
-    (l.i == l.f.len()).then_some(e)
+    // (lo que sobre detrás no cuenta: `…*4,46` es `…*4`)
+    Some(e)
 }
 
 fn verdad(x: f64) -> bool {
@@ -350,7 +375,22 @@ impl Expr {
                     Fun::Ceil => a(0).ceil(),
                     Fun::Trunc => a(0).trunc(),
                     Fun::Round => (a(0) + 0.5).floor(),
-                    Fun::Mod => a(0) - a(1) * (a(0) / a(1)).floor(),
+                    Fun::Mod => a(0) % a(1),
+                    Fun::Asen => a(0).asin().to_degrees(),
+                    Fun::Acos => a(0).acos().to_degrees(),
+                    Fun::Atan => a(0).atan().to_degrees(),
+                    Fun::Signo => {
+                        if a(0) == 0.0 {
+                            0.0
+                        } else {
+                            a(0).signum()
+                        }
+                    }
+                    Fun::ConSigno => a(0).copysign(a(1)),
+                    Fun::Hermite => a(0) * a(0) * (3.0 - 2.0 * a(0)),
+                    Fun::GiraHacia => a(0) + ((a(1) - a(0) + 540.0).rem_euclid(360.0) - 180.0) * a(2),
+                    Fun::AGrados => a(0).to_degrees(),
+                    Fun::ARadianes => a(0).to_radians(),
                     Fun::Clamp => menor(a(2), mayor(a(1), a(0))),
                     Fun::Lerp => a(0) + (a(1) - a(0)) * a(2),
                     Fun::Min => v.iter().copied().fold(f64::INFINITY, menor),
@@ -397,7 +437,16 @@ mod pruebas {
             ("0 ? 2", 0.0),
             ("2>1&&!0", 1.0),
             ("7%4", 3.0),
-            ("math.mod(-1,4)", 3.0),
+            ("math.mod(-1,4)", -1.0),
+            ("math.atan(1)", 45.0),
+            ("math.copy_sign(3,-1)", -3.0),
+            ("math.lerp_rotate(350,10,0.5)", 360.0),
+            ("2+math.nada(1)", 2.0),
+            ("-12.5+math.sin(90*sf-90)*10", -22.5),
+            ("2*4,46", 8.0),
+            ("hola", 0.0),
+            ("'aire'=='AIRE'", 1.0),
+            ("q.estilo=='aire' ? 1 : 2", 2.0),
             ("math.clamp(9,0,5)", 5.0),
             ("math.min(3,1,2)", 1.0),
             ("1/0", 0.0),
@@ -413,7 +462,7 @@ mod pruebas {
     }
     #[test]
     fn lo_que_no_se_entiende() {
-        for s in ["", "1+", "math.nada(1)", "hola", "alert(1)", "1 2", "(1", "math.sin", "a.b.c", "fetch.x()", "1;2", "ñ"] {
+        for s in ["", "1+", "(1", "ñ"] {
             assert_eq!(v(s), None, "{s}");
         }
         assert_eq!(v(&"(".repeat(5000)), None);
