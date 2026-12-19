@@ -105,9 +105,14 @@ fn gif(m: &mut Motor, es: &Escena, r: &Reparto, mov: Mov, (w, h): (u32, u32), se
     g.saca(limite, &|x| sigue(0.6 + x * 0.4))
 }
 
+/// Las pasadas de cada cuadro. Con pocas, la sombra y los bordes van a escalones que bailan al moverse.
+const PASADAS: u32 = 12;
+/// Lo que tarda el final en fundirse con el principio.
+const FUNDE: f64 = 0.32;
+
 /// Cuadro a cuadro, a su ritmo exacto, no al de la pantalla. La vuelta gira la cámara con sus luces: es como girar al Pokémon.
 #[allow(clippy::too_many_arguments)]
-fn graba(
+pub fn graba(
     m: &mut Motor,
     es: &Escena,
     r: &Reparto,
@@ -125,6 +130,7 @@ fn graba(
     if mov == Mov::Vuelta && !es.a_mano {
         cam = encuadra_vuelta(&fs, &Encuadre { giro: cam.giro, elev: cam.elev, fov: cam.fov, frac: 0.84, forma, ..Default::default() }); // (que quepa en toda la vuelta)
     }
+    let segundos = motor::posa::bucle(&fs, segundos, fps as f64);
     let n = (segundos * fps as f64).round().max(1.0) as u32;
     let ps = parches(w, h, es);
     let hueco = es.fondo.tipo == motor::escena::TipoFondo::Transparente;
@@ -137,7 +143,15 @@ fn graba(
                 continue;
             }
             let t = if quieto && f.actor.anim.is_some() { va } else { f.actor.t + va };
-            if i == 0 { f.lleva(t, true) } else { f.avanza(t) }
+            if i == 0 {
+                f.lleva(t, true)
+            } else {
+                f.avanza(t)
+            }
+            let k = 1.0 - (segundos - va) / FUNDE;
+            if k > 0.0 && f.actor.animado && f.actor.anim.is_none() {
+                f.funde(segundos, k * k * (3.0 - 2.0 * k));
+            }
         }
         let parte = i as f64 / n as f64;
         let giro = match mov {
@@ -146,7 +160,7 @@ fn graba(
             Mov::Nada => 0.0,
         };
         let e = Escena { camara: Some(motor::escena::Camara { giro: cam.giro + giro, ..cam }), ..es.clone() };
-        let mut im = m.foto(&e, &fs, &Pedido { pasadas: 6, marca: marca && !hueco, ..Pedido::nuevo(w, h) })?;
+        let mut im = m.foto(&e, &fs, &Pedido { pasadas: PASADAS, marca: marca && !hueco, ..Pedido::nuevo(w, h) })?;
         encima(&mut im, &ps, marca && !hueco);
         cada(im)?;
         if !sigue((i + 1) as f32 / n as f32) {

@@ -4,8 +4,22 @@ use lector::fuente::Imagen;
 use std::collections::HashMap;
 
 /// Tamaño, colores y tolerancia de cada intento: si pasa del límite, el siguiente.
-const INTENTOS: [(f64, usize, i32); 10] =
-    [(1.0, 255, 7), (1.0, 255, 10), (1.0, 200, 13), (0.92, 200, 12), (0.84, 160, 12), (0.76, 128, 14), (0.62, 96, 16), (0.48, 64, 18), (0.38, 48, 20), (0.3, 32, 24)];
+const INTENTOS: [(f64, usize, i32); 12] = [
+    (1.0, 255, 3),
+    (1.0, 255, 5),
+    (1.0, 255, 7),
+    (1.0, 255, 10),
+    (1.0, 200, 13),
+    (0.92, 200, 12),
+    (0.84, 160, 12),
+    (0.76, 128, 14),
+    (0.62, 96, 16),
+    (0.48, 64, 18),
+    (0.38, 48, 20),
+    (0.3, 32, 24),
+];
+/// Cuánto tiene que mejorar un color nuevo (en distancia al cuadrado) para cambiar el que se ve.
+const MEJORA: i32 = 2;
 /// El índice de «aquí no cambia nada».
 const NADA: u8 = 255;
 
@@ -43,7 +57,11 @@ impl Gif {
             }
         }
         // (ni el más pequeño cabe: se da igualmente, y quien lo pide decide)
-        if mejor.is_empty() { self.codifica(INTENTOS[9].0, INTENTOS[9].1, INTENTOS[9].2, 0, &|_| sigue(0.99)).map(Option::unwrap_or_default) } else { Ok(mejor) }
+        if mejor.is_empty() {
+            self.codifica(INTENTOS[INTENTOS.len() - 1].0, INTENTOS[INTENTOS.len() - 1].1, INTENTOS[INTENTOS.len() - 1].2, 0, &|_| sigue(0.99)).map(Option::unwrap_or_default)
+        } else {
+            Ok(mejor)
+        }
     }
 
     /// `None`: se ha pasado del límite (se deja en cuanto pasa).
@@ -73,10 +91,6 @@ impl Gif {
             let i = image::load_from_memory(c).map_err(|e| e.to_string())?.into_rgba8();
             // (lo marcado como fondo se queda marcado: al encoger, el que manda es el píxel del centro)
             let d = if (w, h) == (self.ancho as usize, self.alto as usize) { i } else { encoge(&i, w as u32, h as u32) };
-            if self.hueco {
-                visto.fill([-1000; 3]);
-                pedido.fill([-1000; 3]);
-            }
             let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
             let (mut hist, mut fondos): (HashMap<u32, f32>, HashMap<[i32; 3], u32>) = Default::default();
             for (q, p) in d.as_raw().chunks_exact(4).enumerate() {
@@ -93,11 +107,17 @@ impl Gif {
                     c = c.map(|v| (v as f32 + t).clamp(0.0, 255.0) as i32);
                 }
                 obj[q] = c;
+                let clave = ((c[0] as u32 >> 1) << 14) | ((c[1] as u32 >> 1) << 7) | (c[2] as u32 >> 1);
+                if self.hueco {
+                    // (entero y con paleta nueva: arrastrar los tonos de antes, o una paleta común, va más a tirones)
+                    cambia[q] = true;
+                    *hist.entry(clave).or_default() += 1.0;
+                    continue;
+                }
                 // (el fondo, casi sin tolerancia: con ella quedaban fantasmas donde había estado el Pokémon)
                 if c != pedido[q] && if fondo { dist(c, pedido[q]) > 9 } else { dist(c, visto[q]) > 9 * tol * tol } {
                     cambia[q] = true;
                     (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
-                    let clave = ((c[0] as u32 >> 1) << 14) | ((c[1] as u32 >> 1) << 7) | (c[2] as u32 >> 1);
                     if fondo {
                         *fondos.entry(c).or_default() += 1; // (el liso va reservado aparte)
                         *hist.entry(clave).or_default() += if p[3] == 253 { 0.0 } else { 0.3 };
@@ -129,6 +149,10 @@ impl Gif {
                     let q = (y + y0) * w + x + x0;
                     if cambia[q] {
                         let c = *ya.entry(obj[q]).or_insert_with(|| (0..pal.len()).min_by_key(|j| dist(pal[*j], obj[q])).unwrap_or(0) as u8);
+                        // (si el que hay ya se parece más que el mejor de esta paleta, se queda: cambiarlo a peor es lo que parpadea)
+                        if !self.hueco && dist(visto[q], obj[q]) <= MEJORA * dist(pal[c as usize], obj[q]) {
+                            continue;
+                        }
                         idx[y * aw + x] = c;
                         (visto[q], pedido[q]) = (pal[c as usize], obj[q]);
                     }
@@ -334,6 +358,28 @@ mod pruebas {
         let menos = g.saca(entero * 2 / 3, &|_| true).unwrap();
         assert!(menos.len() < entero * 2 / 3 && lee(&menos).len() == 20, "{} de {entero}", menos.len());
         assert_eq!(g.saca(0, &|_| false).unwrap_err(), "cancelado");
+    }
+    /// Lo que se aclara poco a poco no puede ir a tirones, ni con algo al lado que cambie la paleta en cada cuadro.
+    #[test]
+    fn lo_suave_no_va_a_tirones() {
+        let mut g = Gif::nuevo(120, 80, 25, false);
+        for n in 0..24u32 {
+            let i = image::RgbaImage::from_fn(120, 80, |x, y| {
+                if x < 60 {
+                    let (a, b) = ((x / 6 * 12 + n) as u8, (y / 8 * 10 + n) as u8);
+                    image::Rgba([60 + a, 50 + b, 90 + a / 3 + b / 3, 255])
+                } else {
+                    image::Rgba([(x * 4 + n * 31) as u8, (y * 3 + n * 47) as u8, (x * y / 8 + n * 19) as u8, 255])
+                }
+            });
+            g.suma(&Imagen { w: 120, h: 80, rgba: i.into_raw() }).unwrap();
+        }
+        let fs = lee(&g.saca(0, &|_| true).unwrap());
+        let salto = |n: usize, x, y| (0..2).map(|k| fs[n - 1].buffer().get_pixel(x, y)[k].abs_diff(fs[n].buffer().get_pixel(x, y)[k])).max().unwrap();
+        let malos = (1..fs.len()).map(|n| (0..80).flat_map(|y| (0..60).map(move |x| (x, y))).filter(|(x, y)| salto(n, *x, *y) > 7).count()).sum::<usize>();
+        // (con la tolerancia de antes, un 9 %)
+        let parte = 100.0 * malos as f64 / (23.0 * 4800.0);
+        assert!(parte < 6.0, "da tirones el {parte:.3} %");
     }
     #[test]
     fn muchos_colores_al_azar() {

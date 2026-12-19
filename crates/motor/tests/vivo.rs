@@ -9,9 +9,11 @@ use motor::{Motor, PASADAS, Pedido, Vivo};
 use std::sync::Arc;
 
 fn inventado() -> (Escena, Figura) {
-    let d = std::env::temp_dir().join(format!("motor_vivo_{}", std::process::id()));
+    con_anim(r#"{"animations":{"animation.x.ground_idle":{"loop":true,"animation_length":1,"bones":{"head":{"rotation":{"0":[0,0,0],"0.5":[0,60,0],"1":[0,0,0]}}}}}}"#)
+}
+fn con_anim(anim: &str) -> (Escena, Figura) {
+    let d = std::env::temp_dir().join(format!("motor_vivo_{}_{}", std::process::id(), anim.len()));
     let geo = r#"{"minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"body","cubes":[{"origin":[-5,0,-6],"size":[10,16,12],"uv":[0,0]}]},{"name":"head","parent":"body","pivot":[0,16,0],"cubes":[{"origin":[-3,16,-6],"size":[6,6,6],"uv":[0,0]}]}]}]}"#;
-    let anim = r#"{"animations":{"animation.x.ground_idle":{"loop":true,"animation_length":1,"bones":{"head":{"rotation":{"0":[0,0,0],"0.5":[0,60,0],"1":[0,0,0]}}}}}}"#;
     let mut png = Vec::new();
     // un PNG de 1×1 naranja
     png.extend(include_bytes!("naranja.png"));
@@ -113,4 +115,27 @@ fn girar_una_pieza_aplastada() {
         assert!(g.iter().all(|x| x.is_finite()), "{g:?}");
         f.lleva(f.t, false);
     }
+}
+
+/// Lo que respira con una fórmula no dice cuánto dura: hay que encontrarle la vuelta, y acabar donde empezó.
+#[test]
+fn el_bucle_enlaza() {
+    // (una vuelta cada 2,4 segundos)
+    let (_, mut f) = con_anim(r#"{"animations":{"animation.x.ground_idle":{"loop":true,"bones":{"head":{"rotation":[0,"math.sin(query.anim_time*150)*30",0]}}}}}"#);
+    f.actor.animado = true;
+    let l = motor::posa::bucle(std::slice::from_ref(&f), 2.0, 25.0);
+    assert!((l - 2.4).abs() < 0.021, "{l}");
+    // quieto, lo que se pida
+    f.actor.animado = false;
+    assert_eq!(motor::posa::bucle(std::slice::from_ref(&f), 2.0, 25.0), 2.0);
+    // y con una duración que no cuadra, el fundido lo deja igual que al empezar
+    f.actor.animado = true;
+    let t0 = f.actor.t;
+    f.lleva(t0, true);
+    let antes = f.en.huesos.clone();
+    f.avanza(t0 + 1.0);
+    let lejos = |f: &Figura| f.en.huesos.iter().zip(&antes).map(|(a, b)| (a.x_axis - b.x_axis).length()).fold(0.0, f64::max);
+    assert!(lejos(&f) > 0.1);
+    f.funde(1.0, 1.0);
+    assert!(lejos(&f) < 1e-6);
 }
