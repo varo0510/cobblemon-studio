@@ -2,6 +2,7 @@
 use crate::camara::{Encuadre, Medida, Puesta, Trozo, ejes, encuadra};
 use crate::escena::{Camara, Escena, TipoFondo};
 use crate::luz::{LADO_SOMBRA, Puestas, color, color_a_juego, halton};
+use crate::particulas::Cuadro;
 use crate::posa::Figura;
 use glam::{DMat4, DVec3, Mat4};
 use lector::Res;
@@ -82,8 +83,18 @@ struct Tramo {
     de: u32,
     a: u32,
 }
-/// (orden, profundidad de lejos a cerca, número), material e índices.
-type Pieza = ((i32, f64, usize), usize, Vec<u32>);
+/// (orden, profundidad de lejos a cerca, número), material e índices, contados desde su primer vértice.
+type Pieza<'a> = ((i32, f64, usize), usize, u32, &'a [u8]);
+/// Los índices de un cuadro suelto: el suelo, una partícula.
+const CUADRO: [u8; 6] = [0, 2, 1, 2, 3, 1];
+/// Todo lo que hay, ya colocado. Se hace una vez por dibujo y sirve para lo pintado, lo que brilla y la sombra.
+struct Malla {
+    vertices: Buffer,
+    /// El primer vértice de cada cubo de cada Pokémon; `OCULTO` en los que no se ven.
+    cubos: Vec<Vec<u32>>,
+    particulas: Vec<(Cuadro, u32)>,
+}
+const OCULTO: u32 = u32::MAX;
 struct Lote {
     vertices: Buffer,
     indices: Buffer,
@@ -93,6 +104,14 @@ struct Lote {
 
 /// Lo que da sombra: vértices, índices y cuántos.
 type Tapan = (Buffer, Buffer, u32);
+/// Lo del resplandor: sus lienzos y sus pasadas, que de un dibujo a otro son los mismos.
+struct Halo {
+    nitido: Texture,
+    hondo: TextureView,
+    junto: Texture,
+    /// Qué se pinta, con qué y dónde, por orden.
+    pasos: Vec<(&'static str, TextureFormat, BindGroup, TextureView)>,
+}
 /// Los lienzos de un tamaño: la pasada, con 4 muestras por píxel, y dos para ir sumando por turnos.
 struct Lienzos {
     color4: Texture,
@@ -116,6 +135,7 @@ impl Lienzos {
 pub struct Vivo {
     lienzos: Option<Lienzos>,
     escena: Option<(Plano, Lote, Tapan, Option<(Texture, Texture)>)>,
+    halo: Option<Halo>,
     hechas: u32,
     fino: bool,
     fin: Option<Texture>,
@@ -183,6 +203,9 @@ pub struct Motor {
     texturas: HashMap<usize, (Weak<Imagen>, BindGroup)>,
     blanca: Arc<Imagen>,
     fondo: Option<(std::path::PathBuf, Texture)>,
+    /// Lo de la última foto, por si la siguiente es igual de grande.
+    halo: Option<Halo>,
+    lienzos: Option<Lienzos>,
 }
 
 fn v4(c: [f64; 3]) -> [f32; 4] {
@@ -208,7 +231,11 @@ impl Motor {
     /// Con su propio canal a la tarjeta. El de la ventana no se puede compartir con otro hilo: cada vez que cambia de tamaño necesita
     /// que por él no pase nada más, y si pasa, la app se rompe.
     pub fn aparte(a: &Adapter) -> Res<Motor> {
-        let pide = DeviceDescriptor { required_limits: Limits { max_texture_dimension_2d: a.limits().max_texture_dimension_2d, ..Default::default() }, ..Default::default() };
+        let pide = DeviceDescriptor {
+            required_limits: Limits { max_texture_dimension_2d: a.limits().max_texture_dimension_2d, ..Default::default() },
+            memory_hints: MemoryHints::MemoryUsage,
+            ..Default::default()
+        };
         let (d, q) = pollster::block_on(a.request_device(&pide)).map_err(|e| format!("La tarjeta gráfica no responde: {e}"))?;
         Ok(Motor::con(a.get_info(), d, q))
     }
@@ -259,7 +286,7 @@ impl Motor {
         let blanca = Arc::new(Imagen { w: 1, h: 1, rgba: vec![255; 4] });
         let (t_escena, t_plano, texturas) = Default::default();
         #[rustfmt::skip]
-        let m = Motor { tarjeta, como_antes: false, luce: None, d, q, g_pasada, g_sombra, g_material, g_textura, g_plano, l_escena, l_plano, s_escena, s_plano, t_sombra, t_escena, t_plano, suave, suave_vuelta, sombras, negro, texturas, blanca, fondo: None };
+        let m = Motor { tarjeta, como_antes: false, luce: None, d, q, g_pasada, g_sombra, g_material, g_textura, g_plano, l_escena, l_plano, s_escena, s_plano, t_sombra, t_escena, t_plano, suave, suave_vuelta, sombras, negro, texturas, blanca, fondo: None, halo: None, lienzos: None };
         m
     }
 
@@ -314,23 +341,66 @@ impl Motor {
         self.d.create_buffer_init(&util::BufferInitDescriptor { label: None, contents: b, usage })
     }
 
-    /// Los cubos, ya colocados, en el orden en que hay que pintarlos. `brillos`: solo lo que brilla, con lo demás en negro.
-    fn lote(&mut self, fs: &[Figura], p: &Plano, orden: DMat4, muestras: u32, brillos: bool, luce: Option<(u32, usize)>) -> Lote {
-        let mut vs: Vec<Vertice> = Vec::new();
+    /// Coloca los vértices de todo: los cuatro primeros, el suelo.
+    fn malla(&self, fs: &[Figura], p: &Plano, luce: Option<(u32, usize)>) -> Malla {
+        let cuantos: usize = fs.iter().map(|f| f.skin.modelo.cubos.len()).sum();
+        let mut vs: Vec<Vertice> = Vec::with_capacity(cuantos * 24 + 64);
+        let (l, y) = ((p.radio * 20.0) as f32, (p.piso - 0.01) as f32);
+        vs.extend([[-l, -l], [l, -l], [-l, l], [l, l]].map(|[x, z]| Vertice { pos: [x, y, z], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], recibe: 1.0 }));
+        let mut cubos = Vec::with_capacity(fs.len());
+        for f in fs {
+            let m = &f.skin.modelo;
+            let suyos = m.cubos.iter().map(|c| {
+                if !f.en.visible[c.hueso] || c.indices.is_empty() {
+                    return OCULTO;
+                }
+                let a = f.en.huesos[c.hueso] * c.base;
+                let n = normal_de(a);
+                let b = vs.len() as u32;
+                let luce = luce.is_some_and(|(id, h)| id == f.actor.id && m.dentro(c.hueso, h));
+                let recibe = (p.luces.propia && !c.plano) as u8 as f32 + if luce { 2.0 } else { 0.0 };
+                for cara in 0..6 {
+                    // (los cuatro vértices de una cara miran al mismo sitio)
+                    let k = cara * 4;
+                    let mut normal = [0.0; 3];
+                    for i in k..k + 4 {
+                        if i == k || c.normal[i] != c.normal[i - 1] {
+                            normal = (n * DVec3::from(c.normal[i].map(f64::from))).normalize_or_zero().as_vec3().into();
+                        }
+                        vs.push(Vertice { pos: a.transform_point3(DVec3::from(c.pos[i].map(f64::from))).as_vec3().into(), normal, uv: c.uv[i], recibe });
+                    }
+                }
+                b
+            });
+            cubos.push(suyos.collect());
+        }
+        let mut particulas = Vec::new();
+        for f in fs {
+            let Some(sim) = &f.particulas else { continue };
+            for c in sim.cuadros(&f.en, p.puesta.ojo, p.puesta.giro) {
+                let b = vs.len() as u32;
+                let [u0, v0, u1, v1] = c.uv.map(|x| x as f32);
+                let e = |x: f64, y: f64, uv| Vertice { pos: (c.sitio + c.lado_x * x + c.lado_y * y).as_vec3().into(), normal: [0.0; 3], uv, recibe: 0.0 };
+                vs.extend([e(-0.5, 0.5, [u0, v0]), e(0.5, 0.5, [u1, v0]), e(-0.5, -0.5, [u0, v1]), e(0.5, -0.5, [u1, v1])]);
+                particulas.push((c, b));
+            }
+        }
+        Malla { vertices: self.datos(bytemuck::cast_slice(&vs), BufferUsages::VERTEX), cubos, particulas }
+    }
+
+    /// En qué orden hay que pintarlo todo, y con qué. `brillos`: solo lo que brilla, con lo demás en negro.
+    fn lote(&mut self, fs: &[Figura], p: &Plano, malla: &Malla, orden: DMat4, muestras: u32, brillos: bool) -> Lote {
         let mut ms: Vec<Material> = Vec::new();
-        let mut piezas: Vec<Pieza> = Vec::new();
+        let mut piezas: Vec<Pieza> = Vec::with_capacity(malla.cubos.iter().map(Vec::len).sum::<usize>() * 2 + malla.particulas.len() + 1);
         // (redondeada: dos piezas a la misma distancia empatan de verdad y manda su número, no el ruido de las cuentas)
         let hondo = |p: DVec3| (orden.project_point3(p).z * 1e9).round();
         let mut num = 0;
         if p.luces.hay_suelo && !brillos {
-            let (l, y) = ((p.radio * 20.0) as f32, (p.piso - 0.01) as f32);
-            let b = vs.len() as u32;
-            vs.extend([[-l, -l], [l, -l], [-l, l], [l, l]].map(|[x, z]| Vertice { pos: [x, y, z], normal: [0.0, 1.0, 0.0], uv: [0.0; 2], recibe: 1.0 }));
             let modo = Modo { mezcla: Mezcla::Normal, profundidad: false, dos_caras: false, muestras };
             ms.push(Material { modo, textura: self.blanca.clone(), u: [0.0, 0.0, 0.0, p.luces.sombra as f32, 0.0, 0.0, 0.0, 0.0, 2.0, 0.0, 0.0, 0.0] });
-            piezas.push(((-1, 0.0, 0), 0, vec![b, b + 2, b + 1, b + 2, b + 3, b + 1]));
+            piezas.push(((-1, 0.0, 0), 0, 0, &CUADRO));
         }
-        for f in fs {
+        for (f, sitios) in fs.iter().zip(&malla.cubos) {
             let (s, t) = (&f.skin, f.t);
             let (_, de_shiny, suyas) = f.viste();
             let shiny = f.actor.shiny && de_shiny.is_some();
@@ -353,57 +423,43 @@ impl Motor {
             }
             let cubos = &s.modelo.cubos;
             for (i, c) in cubos.iter().enumerate() {
-                if !f.en.visible[c.hueso] || c.indices.is_empty() {
+                let b = sitios[i];
+                if b == OCULTO {
                     continue;
                 }
-                let a = f.en.huesos[c.hueso] * c.base;
-                let n = normal_de(a);
-                let b = vs.len() as u32;
-                let luce = luce.is_some_and(|(id, h)| id == f.actor.id && s.modelo.dentro(c.hueso, h));
-                let recibe = (p.luces.propia && !c.plano) as u8 as f32 + if luce { 2.0 } else { 0.0 };
-                vs.extend((0..24).map(|k| Vertice {
-                    pos: a.transform_point3(DVec3::from(c.pos[k].map(f64::from))).as_vec3().into(),
-                    normal: (n * DVec3::from(c.normal[k].map(f64::from))).normalize_or_zero().as_vec3().into(),
-                    uv: c.uv[k],
-                    recibe,
-                }));
-                let ix: Vec<u32> = c.indices.iter().map(|i| b + *i as u32).collect();
-                let z = hondo(a.w_axis.truncate());
+                let z = hondo((f.en.huesos[c.hueso] * c.base).w_axis.truncate());
                 // en negro tapan de cerca a lejos; lo demás se pinta de lejos a cerca
-                piezas.push((if brillos { (-9, z, num + i) } else { (0, -z, num + i) }, cuerpo, ix.clone()));
+                piezas.push((if brillos { (-9, z, num + i) } else { (0, -z, num + i) }, cuerpo, b, &c.indices));
                 for (j, (o, m)) in capas.iter().enumerate() {
-                    piezas.push(((*o, -z, num + cubos.len() + s.modelo.puesto[i] * capas.len() + j), *m, ix.clone()));
+                    piezas.push(((*o, -z, num + cubos.len() + s.modelo.puesto[i] * capas.len() + j), *m, b, &c.indices));
                 }
             }
             num += cubos.len() * (1 + capas.len());
         }
-        for f in fs {
-            let Some(sim) = &f.particulas else { continue };
-            for c in sim.cuadros(&f.en, p.puesta.ojo, p.puesta.giro).into_iter().filter(|c| c.aditivo || !brillos) {
-                let b = vs.len() as u32;
-                let [u0, v0, u1, v1] = c.uv.map(|x| x as f32);
-                let e = |x: f64, y: f64, uv| Vertice { pos: (c.sitio + c.lado_x * x + c.lado_y * y).as_vec3().into(), normal: [0.0; 3], uv, recibe: 0.0 };
-                vs.extend([e(-0.5, 0.5, [u0, v0]), e(0.5, 0.5, [u1, v0]), e(-0.5, -0.5, [u0, v1]), e(0.5, -0.5, [u1, v1])]);
-                let [r, g, bl, a] = c.color.map(|x| x as f32);
-                let modo = Modo { mezcla: if c.aditivo { Mezcla::Suma } else { Mezcla::Normal }, profundidad: false, dos_caras: true, muestras };
-                piezas.push(((5, -hondo(c.sitio), num), ms.len(), vec![b, b + 2, b + 1, b + 2, b + 3, b + 1]));
-                ms.push(Material { modo, textura: c.textura, u: [r, g, bl, a, c.corte, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0] });
-                num += 1;
+        for (c, b) in malla.particulas.iter().filter(|c| c.0.aditivo || !brillos) {
+            let [r, g, bl, a] = c.color.map(|x| x as f32);
+            let modo = Modo { mezcla: if c.aditivo { Mezcla::Suma } else { Mezcla::Normal }, profundidad: false, dos_caras: true, muestras };
+            let u = [r, g, bl, a, c.corte, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0];
+            // (las de un mismo chorro suelen ir iguales: comparten material)
+            if ms.last().is_none_or(|m| m.modo != modo || m.u != u || !Arc::ptr_eq(&m.textura, &c.textura)) {
+                ms.push(Material { modo, textura: c.textura.clone(), u });
             }
+            piezas.push(((5, -hondo(c.sitio), num), ms.len() - 1, *b, &CUADRO));
+            num += 1;
         }
         piezas.sort_by(|(a, ..), (b, ..)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
-        let mut is: Vec<u32> = Vec::new();
+        let mut is: Vec<u32> = Vec::with_capacity(piezas.len() * 36);
         let mut tramos: Vec<Tramo> = Vec::new();
-        for (_, m, ix) in piezas {
+        for (_, m, b, ix) in piezas {
             let de = is.len() as u32;
-            is.extend(ix);
+            is.extend(ix.iter().map(|i| b + *i as u32));
             match tramos.last_mut().filter(|t| t.material == m) {
                 Some(t) => t.a = is.len() as u32,
                 None => tramos.push(Tramo { material: m, de, a: is.len() as u32 }),
             }
         }
         if is.is_empty() {
-            (vs, is) = (vec![bytemuck::Zeroable::zeroed()], vec![0]); // (una lista vacía no se puede subir)
+            is.push(0); // (una lista vacía no se puede subir)
         }
         let materiales = ms.iter().map(|m| {
             self.tuberia(m.modo);
@@ -416,7 +472,7 @@ impl Motor {
             (m.modo, g, self.textura(&m.textura))
         });
         let materiales = materiales.collect();
-        Lote { vertices: self.datos(bytemuck::cast_slice(&vs), BufferUsages::VERTEX), indices: self.datos(bytemuck::cast_slice(&is), BufferUsages::INDEX), materiales, tramos }
+        Lote { vertices: malla.vertices.clone(), indices: self.datos(bytemuck::cast_slice(&is), BufferUsages::INDEX), materiales, tramos }
     }
 
     fn pinta(&self, rp: &mut RenderPass, l: &Lote, g: &BindGroup, desde: u32) {
@@ -433,7 +489,17 @@ impl Motor {
     }
 
     fn plano(&mut self, e: &mut CommandEncoder, que: &'static str, destino: &Texture, ts: [&Texture; 4], u: &UPlano, vuelta: bool) {
-        let f = destino.format();
+        self.tuberia_plana(que, destino.format());
+        let g = self.grupo_plano(ts, u, vuelta);
+        self.pinta_plano(e, que, destino.format(), &g, &vista(destino));
+    }
+    fn pinta_plano(&self, e: &mut CommandEncoder, que: &'static str, f: TextureFormat, g: &BindGroup, v: &TextureView) {
+        let mut rp = pase(e, Some((v, None, Color::TRANSPARENT)), None);
+        rp.set_pipeline(&self.t_plano[&(que, f)]);
+        rp.set_bind_group(0, g, &[]);
+        rp.draw(0..3, 0..1);
+    }
+    fn tuberia_plana(&mut self, que: &'static str, f: TextureFormat) {
         if !self.t_plano.contains_key(&(que, f)) {
             let t = self.d.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(que),
@@ -448,18 +514,15 @@ impl Motor {
             });
             self.t_plano.insert((que, f), t);
         }
+    }
+    fn grupo_plano(&self, ts: [&Texture; 4], u: &UPlano, vuelta: bool) -> BindGroup {
         let b = self.datos(bytemuck::bytes_of(u), BufferUsages::UNIFORM);
         let w = ts.map(vista);
         let t = |i: usize| BindGroupEntry { binding: i as u32 + 1, resource: BindingResource::TextureView(&w[i]) };
         let s = if vuelta { &self.suave_vuelta } else { &self.suave };
         let entries =
             &[BindGroupEntry { binding: 0, resource: b.as_entire_binding() }, t(0), t(1), t(2), t(3), BindGroupEntry { binding: 5, resource: BindingResource::Sampler(s) }];
-        let g = self.d.create_bind_group(&BindGroupDescriptor { label: None, layout: &self.g_plano, entries });
-        let v = vista(destino);
-        let mut rp = pase(e, Some((&v, None, Color::TRANSPARENT)), None);
-        rp.set_pipeline(&self.t_plano[&(que, f)]);
-        rp.set_bind_group(0, &g, &[]);
-        rp.draw(0..3, 0..1);
+        self.d.create_bind_group(&BindGroupDescriptor { label: None, layout: &self.g_plano, entries })
     }
 
     fn medidas(&self, es: &Escena, fs: &[Figura], c: &Camara) -> Plano {
@@ -476,35 +539,46 @@ impl Motor {
     }
 
     /// Lo que brilla, en negro lo demás, difuminado a tres radios. Da lo nítido y el resplandor.
-    fn resplandor(&mut self, fs: &[Figura], p: &Plano, forma: f64) -> Option<(Texture, Texture)> {
-        let hay = fs
-            .iter()
-            .any(|f| f.viste().2.iter().any(|c| c.brilla) || f.particulas.as_ref().is_some_and(|s| s.cuadros(&f.en, p.puesta.ojo, p.puesta.giro).iter().any(|c| c.aditivo)));
+    fn resplandor(&mut self, fs: &[Figura], p: &Plano, malla: &Malla, forma: f64, guardado: &mut Option<Halo>) -> Option<(Texture, Texture)> {
+        let hay = fs.iter().any(|f| f.viste().2.iter().any(|c| c.brilla)) || malla.particulas.iter().any(|c| c.0.aditivo);
         if p.luces.brillo <= 0.0 || !hay {
             return None;
         }
         let (h, w) = (ALTO_HALO, ((ALTO_HALO as f64 * forma).round() as u32).clamp(1, self.d.limits().max_texture_dimension_2d));
         let t = Trozo { ancho: forma, alto: 1.0, x: 0.0, y: 0.0, w: forma, h: 1.0 };
         let vp = p.puesta.proyeccion(&t) * p.puesta.vista();
-        let l = self.lote(fs, p, vp, 1, true, None);
-        let hace = |m: &Motor, f| lienzo(&m.d, w, h, f, 1);
-        let (nitido, hondo, medio, junto) = (hace(self, COLOR), hace(self, FONDO), hace(self, COLOR), hace(self, HALO));
-        let bs = [hace(self, COLOR), hace(self, COLOR), hace(self, COLOR)];
+        let l = self.lote(fs, p, malla, vp, 1, true);
+        if guardado.as_ref().is_none_or(|x| x.nitido.width() != w) {
+            *guardado = Some(self.halo(w, h));
+        }
+        let x = guardado.as_ref()?;
         let mut e = self.d.create_command_encoder(&Default::default());
         let (g, _) = self.pasadas(&[self.u_pasada(p, vp, 0)]);
         {
-            let (v, z) = (vista(&nitido), vista(&hondo));
-            let mut rp = pase(&mut e, Some((&v, None, Color::BLACK)), Some(&z));
+            let v = vista(&x.nitido);
+            let mut rp = pase(&mut e, Some((&v, None, Color::BLACK)), Some(&x.hondo));
             self.pinta(&mut rp, &l, &g, 0);
         }
-        let n = self.negro.clone();
-        for (b, r) in bs.iter().zip([2.0f32, 5.0, 11.0]) {
-            self.plano(&mut e, "borron", &medio, [&n, &nitido, &n, &n], &UPlano { a: [1.0 / w as f32, 0.0, r, 0.0], ..Default::default() }, false);
-            self.plano(&mut e, "borron", b, [&n, &medio, &n, &n], &UPlano { a: [0.0, 1.0 / h as f32, r, 0.0], ..Default::default() }, false);
-        }
-        self.plano(&mut e, "halo", &junto, [&n, &bs[0], &bs[1], &bs[2]], &UPlano::default(), false);
+        x.pasos.iter().for_each(|(que, f, g, v)| self.pinta_plano(&mut e, que, *f, g, v));
         self.q.submit([e.finish()]);
-        Some((nitido, junto))
+        Some((x.nitido.clone(), x.junto.clone()))
+    }
+    fn halo(&mut self, w: u32, h: u32) -> Halo {
+        for (que, f) in [("borron", COLOR), ("halo", HALO)] {
+            self.tuberia_plana(que, f);
+        }
+        let hace = |f| lienzo(&self.d, w, h, f, 1);
+        let (nitido, hondo, medio, junto) = (hace(COLOR), vista(&hace(FONDO)), hace(COLOR), hace(HALO));
+        let bs = [hace(COLOR), hace(COLOR), hace(COLOR)];
+        let n = &self.negro;
+        let mut pasos = Vec::new();
+        for (b, r) in bs.iter().zip([2.0f32, 5.0, 11.0]) {
+            let (x, y) = (UPlano { a: [1.0 / w as f32, 0.0, r, 0.0], ..Default::default() }, UPlano { a: [0.0, 1.0 / h as f32, r, 0.0], ..Default::default() });
+            pasos.push(("borron", COLOR, self.grupo_plano([n, &nitido, n, n], &x, false), vista(&medio)));
+            pasos.push(("borron", COLOR, self.grupo_plano([n, &medio, n, n], &y, false), vista(b)));
+        }
+        pasos.push(("halo", HALO, self.grupo_plano([n, &bs[0], &bs[1], &bs[2]], &UPlano::default(), false), vista(&junto)));
+        Halo { nitido, hondo, junto, pasos }
     }
 
     fn u_pasada(&self, p: &Plano, vp: DMat4, k: u32) -> UPasada {
@@ -554,9 +628,13 @@ impl Motor {
         let cam = Motor::camara(es, fs, forma);
         let p = self.medidas(es, fs, &cam);
         self.abre_fondo(es)?;
-        let halo = self.resplandor(fs, &p, forma);
-        let lote = self.lote(fs, &p, p.puesta.proyeccion(&Trozo::entero(w, h)) * p.puesta.vista(), 4, false, None);
-        let tapan = self.tapan(fs);
+        let malla = self.malla(fs, &p, None);
+        // (de una foto a la siguiente, los lienzos que valgan: un GIF son cien fotos iguales de grandes)
+        let mut de_halo = self.halo.take();
+        let halo = self.resplandor(fs, &p, &malla, forma, &mut de_halo);
+        self.halo = de_halo;
+        let lote = self.lote(fs, &p, &malla, p.puesta.proyeccion(&Trozo::entero(w, h)) * p.puesta.vista(), 4, false);
+        let tapan = self.tapan(fs, &malla);
         let lado = TROZO.min(self.d.limits().max_texture_dimension_2d);
         let mut rgba = vec![0u8; w as usize * h as usize * 4];
         let total = (w.div_ceil(lado) * h.div_ceil(lado) * q.pasadas) as f32;
@@ -569,32 +647,37 @@ impl Motor {
                     hechas += n as f32;
                     (q.sigue)(hechas / total)
                 })?;
-                let fin = self.compone(es, fs, &p, &suma, halo.as_ref(), &t, q.transparente, q.marca);
+                let fin = lienzo(&self.d, tw, th, COLOR, 1);
+                let mut e = self.d.create_command_encoder(&Default::default());
+                self.compone(&mut e, &fin, es, fs, &p, &suma, halo.as_ref(), &t, q.transparente, q.marca);
+                self.q.submit([e.finish()]);
                 self.baja(&fin, &mut rgba, w as usize, x as usize, y as usize, q.marca)?;
             }
+        }
+        // (los de una foto grande ocupan cientos de megas: esos no se guardan)
+        if w as u64 * h as u64 > 1 << 20 {
+            self.lienzos = None;
         }
         Ok(Imagen { w, h, rgba })
     }
 
     /// Lo que da sombra: los cubos que se ven, sin capas ni suelo.
-    fn tapan(&self, fs: &[Figura]) -> Tapan {
-        let (mut vs, mut is): (Vec<Vertice>, Vec<u32>) = Default::default();
-        for f in fs {
-            for c in f.skin.modelo.cubos.iter().filter(|c| f.en.visible[c.hueso]) {
-                let (a, b) = (f.en.huesos[c.hueso] * c.base, vs.len() as u32);
-                vs.extend(c.pos.map(|p| Vertice { pos: a.transform_point3(DVec3::from(p.map(f64::from))).as_vec3().into(), normal: [0.0; 3], uv: [0.0; 2], recibe: 0.0 }));
+    fn tapan(&self, fs: &[Figura], malla: &Malla) -> Tapan {
+        let mut is: Vec<u32> = Vec::with_capacity(malla.cubos.iter().map(Vec::len).sum::<usize>() * 36);
+        for (f, sitios) in fs.iter().zip(&malla.cubos) {
+            for (c, b) in f.skin.modelo.cubos.iter().zip(sitios).filter(|x| *x.1 != OCULTO) {
                 is.extend(c.indices.iter().map(|i| b + *i as u32));
             }
         }
         let n = is.len() as u32;
         if n == 0 {
-            (vs, is) = (vec![bytemuck::Zeroable::zeroed()], vec![0]);
+            is.push(0);
         }
-        (self.datos(bytemuck::cast_slice(&vs), BufferUsages::VERTEX), self.datos(bytemuck::cast_slice(&is), BufferUsages::INDEX), n)
+        (malla.vertices.clone(), self.datos(bytemuck::cast_slice(&is), BufferUsages::INDEX), n)
     }
 
-    /// Pinta una pasada y la añade a la suma. `i`: cuántas hay ya.
-    fn pasada(&mut self, e: &mut CommandEncoder, lz: &Lienzos, l: &Lote, tapan: &Tapan, g: &(BindGroup, BindGroup), desde: u32, i: u32) {
+    /// Pinta una pasada y la añade a la suma. `i`: cuántas hay ya; ninguna, si se va a usar tal cual.
+    fn pasada(&mut self, e: &mut CommandEncoder, lz: &Lienzos, l: &Lote, tapan: &Tapan, g: &(BindGroup, BindGroup), desde: u32, i: Option<u32>) {
         {
             let vs = vista(&self.sombras);
             let mut rp = pase(e, None, Some(&vs));
@@ -609,6 +692,8 @@ impl Motor {
             let mut rp = pase(e, Some((&v4c, Some(&v1), Color::TRANSPARENT)), Some(&vz));
             self.pinta(&mut rp, l, &g.0, desde);
         }
+        // (si solo va a haber una, no hay nada que sumar)
+        let Some(i) = i else { return };
         let n = self.negro.clone();
         let u = UPlano { a: [1.0 / (i + 1) as f32, 0.0, 0.0, 0.0], ..Default::default() };
         self.plano(e, "suma", lz.suma(i + 1), [lz.suma(i), &lz.una, &n, &n], &u, false);
@@ -622,7 +707,8 @@ impl Motor {
     /// Suma las pasadas de un trozo.
     fn suma(&mut self, p: &Plano, l: &Lote, tapan: &Tapan, t: &Trozo, pasadas: u32, sigue: &mut dyn FnMut(u32) -> bool) -> Res<Texture> {
         let (w, h) = (t.w as u32, t.h as u32);
-        let lz = Lienzos::nuevos(&self.d, w, h);
+        let guardados = self.lienzos.take().filter(|l| (l.una.width(), l.una.height()) == (w, h));
+        let lz = guardados.unwrap_or_else(|| Lienzos::nuevos(&self.d, w, h));
         let us: Vec<UPasada> = (1..=pasadas).map(|i| self.u_de(p, t, if pasadas == 1 { 0 } else { i })).collect();
         let g = self.pasadas(&us);
         // por tandas: así la tarjeta no se queda ocupada demasiado rato de una vez, y se puede cancelar
@@ -631,14 +717,16 @@ impl Motor {
             let mut e = self.d.create_command_encoder(&Default::default());
             let i1 = (i0 + tanda as u32).min(pasadas);
             for i in i0..i1 {
-                self.pasada(&mut e, &lz, l, tapan, &g, i * PASO as u32, i);
+                self.pasada(&mut e, &lz, l, tapan, &g, i * PASO as u32, Some(i));
             }
             self.q.submit([e.finish()]);
             if !sigue(i1 - i0) {
                 return Err("cancelado".into());
             }
         }
-        Ok(lz.suma(pasadas).clone())
+        let suma = lz.suma(pasadas).clone();
+        self.lienzos = Some(lz);
+        Ok(suma)
     }
 
     /// La vista en pantalla. Con `cambia`, se rehace con una pasada; sin cambios, se afina con una más cada vez hasta ser la foto.
@@ -654,9 +742,10 @@ impl Motor {
             self.abre_fondo(es)?;
             let forma = w as f64 / h as f64;
             let p = self.medidas(es, fs, &Motor::camara(es, fs, forma));
-            let halo = self.resplandor(fs, &p, forma);
-            let lote = self.lote(fs, &p, p.puesta.proyeccion(&t) * p.puesta.vista(), 4, false, self.luce);
-            let tapan = self.tapan(fs);
+            let malla = self.malla(fs, &p, self.luce);
+            let halo = self.resplandor(fs, &p, &malla, forma, &mut v.halo);
+            let lote = self.lote(fs, &p, &malla, p.puesta.proyeccion(&t) * p.puesta.vista(), 4, false);
+            let tapan = self.tapan(fs, &malla);
             (v.escena, v.hechas, v.fino) = (Some((p, lote, tapan, halo)), 0, false);
         } else if !v.fino {
             (v.hechas, v.fino) = (0, true); // (la primera, sin desplazar, no cuenta para la foto)
@@ -666,11 +755,19 @@ impl Motor {
         let (Some(lz), Some((p, lote, tapan, halo))) = (&v.lienzos, &v.escena) else { return Ok(false) };
         let g = self.pasadas(&[self.u_de(p, &t, if v.fino { v.hechas + 1 } else { 0 })]);
         let mut e = self.d.create_command_encoder(&Default::default());
-        self.pasada(&mut e, lz, lote, tapan, &g, 0, v.hechas);
-        self.q.submit([e.finish()]);
+        self.pasada(&mut e, lz, lote, tapan, &g, 0, v.fino.then_some(v.hechas));
         v.hechas += 1;
-        v.fin = Some(self.compone(es, fs, p, lz.suma(v.hechas), halo.as_ref(), &t, false, false));
+        let hecho = if v.fino { lz.suma(v.hechas) } else { &lz.una };
+        // (el mismo lienzo de un dibujo a otro: la ventana no tiene que volver a engancharlo)
+        let fin = v.fin.take().filter(|f| (f.width(), f.height()) == (w, h)).unwrap_or_else(|| lienzo(&self.d, w, h, COLOR, 1));
+        self.compone(&mut e, &fin, es, fs, p, hecho, halo.as_ref(), &t, false, false);
+        self.q.submit([e.finish()]);
+        v.fin = Some(fin);
         Ok(!v.fino || v.hechas < crate::PASADAS)
+    }
+    /// Espera a que la tarjeta acabe (para medir).
+    pub fn espera(&self) {
+        let _ = self.d.poll(PollType::wait_indefinitely());
     }
     /// La vista, bajada de la tarjeta (para las pruebas).
     pub fn baja_vista(&self, v: &Vivo) -> Res<Imagen> {
@@ -691,7 +788,19 @@ impl Motor {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn compone(&mut self, es: &Escena, fs: &[Figura], p: &Plano, suma: &Texture, halo: Option<&(Texture, Texture)>, t: &Trozo, transparente: bool, marca: bool) -> Texture {
+    fn compone(
+        &mut self,
+        e: &mut CommandEncoder,
+        fin: &Texture,
+        es: &Escena,
+        fs: &[Figura],
+        p: &Plano,
+        suma: &Texture,
+        halo: Option<&(Texture, Texture)>,
+        t: &Trozo,
+        transparente: bool,
+        marca: bool,
+    ) {
         let f = &es.fondo;
         let tipo = match f.tipo {
             _ if transparente => 0,
@@ -719,12 +828,8 @@ impl Motor {
             ojo: v4(p.puesta.ojo.into()),
             rayo: rayo.as_mat4(),
         };
-        let fin = lienzo(&self.d, t.w as u32, t.h as u32, COLOR, 1);
-        let mut e = self.d.create_command_encoder(&Default::default());
         let (nitido, resplandor) = halo.map_or((&n, &n), |h| (&h.0, &h.1));
-        self.plano(&mut e, "compone", &fin, [suma, nitido, resplandor, &foto], &u, tipo == 5);
-        self.q.submit([e.finish()]);
-        fin
+        self.plano(e, "compone", fin, [suma, nitido, resplandor, &foto], &u, tipo == 5);
     }
 
     /// De la tarjeta a la foto, con el color sin multiplicar por la opacidad.

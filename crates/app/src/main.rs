@@ -24,7 +24,14 @@ fn main() {
     let registro = datos.raiz.join("registro.txt");
     app::pulso::apunta_fallos(registro.clone());
     let (w, h, entera) = app::tamano_inicial(hueco());
+    // (por defecto reserva la memoria de la tarjeta en bloques enormes, pensados para juegos)
+    let mut grafica = eframe::egui_wgpu::WgpuConfiguration::default();
+    if let eframe::egui_wgpu::WgpuSetup::CreateNew(s) = &mut grafica.wgpu_setup {
+        let pide = s.device_descriptor.clone();
+        s.device_descriptor = std::sync::Arc::new(move |a| eframe::wgpu::DeviceDescriptor { memory_hints: eframe::wgpu::MemoryHints::MemoryUsage, ..pide(a) });
+    }
     let o = eframe::NativeOptions {
+        wgpu_options: grafica,
         viewport: ViewportBuilder::default().with_title(NOMBRE).with_inner_size([w, h]).with_min_inner_size([960.0, 480.0]).with_maximized(entera).with_icon(icono),
         ..Default::default()
     };

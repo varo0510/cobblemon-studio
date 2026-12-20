@@ -24,9 +24,9 @@ struct V { @builtin(position) p: vec4f, @location(0) uv: vec2f }
   var c = vec3f(0.0);
   var t = 0.0;
   let s = D.a.z;
-  for (var i = -33; i <= 33; i++) {
+  let n = i32(3.0 * s);
+  for (var i = -n; i <= n; i++) {
     let x = f32(i);
-    if (abs(x) > 3.0 * s) { continue; }
     let w = exp(-0.5 * x * x / (s * s));
     c += w * textureSampleLevel(t1, suave, v.uv + D.a.xy * x, 0.0).rgb;
     t += w;

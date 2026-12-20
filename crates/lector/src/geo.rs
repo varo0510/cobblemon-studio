@@ -40,6 +40,7 @@ pub struct Modelo {
     pub cubos: Vec<Cubo>,
     /// El puesto de cada cubo recorriendo el esqueleto de padres a hijos: desempata las capas que están a la misma distancia.
     pub puesto: Vec<usize>,
+    por_nombre: HashMap<String, usize>,
 }
 
 /// El giro de los huesos: primero X, luego Y, luego Z.
@@ -220,7 +221,7 @@ impl Modelo {
             let suyos = b["cubes"].as_array().into_iter().flatten().filter(|q| q.is_object());
             cubos.extend(suyos.map(|q| cubo(q, i, piv(b), tam_tex)));
         }
-        let mut m = Modelo { ancho: tam_tex[0], alto: tam_tex[1], huesos, cubos, puesto: vec![] };
+        let mut m = Modelo { ancho: tam_tex[0], alto: tam_tex[1], huesos, cubos, puesto: vec![], por_nombre: num };
         m.puesto = m.puestos();
         Ok(m)
     }
@@ -247,7 +248,7 @@ impl Modelo {
     }
 
     pub fn hueso(&self, nombre: &str) -> Option<usize> {
-        self.huesos.iter().position(|h| h.nombre == nombre)
+        self.por_nombre.get(nombre).copied()
     }
 
     /// ¿Está `h` dentro de `mayor` (o es él)?

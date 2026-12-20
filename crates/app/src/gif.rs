@@ -1,8 +1,35 @@
 //! El GIF, como los buenos codificadores: cada cuadro lleva SU paleta, sacada solo de lo que cambia, y un píxel solo se repinta si
 //! su color de verdad se ha alejado de lo que ya se ve. Lo que apenas cambia no se toca: no parpadea y pesa menos.
 use lector::fuente::Imagen;
+use rayon::prelude::*;
 use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering::Relaxed};
 
+/// Para buscar por un número: el de siempre está pensado para textos que vienen de fuera, y aquí se busca en cada píxel.
+#[derive(Default)]
+struct Rapido(u64);
+impl Hasher for Rapido {
+    fn finish(&self) -> u64 {
+        self.0 ^ (self.0 >> 32)
+    }
+    fn write(&mut self, b: &[u8]) {
+        b.iter().for_each(|x| self.write_u32(*x as u32));
+    }
+    fn write_u32(&mut self, v: u32) {
+        self.0 = (self.0.rotate_left(5) ^ v as u64).wrapping_mul(0x517c_c1b7_2722_0a95);
+    }
+}
+type Mapa<V> = HashMap<u32, V, BuildHasherDefault<Rapido>>;
+/// Cuántos cuadros se abren y se comprimen a la vez.
+const TANDA: usize = 16;
+
+/// Un cuadro ya resuelto, a falta de comprimirlo: cuánto dura, su cabecera y sus índices.
+struct Cuadro {
+    pausa: usize,
+    cabeza: Vec<u8>,
+    idx: Vec<u8>,
+}
 /// Tamaño, colores y tolerancia de cada intento: si pasa del límite, el siguiente.
 const INTENTOS: [(f64, usize, i32); 12] = [
     (1.0, 255, 3),
@@ -47,21 +74,45 @@ impl Gif {
     }
     /// El GIF, por debajo de `limite` bytes si se puede (0: sin límite). `sigue`: cuánto va; `false` lo deja.
     pub fn saca(&self, limite: usize, sigue: &(dyn Fn(f32) -> bool + Sync)) -> Result<Vec<u8>, String> {
-        let mut mejor: Vec<u8> = Vec::new();
-        for (n, (k, colores, tol)) in INTENTOS.into_iter().enumerate() {
-            let avance = |x: f32| sigue((n as f32 + x) / INTENTOS.len() as f32);
-            let b = self.codifica(k, colores, tol, limite, &avance)?;
-            if let Some(b) = b {
-                mejor = b;
-                break;
+        // (dos núcleos libres: la ventana y el resto del equipo tienen que seguir yendo bien)
+        let nucleos = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let hilos = rayon::ThreadPoolBuilder::new().num_threads(nucleos.saturating_sub(2).max(1)).build().map_err(|e| e.to_string())?;
+        hilos.install(|| {
+            let total = INTENTOS.len();
+            let va = AtomicU32::new(0);
+            let avance = |x: f32| sigue(va.fetch_max((x * 1e6) as u32, Relaxed).max((x * 1e6) as u32) as f32 / 1e6);
+            let (k, colores, tol) = INTENTOS[0];
+            if let Some(b) = self.codifica(k, colores, tol, limite, &|x| avance(x / total as f32))? {
+                return Ok(b);
             }
-        }
-        // (ni el más pequeño cabe: se da igualmente, y quien lo pide decide)
-        if mejor.is_empty() {
-            self.codifica(INTENTOS[INTENTOS.len() - 1].0, INTENTOS[INTENTOS.len() - 1].1, INTENTOS[INTENTOS.len() - 1].2, 0, &|_| sigue(0.99)).map(Option::unwrap_or_default)
-        } else {
-            Ok(mejor)
-        }
+            // el primero casi siempre cabe; si no, los demás a la vez, y vale el primero de la lista que quepa
+            let vale = AtomicUsize::new(usize::MAX);
+            let prueba = |n: usize| -> Result<Option<Vec<u8>>, String> {
+                let (k, colores, tol) = INTENTOS[n];
+                let sobra = || vale.load(Relaxed) < n;
+                let r = self.codifica(k, colores, tol, limite, &|x| !sobra() && avance((1.0 + x * (total - 1) as f32) / total as f32));
+                match r {
+                    Ok(Some(b)) => {
+                        vale.fetch_min(n, Relaxed);
+                        Ok(Some(b))
+                    }
+                    Err(_) if sobra() => Ok(None),
+                    r => r,
+                }
+            };
+            let a_la_vez = (nucleos / 2).clamp(1, 4);
+            for desde in (1..total).step_by(a_la_vez) {
+                let v: Vec<_> = (desde..(desde + a_la_vez).min(total)).into_par_iter().map(prueba).collect();
+                for r in v {
+                    if let Some(b) = r? {
+                        return Ok(b);
+                    }
+                }
+            }
+            // (ni el más pequeño cabe: se da igualmente, y quien lo pide decide)
+            let (k, colores, tol) = INTENTOS[total - 1];
+            self.codifica(k, colores, tol, 0, &|_| sigue(0.99)).map(Option::unwrap_or_default)
+        })
     }
 
     /// `None`: se ha pasado del límite (se deja en cuanto pasa).
@@ -81,18 +132,33 @@ impl Gif {
         // lo que se ve, y el color de verdad que se quiso pintar: si vuelve a pedirse el mismo, no hay nada que hacer
         let (mut visto, mut pedido) = (vec![[-1000i32; 3]; n], vec![[-1000i32; 3]; n]);
         let (mut obj, mut cambia) = (vec![[0i32; 3]; n], vec![false; n]);
-        // el último cuadro espera aquí: si el siguiente no cambia nada, dura más
-        let mut espera: Option<(usize, Vec<u8>)> = None;
+        // los que esperan a comprimirse: si el siguiente al último no cambia nada, ese dura más
+        let mut esperan: Vec<Cuadro> = Vec::new();
+        let mut hist = Histograma::default();
         let dist = |a: [i32; 3], b: [i32; 3]| 2 * (a[0] - b[0]).pow(2) + 4 * (a[1] - b[1]).pow(2) + 3 * (a[2] - b[2]).pow(2);
-        for (num, c) in self.cuadros.iter().enumerate() {
+        let abre = |c: &Vec<u8>| -> Result<image::RgbaImage, String> {
+            let i = image::load_from_memory(c).map_err(|e| e.to_string())?.into_rgba8();
+            // (lo marcado como fondo se queda marcado: al encoger, el que manda es el píxel del centro)
+            Ok(if (w, h) == (self.ancho as usize, self.alto as usize) { i } else { encoge(&i, w as u32, h as u32) })
+        };
+        let mut abiertos = std::collections::VecDeque::new();
+        for num in 0..self.cuadros.len() {
             if !sigue(num as f32 / self.cuadros.len() as f32) {
                 return Err("cancelado".into());
             }
-            let i = image::load_from_memory(c).map_err(|e| e.to_string())?.into_rgba8();
-            // (lo marcado como fondo se queda marcado: al encoger, el que manda es el píxel del centro)
-            let d = if (w, h) == (self.ancho as usize, self.alto as usize) { i } else { encoge(&i, w as u32, h as u32) };
+            if abiertos.is_empty() {
+                // (todos menos el último: ese aún puede durar más)
+                comprime(&mut out, &mut esperan, 1, self.hueco);
+                if limite > 0 && out.len() > limite {
+                    return Ok(None);
+                }
+                let v: Vec<_> = self.cuadros[num..(num + TANDA).min(self.cuadros.len())].par_iter().map(abre).collect();
+                abiertos = v.into_iter().collect::<Result<_, _>>()?;
+            }
+            let Some(d) = abiertos.pop_front() else { break };
             let (mut x0, mut y0, mut x1, mut y1) = (w, h, 0, 0);
-            let (mut hist, mut fondos): (HashMap<u32, f32>, HashMap<[i32; 3], u32>) = Default::default();
+            let mut fondos: HashMap<[i32; 3], u32> = HashMap::new();
+            hist.vacia();
             for (q, p) in d.as_raw().chunks_exact(4).enumerate() {
                 cambia[q] = false;
                 if self.hueco && p[3] < 150 {
@@ -111,7 +177,7 @@ impl Gif {
                 if self.hueco {
                     // (entero y con paleta nueva: arrastrar los tonos de antes, o una paleta común, va más a tirones)
                     cambia[q] = true;
-                    *hist.entry(clave).or_default() += 1.0;
+                    hist.suma(clave, 1.0);
                     continue;
                 }
                 // (el fondo, casi sin tolerancia: con ella quedaban fantasmas donde había estado el Pokémon)
@@ -120,35 +186,40 @@ impl Gif {
                     (x0, x1, y0, y1) = (x0.min(x), x1.max(x), y0.min(y), y1.max(y));
                     if fondo {
                         *fondos.entry(c).or_default() += 1; // (el liso va reservado aparte)
-                        *hist.entry(clave).or_default() += if p[3] == 253 { 0.0 } else { 0.3 };
+                        hist.suma(clave, if p[3] == 253 { 0.0 } else { 0.3 });
                     } else {
-                        *hist.entry(clave).or_default() += 1.0;
+                        hist.suma(clave, 1.0);
                     }
                 }
             }
             if self.hueco {
                 (x0, y0, x1, y1) = (0, 0, w - 1, h - 1);
             } else if hist.is_empty() {
-                if let Some(e) = &mut espera {
-                    e.0 += pausa;
+                if let Some(e) = esperan.last_mut() {
+                    e.pausa += pausa;
                 }
                 continue;
             }
-            vuelca(&mut out, espera.take(), self.hueco);
             // los colores exactos del fondo, reservados: si la paleta los redondeara, el cuadro siguiente lo repintaría todo y daría un destello
             let mut exactos: Vec<([i32; 3], u32)> = fondos.into_iter().collect();
             exactos.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
             exactos.truncate(4);
             let mut pal = paleta(&hist, colores.min(255) - exactos.len());
             pal.extend(exactos.iter().map(|e| e.0));
-            let mut ya: HashMap<[i32; 3], u8> = HashMap::new();
+            // a cada tono, el suyo de la paleta
+            let junto = |c: [i32; 3]| (c[0] as u32) << 16 | (c[1] as u32) << 8 | c[2] as u32;
+            let mut ya: Mapa<u8> = Mapa::default();
+            let cuales = cambia.iter().zip(&obj).filter(|x| *x.0).map(|x| junto(*x.1));
+            cuales.for_each(|k| _ = ya.insert(k, 0));
+            let cerca = Cerca::nuevo(&pal.iter().map(|c| c.map(|v| v as f32)).collect::<Vec<_>>());
+            ya.par_iter_mut().for_each(|(k, v)| *v = cerca.de([k >> 16, k >> 8 & 255, k & 255].map(|x| x as f32)) as u8);
             let (aw, ah) = (x1 - x0 + 1, y1 - y0 + 1);
             let mut idx = vec![NADA; aw * ah];
             for y in 0..ah {
                 for x in 0..aw {
                     let q = (y + y0) * w + x + x0;
                     if cambia[q] {
-                        let c = *ya.entry(obj[q]).or_insert_with(|| (0..pal.len()).min_by_key(|j| dist(pal[*j], obj[q])).unwrap_or(0) as u8);
+                        let c = ya[&junto(obj[q])];
                         // (si el que hay ya se parece más que el mejor de esta paleta, se queda: cambiarlo a peor es lo que parpadea)
                         if !self.hueco && dist(visto[q], obj[q]) <= MEJORA * dist(pal[c as usize], obj[q]) {
                             continue;
@@ -162,23 +233,91 @@ impl Gif {
             [x0, y0, aw, ah].into_iter().for_each(|v| w16(&mut b, v));
             b.push(0x87);
             (0..256).for_each(|j| b.extend(pal.get(j).map_or([0; 3], |c| c.map(|v| v as u8))));
-            lzw(&idx, &mut b);
-            espera = Some((pausa, b));
-            if limite > 0 && out.len() > limite {
-                return Ok(None);
-            }
+            esperan.push(Cuadro { pausa, cabeza: b, idx });
         }
-        vuelca(&mut out, espera, self.hueco);
+        comprime(&mut out, &mut esperan, 0, self.hueco);
         out.push(0x3b);
         Ok((limite == 0 || out.len() < limite).then_some(out))
     }
 }
-fn vuelca(out: &mut Vec<u8>, e: Option<(usize, Vec<u8>)>, hueco: bool) {
-    if let Some((pausa, b)) = e {
+/// Comprime los que esperan, menos los últimos `deja`, y los añade en su orden.
+fn comprime(out: &mut Vec<u8>, esperan: &mut Vec<Cuadro>, deja: usize, hueco: bool) {
+    let n = esperan.len().saturating_sub(deja);
+    let hechos: Vec<(usize, Vec<u8>)> = esperan
+        .par_drain(..n)
+        .map(|mut c| {
+            lzw(&c.idx, &mut c.cabeza);
+            (c.pausa, c.cabeza)
+        })
+        .collect();
+    for (pausa, b) in hechos {
         out.extend([0x21, 0xf9, 4, if hueco { 9 } else { 5 }]);
         out.extend((pausa as u16).to_le_bytes());
         out.extend([NADA, 0]);
         out.extend(b);
+    }
+}
+
+/// Cuántas veces sale cada tono (a 7 bits por color). Un hueco para cada uno: son dos millones, y buscarlos costaba más que contarlos.
+#[derive(Default)]
+struct Histograma {
+    veces: Vec<f32>,
+    /// Los que han salido, aunque pesen cero.
+    cuales: Vec<u32>,
+    visto: Vec<u64>,
+}
+impl Histograma {
+    fn vacia(&mut self) {
+        if self.veces.is_empty() {
+            (self.veces, self.visto) = (vec![0.0; 1 << 21], vec![0; (1 << 21) / 64]);
+        }
+        for k in self.cuales.drain(..) {
+            self.veces[k as usize] = 0.0;
+            self.visto[k as usize / 64] = 0;
+        }
+    }
+    fn suma(&mut self, k: u32, x: f32) {
+        let (i, bit) = (k as usize, 1u64 << (k % 64));
+        if self.visto[i / 64] & bit == 0 {
+            self.visto[i / 64] |= bit;
+            self.cuales.push(k);
+        }
+        self.veces[i] += x;
+    }
+    fn is_empty(&self) -> bool {
+        self.cuales.is_empty()
+    }
+}
+
+/// Busca el color más parecido de una lista. Cada canal va en su fila, para que el procesador compare varios de golpe.
+struct Cerca {
+    n: usize,
+    c: [[f32; 256]; 3],
+}
+impl Cerca {
+    fn nuevo(v: &[[f32; 3]]) -> Cerca {
+        let mut c = [[0.0; 256]; 3];
+        v.iter().enumerate().for_each(|(i, x)| (0..3).for_each(|k| c[k][i] = x[k]));
+        Cerca { n: v.len(), c }
+    }
+    /// El primero de los más cercanos.
+    fn de(&self, x: [f32; 3]) -> usize {
+        let n = self.n.min(256);
+        let mut d = [0.0f32; 256];
+        let (a, b, c) = (&self.c[0][..n], &self.c[1][..n], &self.c[2][..n]);
+        for i in 0..n {
+            let (p, q, r) = (a[i] - x[0], b[i] - x[1], c[i] - x[2]);
+            d[i] = 2.0 * (p * p) + 4.0 * (q * q) + 3.0 * (r * r);
+        }
+        // (por tramos: así también se busca el menor de varios en varios)
+        let mut m = [f32::INFINITY; 8];
+        let trozos = d[..n].chunks_exact(8);
+        let resto = trozos.remainder().iter().fold(f32::INFINITY, |m, v| if *v < m { *v } else { m });
+        for t in trozos {
+            (0..8).for_each(|k| m[k] = if t[k] < m[k] { t[k] } else { m[k] });
+        }
+        let menor = m.into_iter().fold(resto, |m, v| if v < m { v } else { m });
+        d[..n].iter().position(|v| *v == menor).unwrap_or(0)
     }
 }
 
@@ -198,8 +337,9 @@ fn encoge(i: &image::RgbaImage, w: u32, h: u32) -> image::RgbaImage {
 }
 
 /// Los colores que mejor cubren un histograma: se parte la caja de más varianza y luego cada color va al centro de lo que le toca.
-fn paleta(hist: &HashMap<u32, f32>, colores: usize) -> Vec<[i32; 3]> {
-    let mut real: Vec<([f32; 3], f32, u32)> = hist.iter().map(|(k, n)| ([(k >> 14 & 127) as f32, (k >> 7 & 127) as f32, (k & 127) as f32], *n, *k)).collect();
+fn paleta(hist: &Histograma, colores: usize) -> Vec<[i32; 3]> {
+    let mut real: Vec<([f32; 3], f32, u32)> =
+        hist.cuales.iter().map(|k| ([(k >> 14 & 127) as f32, (k >> 7 & 127) as f32, (k & 127) as f32], hist.veces[*k as usize], *k)).collect();
     real.sort_by_key(|x| x.2); // (el mismo GIF cada vez)
     // (un color pesa como mucho 1/48: el fondo, que lo ocupa casi todo, se llevaba la paleta)
     let tope = (real.iter().map(|x| x.1).sum::<f32>() / 48.0).max(1.0);
@@ -241,9 +381,11 @@ fn paleta(hist: &HashMap<u32, f32>, colores: usize) -> Vec<[i32; 3]> {
     let mut cen: Vec<[f32; 3]> = cajas.iter().map(|c| c.m).collect();
     for _ in 0..5 {
         let mut sum = vec![[0.0f32; 4]; cen.len()];
-        for (x, n, _) in &real {
-            let d = |p: &[f32; 3]| 2.0 * (p[0] - x[0]).powi(2) + 4.0 * (p[1] - x[1]).powi(2) + 3.0 * (p[2] - x[2]).powi(2);
-            let j = (0..cen.len()).map(|j| (d(&cen[j]), j)).min_by(|a, b| a.0.total_cmp(&b.0)).unwrap().1;
+        // (buscar, entre todos; sumar, en orden: el resultado no depende de los núcleos que haya)
+        let cerca = Cerca::nuevo(&cen);
+        let suyos: Vec<u8> = real.par_iter().with_min_len(512).map(|x| cerca.de(x.0) as u8).collect();
+        for ((x, n, _), j) in real.iter().zip(suyos) {
+            let j = j as usize;
             let w = n.sqrt(); // (lo raro también cuenta)
             (0..3).for_each(|k| sum[j][k] += x[k] * w);
             sum[j][3] += w;
@@ -259,7 +401,17 @@ fn lzw(idx: &[u8], out: &mut Vec<u8>) {
     const BORRA: u32 = 256;
     const FIN: u32 = 257;
     out.push(8);
-    let mut tabla: HashMap<u32, u32> = HashMap::with_capacity(4096);
+    // (una tabla de 8192 huecos, que nunca pasa de la mitad llena: al chocar, el siguiente libre)
+    const HUECOS: usize = 8192;
+    const LIBRE: u32 = u32::MAX;
+    let mut tabla = vec![(LIBRE, 0u32); HUECOS];
+    let sitio = |tabla: &[(u32, u32)], clave: u32| {
+        let mut i = (clave.wrapping_mul(0x9e37_79b1) >> 19) as usize;
+        while tabla[i].0 != clave && tabla[i].0 != LIBRE {
+            i = (i + 1) % HUECOS;
+        }
+        i
+    };
     let (mut tam, mut sig) = (9, FIN + 1);
     let (mut acc, mut nb) = (0u32, 0);
     let mut b: Vec<u8> = Vec::with_capacity(idx.len() / 4);
@@ -276,20 +428,21 @@ fn lzw(idx: &[u8], out: &mut Vec<u8>) {
     let mut pre = idx[0] as u32;
     for k in &idx[1..] {
         let clave = pre << 8 | *k as u32;
-        if let Some(c) = tabla.get(&clave) {
-            pre = *c;
+        let i = sitio(&tabla, clave);
+        if tabla[i].0 == clave {
+            pre = tabla[i].1;
             continue;
         }
         emite(pre, tam);
         if sig < 4096 {
-            tabla.insert(clave, sig);
+            tabla[i] = (clave, sig);
             sig += 1;
             if sig > 1 << tam && tam < 12 {
                 tam += 1;
             }
         } else {
             emite(BORRA, tam);
-            tabla.clear();
+            tabla.fill((LIBRE, 0));
             (tam, sig) = (9, FIN + 1);
         }
         pre = *k as u32;

@@ -70,6 +70,17 @@ fn tecnica(s: &str) -> bool {
         || ["new", "expressions", "shock", "ground_idle", "idle", "battle_idle"].contains(&s.as_str())
 }
 
+/// La pose de `esta` que se llama como la que en `otra` usa esa animación: el Tajo de la shiny, en vez del de la normal.
+pub fn la_suya(otra: &Skin, esta: &Skin, anim: &str) -> Option<String> {
+    let mias = poses(esta);
+    let usa = |p: &Pose| p.anim.as_deref() == Some(anim);
+    if mias.iter().any(usa) {
+        return Some(anim.into());
+    }
+    let n = poses(otra).into_iter().find(usa)?.nombre;
+    mias.into_iter().find(|p| p.nombre == n)?.anim
+}
+
 /// Las poses de un Pokémon. En las que no son un bucle, el instante más expresivo: el medio.
 pub fn poses(s: &Skin) -> Vec<Pose> {
     let (pie, lucha) = (s.postura("standing"), s.postura("battle"));
@@ -84,8 +95,10 @@ pub fn poses(s: &Skin) -> Vec<Pose> {
         out.push(Pose { nombre, postura: "standing", anim: Some(clip.into()), t, bucle: c.bucle });
     };
     for (k, n) in POSES {
+        // (la que diga su poser: una shiny puede traer sus ataques y llevar también los de la normal, que se llaman igual)
+        let dicha = s.accion(pie.as_ref().or(lucha.as_ref()), k).map(|x| x.0).filter(|n| s.clip(n).is_some());
         let suyo = s.clips.iter().find(|c| corto(&c.nombre) == *k).map(|c| c.nombre.clone());
-        if let Some(c) = suyo.or_else(|| s.accion(pie.as_ref().or(lucha.as_ref()), k).map(|x| x.0)) {
+        if let Some(c) = dicha.clone().filter(|n| corto(n) == *k).or(suyo).or(dicha) {
             mete(&mut out, &c, n.to_string());
         }
     }

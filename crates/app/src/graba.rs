@@ -293,8 +293,16 @@ fn tanda(m: &mut Motor, e: &Encargo, t: &Tanda, sigue: Sigue, abre: Abre) -> Res
             let nombre = [Some(f.corto()), de, shiny.then(|| "shiny".to_string())].into_iter().flatten().collect::<Vec<_>>().join(" ");
             let una = || -> Result<Imagen, String> {
                 let s = if shiny && normal.shiny_aparte { abre(&f.fuente, true)? } else { normal.clone() };
-                let a =
-                    Actor { fuente: f.fuente.clone(), shiny, traje, animado: false, anim: suya(&s, &a0.anim), cara: suya(&s, &a0.cara), base: suya(&s, &a0.base), ..a0.clone() };
+                let a = Actor {
+                    fuente: f.fuente.clone(),
+                    shiny,
+                    traje,
+                    animado: false,
+                    anim: suya(&normal, &a0.anim).map(|n| crate::poses::la_suya(&normal, &s, &n).unwrap_or(n)),
+                    cara: suya(&s, &a0.cara),
+                    base: suya(&s, &a0.base),
+                    ..a0.clone()
+                };
                 let otro = |x: &(Actor, Arc<Skin>)| (Actor { animado: false, ..x.0.clone() }, x.1.clone());
                 let r: Reparto = e.reparto.iter().map(|x| if x.0.id == a.id { (a.clone(), s.clone()) } else { otro(x) }).collect();
                 let fs = figuras(&r);

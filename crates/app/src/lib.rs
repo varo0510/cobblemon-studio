@@ -11,6 +11,7 @@ mod paneles;
 pub mod poses;
 pub mod pulso;
 mod reloj;
+pub mod ritmo;
 pub mod tema;
 #[allow(clippy::approx_constant)]
 mod trazos;
@@ -37,6 +38,7 @@ use motor::{Motor, Vivo};
 use nombres::Ficha;
 use obrero::{Clave, EnUso, Hecho, Mini, Obrero, Para, Reparto};
 use pulso::Pulso;
+use ritmo::Ritmo;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -224,6 +226,9 @@ pub struct App {
     cambio: Instant,
     falta_pintar: bool,
     lienzo: Option<TextureId>,
+    /// La imagen que tiene enganchada.
+    lienzo_de: Option<wgpu::Texture>,
+    ritmo: Ritmo,
     tam_vista: (u32, u32),
 
     pub abierto: Option<Apartado>,
@@ -328,6 +333,8 @@ impl App {
             cambio: Instant::now(),
             falta_pintar: true,
             lienzo: None,
+            lienzo_de: None,
+            ritmo: Ritmo::nuevo(),
             tam_vista: (1, 1),
             abierto: Some(Apartado::Pokemon),
             lado: None,
@@ -767,6 +774,7 @@ impl App {
     fn vuelve(&mut self, ctx: &egui::Context) {
         let ya = ctx.input(|i| i.focused);
         if ya && !self.delante {
+            self.ritmo.hz = ritmo::hz_de_la_pantalla(); // (puede haberla cambiado)
             self.mios = self.datos.fondos();
             if self.fondo_mal.take().is_some() {
                 self.falta_pintar = true;
@@ -798,6 +806,16 @@ impl App {
         }
         if faltan {
             return;
+        }
+        // (si la shiny es otro modelo, sus ataques pueden ser otros, con sus partículas: el elegido pasa a ser el suyo)
+        let cambian: Vec<(u32, String)> = e.actores.iter().filter_map(|a| Some((a.id, self.anim_de_esta(a)?))).collect();
+        if !cambian.is_empty() {
+            self.h.anota(|e| {
+                for (id, n) in cambian {
+                    e.actores.iter_mut().filter(|a| a.id == id).for_each(|a| a.anim = Some(n.clone()));
+                }
+            });
+            return self.sincroniza(forma);
         }
         let mut antes = std::mem::take(&mut self.figuras);
         for a in &e.actores {
@@ -839,6 +857,13 @@ impl App {
         }
     }
 
+    /// Si lleva un ataque de la otra versión (la normal o la shiny, cuando son modelos distintos), cuál es el de esta.
+    fn anim_de_esta(&self, a: &Actor) -> Option<String> {
+        let k = self.clave(a);
+        let (esta, otra) = (self.skins.get(&k)?, self.skins.get(&(k.0.clone(), !k.1))?);
+        poses::la_suya(otra, esta, a.anim.as_ref()?).filter(|n| Some(n) != a.anim.as_ref())
+    }
+
     /// Pinta la vista al tamaño que toca. Da la imagen para la pantalla.
     fn pinta_vista(&mut self, ctx: &egui::Context, w: u32, h: u32) -> Option<TextureId> {
         let forma = w as f64 / h as f64;
@@ -852,24 +877,33 @@ impl App {
         }
         self.sincroniza(forma);
         let dt = ctx.input(|i| i.stable_dt).min(0.1) as f64;
-        let mut anima = false;
-        if self.guardar.va.is_none() {
+        let ahora = Instant::now();
+        let anima = self.guardar.va.is_none() && self.figuras.iter().any(|f| f.actor.animado);
+        // (la ventana se dibuja también al mover el ratón, y a lo que dé la pantalla: lo que se mueve va a su ritmo)
+        let paso = if anima { self.ritmo.toca(ahora, self.delante) } else { None };
+        if let Some(paso) = paso {
             for f in self.figuras.iter_mut().filter(|f| f.actor.animado) {
-                let t = f.t + dt;
+                let t = f.t + paso;
                 f.avanza(t);
-                anima = true;
             }
         }
+        if anima {
+            ctx.request_repaint_after(self.ritmo.falta(ahora));
+        } else {
+            self.ritmo.para();
+        }
         self.pulso.moviendose.store(anima, Relaxed);
-        let cambia = self.falta_pintar || anima;
+        let cambia = self.falta_pintar || paso.is_some();
+        let detalle = if anima { self.ritmo.detalle() } else { 1.0 };
+        let (w, h) = ((w as f64 * detalle).round() as u32, (h as f64 * detalle).round() as u32);
         let reposo = Duration::from_millis(140);
         // (quieto un momento, se va afinando hasta ser la foto)
-        if cambia || self.cambio.elapsed() >= reposo {
+        if cambia || (!anima && self.cambio.elapsed() >= reposo) {
             let e = self.pintable(self.pintada.clone().unwrap_or_default());
             match self.motor.vista(&mut self.vivo, &e, &self.figuras, w, h, cambia) {
                 Ok(quedan) => {
                     self.falta_pintar = false;
-                    if quedan || anima {
+                    if quedan && !anima {
                         ctx.request_repaint();
                     }
                 }
@@ -884,16 +918,17 @@ impl App {
                     }
                 }
             }
-            if let Some(t) = self.vivo.textura() {
+            if let Some(t) = self.vivo.textura().filter(|t| self.lienzo_de.as_ref() != Some(t)) {
                 let v = t.create_view(&Default::default());
                 let mut r = self.rs.renderer.write();
                 match self.lienzo {
                     Some(id) => r.update_egui_texture_from_wgpu_texture(&self.rs.device, &v, wgpu::FilterMode::Linear, id),
                     None => self.lienzo = Some(r.register_native_texture(&self.rs.device, &v, wgpu::FilterMode::Linear)),
                 }
+                self.lienzo_de = Some(t.clone());
             }
         }
-        if !self.vivo.acabada() {
+        if !anima && !self.vivo.acabada() {
             ctx.request_repaint_after(reposo);
         }
         // la interfaz se tiñe del Pokémon

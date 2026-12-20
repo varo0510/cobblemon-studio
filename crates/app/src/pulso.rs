@@ -28,11 +28,15 @@ pub fn vigila(ctx: egui::Context, p: &Arc<Pulso>, ventana: isize, registro: Path
     use windows::Win32::UI::WindowsAndMessaging::{IsIconic, IsWindow};
     let p = Arc::downgrade(p);
     let espera = |ms| std::thread::sleep(Duration::from_millis(ms));
+    let cuenta = std::env::var_os("ESTUDIO_CUENTA"); // (para medir lo que gasta: `pruebas/gasto.py`)
     let hilo = move || {
         let h = HWND(ventana as _);
         loop {
             let Some(q) = p.upgrade() else { return };
             let antes = q.pasadas.load(Relaxed);
+            if let Some(c) = &cuenta {
+                let _ = std::fs::write(c, antes.to_string());
+            }
             let parada = || q.debe() && q.pasadas.load(Relaxed) == antes;
             espera(800);
             if !unsafe { IsWindow(Some(h)) }.as_bool() {

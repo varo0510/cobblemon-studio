@@ -17,6 +17,7 @@ eframe = { version = "0.38", default-features = false, features = ["wgpu", "defa
 raw-window-handle = "0.6"
 minisign-verify = "0.2"
 base64 = "0.22"
+rayon.workspace = true
 ureq.workspace = true
 rfd = { version = "0.18", default-features = false }
 [target.'cfg(windows)'.dependencies]

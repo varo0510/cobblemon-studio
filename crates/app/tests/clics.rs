@@ -1109,3 +1109,37 @@ fn tanda_de_verdad() {
     b.retrata("33 tanda de verdad");
     assert!(n >= cuantas / 2);
 }
+
+/// Si la shiny es otro modelo con sus propios ataques, el elegido pasa a ser el suyo: si no, salía con las partículas de la normal.
+#[test]
+fn la_shiny_ataca_con_lo_suyo() {
+    let Some(mut b) = banco("shiny aparte") else { return };
+    let d = b.raiz.join("pack");
+    let pon = |r: &str, t: String| escribe(&d.join("assets/cobblemon/bedrock/pokemon").join(r), t.as_bytes()).unwrap();
+    for n in ["bicho", "bicho_shiny"] {
+        pon(&format!("models/{n}.geo.json"), r#"{"minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"body","cubes":[{"origin":[-5,0,-6],"size":[10,16,12],"uv":[0,0]}]}]}]}"#.into());
+        let clip = |c: &str| format!(r#""animation.{n}.{c}":{{"loop":true,"animation_length":1,"bones":{{"body":{{"rotation":[0,10,0]}}}}}}"#);
+        pon(&format!("animations/{n}.animation.json"), format!(r#"{{"animations":{{{},{}}}}}"#, clip("ground_idle"), clip("special")));
+        pon(
+            &format!("posers/{n}.json"),
+            format!(
+                r#"{{"rootBone":"body","animations":{{"special":"q.bedrock_primary('{n}', 'special')"}},"poses":{{"standing":{{"poseTypes":["STAND"],"animations":["q.bedrock('{n}', 'ground_idle')"]}}}}}}"#
+            ),
+        );
+    }
+    let v = |a: &str, n: &str| format!(r#"{{"aspects":[{a}],"model":"cobblemon:{n}.geo","poser":"cobblemon:{n}","texture":"cobblemon:textures/no.png"}}"#);
+    pon("resolvers/0_bicho.json", format!(r#"{{"species":"cobblemon:bicho","order":0,"variations":[{},{}]}}"#, v("", "bicho"), v("\"shiny\"", "bicho_shiny")));
+    b.h.state_mut().0.pon(lector::skin::Origen::Pack { raiz: d, especie: "bicho".into(), aspecto: String::new() }, false, false);
+    b.espera("el bicho", |b| b.nombres()[0].contains("bicho"));
+    b.al_dia();
+    b.elige("Pose", "Ataque especial");
+    let anim = |b: &Banco| b.a().h.estado().actores[0].anim.clone().unwrap();
+    assert_eq!(anim(&b), "animation.bicho.special");
+    b.pulsa("Pokémon");
+    b.pulsa("Shiny");
+    b.al_dia();
+    b.espera("el ataque de la shiny", |b| anim(b) == "animation.bicho_shiny.special");
+    b.pulsa("Shiny");
+    b.al_dia();
+    b.espera("el de la normal", |b| anim(b) == "animation.bicho.special");
+}
