@@ -144,7 +144,8 @@ fn parte_poser(s: &str) -> Option<(String, Junta)> {
 }
 /// ¿Se cumple para un Pokémon quieto en el suelo? Lo que no se sabe (montado, en el aire…) es que no; lo que no se entiende, que sí.
 fn quieto(v: &Value) -> bool {
-    let una = |s: &str| compila(s, Tabla::Animacion, &|_, _| None).is_none_or(|e| e.valor(&mut Quieto) != 0.0);
+    // (ya lleva un rato ahí: lo que solo dura sus primeros segundos, como salir de la Poké Ball, ha pasado)
+    let una = |s: &str| compila(s, Tabla::Animacion, &|p, n| (p == "query" && matches!(n, "anim_time" | "life_time")).then_some(1)).is_none_or(|e| e.valor(&mut Quieto) != 0.0);
     match v {
         Value::Bool(b) => *b,
         Value::String(s) => una(s),
@@ -154,8 +155,8 @@ fn quieto(v: &Value) -> bool {
 }
 struct Quieto;
 impl Entorno for Quieto {
-    fn var(&mut self, _: u16) -> f64 {
-        0.0
+    fn var(&mut self, id: u16) -> f64 {
+        if id == 1 { 1000.0 } else { 0.0 }
     }
 }
 /// Animaciones que suenan ahora: escritas tal cual, o con su condición.
@@ -298,7 +299,12 @@ impl Skin {
             .or_else(|| p.iter().find(|x| x.1.vale && suya(x)))
             .or_else(|| p.iter().find(suya))
             .or_else(|| p.iter().find(|x| que == "battle" && x.1.batalla))?;
-        let clips = pose.animaciones.iter().filter_map(|s| parte_poser(s)).map(|x| x.0).filter(|c| self.clip(c).is_some()).collect();
+        let mut clips: Vec<String> = pose.animaciones.iter().filter_map(|s| parte_poser(s)).map(|x| x.0).filter(|c| self.clip(c).is_some()).collect();
+        // (en el juego, la que no es un bucle se acaba y deja de notarse. Si no hay otra se queda: sin ella estaría con los brazos en cruz)
+        let sigue = |c: &String| self.clip(c).is_some_and(|c| c.bucle || c.sin_fin);
+        if clips.iter().any(sigue) {
+            clips.retain(sigue);
+        }
         Some(Postura { nombre, clips, pose })
     }
 
@@ -872,6 +878,14 @@ mod pruebas {
         let p = Poser::de_serie(&ns, poses.as_object());
         let clips: Vec<String> = p.poses[0].1.animaciones.iter().filter_map(|s| parte_poser(s)).map(|x| x.0[12..].to_string()).collect();
         clips.join("+")
+    }
+
+    /// Lo que solo dura los primeros segundos (salir de la Poké Ball) no se queda puesto.
+    #[test]
+    fn lo_del_principio_ya_ha_pasado() {
+        assert!(!quieto(&j!("q.anim_time < 3.5")) && quieto(&j!("q.anim_time > 3.5")) && quieto(&j!("!q.in_battle")));
+        let sale = j!([{"animation": "q.bedrock('x', 'sale')", "condition": "q.anim_time < 3.5"}, "q.bedrock('x', 'ground_idle')"]);
+        assert_eq!(ya(&sale), ["q.bedrock('x', 'ground_idle')"]);
     }
 
     #[test]

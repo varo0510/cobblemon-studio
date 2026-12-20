@@ -139,3 +139,45 @@ fn el_bucle_enlaza() {
     f.funde(1.0, 1.0);
     assert!(lejos(&f) < 1e-6);
 }
+
+/// Lo escrito hacia arriba sube; lo escrito hacia la derecha sale hacia la izquierda, y el sitio de donde nace no: como en el juego.
+#[test]
+fn las_particulas_suben() {
+    let nace = |forma: &str, aparta: [f64; 3], dir: &str| {
+        let d = std::env::temp_dir().join(format!("motor_sube_{}_{forma}_{}", std::process::id(), dir.len()));
+        let base = d.join("assets/cobblemon/bedrock/pokemon");
+        let geo = r#"{"minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"body","pivot":[0,0,0],"locators":{"punto":[0,0,0]},"cubes":[{"origin":[-5,0,-6],"size":[10,16,12],"uv":[0,0]}]}]}]}"#;
+        let anim = r#"{"animations":{"animation.bicho.ground_idle":{"loop":true,"animation_length":10,"bones":{"body":{"rotation":[0,0,0]}},"particle_effects":{"0.0":{"effect":"chispa","locator":"punto"}}}}}"#;
+        let poser = r#"{"rootBone":"body","poses":{"standing":{"poseTypes":["STAND"],"animations":["q.bedrock('bicho', 'ground_idle')"]}}}"#;
+        let resolver = r#"{"species":"cobblemon:bicho","order":0,"variations":[{"aspects":[],"model":"cobblemon:bicho.geo","poser":"cobblemon:bicho","texture":"cobblemon:textures/no.png"}]}"#;
+        let efecto = format!(
+            r#"{{"particle_effect":{{"description":{{"identifier":"cobblemon:chispa","basic_render_parameters":{{"material":"particles_alpha","texture":"textures/particles/no"}}}},"components":{{"minecraft:emitter_rate_instant":{{"num_particles":1}},"minecraft:emitter_lifetime_once":{{"active_time":1}},"minecraft:emitter_shape_{forma}":{{"offset":{aparta:?}{dir}}},"minecraft:particle_initial_speed":4,"minecraft:particle_motion_dynamic":{{}},"minecraft:particle_lifetime_expression":{{"max_lifetime":5}},"minecraft:particle_appearance_billboard":{{"size":[0.1,0.1],"facing_camera_mode":"rotate_xyz","uv":{{"texture_width":1,"texture_height":1,"uv":[0,0],"uv_size":[1,1]}}}}}}}}}}"#
+        );
+        for (n, b) in [
+            ("models/bicho.geo.json", geo),
+            ("animations/bicho.animation.json", anim),
+            ("posers/bicho.json", poser),
+            ("resolvers/0_bicho.json", resolver),
+            ("../particles/chispa.particle.json", &efecto),
+        ] {
+            escribe(&base.join(n), b.as_bytes()).unwrap();
+        }
+        std::fs::create_dir_all(base.join("../../textures/particles")).unwrap();
+        std::fs::write(base.join("../../textures/particles/no.png"), include_bytes!("naranja.png")).unwrap();
+        let o = Origen::Pack { raiz: d.clone(), especie: "bicho".into(), aspecto: String::new() };
+        let s = Arc::new(Biblioteca::nueva(Indice::default(), Almacen::Vacio).abre(&o, false).unwrap());
+        let mut f = Figura::nueva(Actor { animado: true, t: 0.0, ..Actor::nuevo(1, o) }, s);
+        (1..=10).for_each(|i| f.avanza(i as f64 * 0.05));
+        let _ = std::fs::remove_dir_all(&d);
+        let p = f.particulas.as_ref().expect("la skin trae partículas");
+        p.cuadros(&f.en, glam::DVec3::Z * 100.0, glam::DQuat::IDENTITY).last().expect("algo en el aire").sitio
+    };
+    // medio segundo después, a 4 por segundo, ha subido; y desde donde dice el sitio
+    let sube = nace("point", [0.0, 0.0, 0.0], r#","direction":[0,1,0]"#);
+    assert!(sube.y > 5.0 && sube.x.abs() < 0.1, "{sube}");
+    let arriba = nace("point", [0.0, 1.0, 0.0], r#","direction":[0,0,1]"#);
+    assert!(arriba.y > 5.0, "{arriba}");
+    // (en la escena, la X del modelo va reflejada)
+    let (sitio, lado) = (nace("point", [1.0, 0.0, 0.0], r#","direction":[0,0,1]"#), nace("point", [0.0, 0.0, 0.0], r#","direction":[1,0,0]"#));
+    assert!(sitio.x < -5.0 && lado.x > 5.0, "{sitio} {lado}");
+}

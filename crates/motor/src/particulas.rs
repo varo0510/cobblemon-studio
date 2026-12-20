@@ -506,9 +506,11 @@ impl Simulador {
         }
         let vel = dir * v(&c.velocidad, &d);
         d.vida = v(&c.vida, &d);
-        // Cobblemon da la vuelta a la X y la Y del emisor; aquí la X ya va reflejada. Y si el punto va girado, todo gira con él
-        let a_escena = |p: DVec3| q * (DVec3::new(p.x, -p.y, p.z) * U * self.escala);
-        let (o, vel) = (a_escena(lp), a_escena(vel));
+        // Hacia arriba es la Y positiva: `PosableModel.updateLocators` da media vuelta al modelo y `LocatorAccess.update`, otra a cada punto.
+        // La X (que aquí va reflejada): la del sitio la compensan las formas del juego; la de una dirección escrita a mano no la compensa
+        // nadie, y sale hacia el otro lado. Y si el punto va girado, todo gira con él
+        let a_escena = |p: DVec3, x: f64| q * (DVec3::new(p.x * x, p.y, p.z) * U * self.escala);
+        let (o, vel) = (a_escena(lp, -1.0), a_escena(vel, if c.dir.is_some() { 1.0 } else { -1.0 }));
         trozo(c, &d, azar); // (gasta el mismo azar que la app de siempre)
         let mut v = |f: &F| f.0.valor(&mut En { d: &d, curvas: &c.curvas, azar });
         let (giro, giro_vel) = (v(&c.giro), v(&c.giro_vel));
@@ -563,7 +565,8 @@ impl Simulador {
                     // su sitio lo dice una fórmula, respecto al emisor
                     let w = DVec3::from(ruta.each_ref().map(&mut v));
                     let (centro, q) = punto_en(en, &p.punto);
-                    p.pos = centro + nace + q * (DVec3::new(w.x, -w.y, w.z) * ue);
+                    // (como una dirección: `ParametricParticleMotion` no le compensa la X)
+                    p.pos = centro + nace + q * (w * ue);
                     if let Some(g) = &c.ruta_giro {
                         p.giro = v(g);
                     }

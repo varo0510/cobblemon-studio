@@ -414,7 +414,8 @@ impl Motor {
                 let dos = c.translucida && !c.brilla && !c.solo_delante;
                 let tex = c.shiny.as_ref().filter(|_| shiny).unwrap_or(&c.normal).en(t).clone();
                 let modo = Modo { mezcla: Mezcla::Normal, profundidad: false, dos_caras: dos, muestras };
-                capas.push((if c.brilla { 2 } else { 3 }, ms.len()));
+                // (en el orden de la lista, como el juego: cada capa entera, y encima la siguiente)
+                capas.push((2 + capas.len() as i32, ms.len()));
                 ms.push(Material {
                     modo,
                     textura: tex,
@@ -444,7 +445,7 @@ impl Motor {
             if ms.last().is_none_or(|m| m.modo != modo || m.u != u || !Arc::ptr_eq(&m.textura, &c.textura)) {
                 ms.push(Material { modo, textura: c.textura.clone(), u });
             }
-            piezas.push(((5, -hondo(c.sitio), num), ms.len() - 1, *b, &CUADRO));
+            piezas.push(((i32::MAX, -hondo(c.sitio), num), ms.len() - 1, *b, &CUADRO));
             num += 1;
         }
         piezas.sort_by(|(a, ..), (b, ..)| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));

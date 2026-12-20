@@ -12,15 +12,15 @@ use lector::Res;
 use lector::fuente::{Almacen, Imagen};
 use lector::indice::Indice;
 use lector::paquete::Modelos;
-use lector::skin::Biblioteca;
+use lector::skin::{Biblioteca, Origen, Skin};
 use motor::escena::Escena;
 use motor::posa::Figura;
 use motor::{Motor, Pedido};
 use rayon::prelude::*;
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::mpsc::sync_channel;
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 #[derive(Deserialize)]
@@ -38,8 +38,30 @@ fn lee<T: for<'a> Deserialize<'a>>(p: &Path) -> Res<T> {
 fn guarda(p: &Path, i: &Imagen) -> Res<()> {
     image::save_buffer(p, &i.rgba, i.w, i.h, image::ColorType::Rgba8).map_err(|e| format!("{}: {e}", p.display()))
 }
-fn abre(b: &Biblioteca, e: &Escena) -> Res<Vec<Figura>> {
-    e.actores.iter().map(|a| Ok(Figura::nueva(a.clone(), Arc::new(b.abre(&a.fuente, a.shiny)?)))).collect()
+/// Las últimas que se han abierto: en un GIF son cien fotos de la misma, y abrirla es casi todo el tiempo.
+#[derive(Default)]
+struct Abiertas(Mutex<Vec<(Origen, bool, Arc<OnceLock<Res<Arc<Skin>>>>)>>);
+impl Abiertas {
+    fn abre(&self, b: &Biblioteca, fuente: &Origen, shiny: bool) -> Res<Arc<Skin>> {
+        // (el turno es solo para buscarla: abrir dos distintas va a la vez; y la misma, una vez)
+        let suya = {
+            let mut ya = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            match ya.iter().position(|x| x.0 == *fuente && x.1 == shiny) {
+                Some(i) => ya[i].2.clone(),
+                None => {
+                    if ya.len() >= 16 {
+                        ya.remove(0);
+                    }
+                    ya.push((fuente.clone(), shiny, Arc::default()));
+                    ya[ya.len() - 1].2.clone()
+                }
+            }
+        };
+        suya.get_or_init(|| b.abre(fuente, shiny).map(Arc::new)).clone()
+    }
+}
+fn abre(b: &Biblioteca, ya: &Abiertas, e: &Escena) -> Res<Vec<Figura>> {
+    e.actores.iter().map(|a| Ok(Figura::nueva(a.clone(), ya.abre(b, &a.fuente, a.shiny)?))).collect()
 }
 
 /// Dónde están cada hueso y cada partícula, para compararlo con la app de siempre.
@@ -70,10 +92,11 @@ fn lista(b: &Biblioteca, motor: &mut Motor, pasadas: u32, casos: Vec<Caso>, dir:
     // leer y guardar, entre todos los hilos; pintar, de una en una
     let (manda, llegan) = sync_channel::<(Caso, Res<Vec<Figura>>)>(16);
     let mut mal = Vec::new();
+    let ya = &Abiertas::default();
     rayon::scope(|s| {
         s.spawn(move |_| {
             casos.into_par_iter().for_each_with(manda, |m, c| {
-                let f = abre(b, &c.escena);
+                let f = abre(b, ya, &c.escena);
                 let _ = m.send((c, f));
             })
         });
@@ -125,7 +148,7 @@ fn todo() -> Res<bool> {
     };
     if let ["datos", casos, id] = a[..] {
         let c = lee::<Vec<Caso>>(Path::new(casos))?.into_iter().find(|c| c.id == id).ok_or("no está ese caso")?;
-        println!("{}", datos(&abre(&b, &c.escena)?));
+        println!("{}", datos(&abre(&b, &Abiertas::default(), &c.escena)?));
         return Ok(true);
     }
     let mut motor = Motor::nuevo(floja)?;
@@ -136,7 +159,7 @@ fn todo() -> Res<bool> {
         [escena, salida, ref tam @ ..] => {
             let lado = |i: usize, d: u32| tam.get(i).map_or(Ok(d), |x| x.parse().map_err(|_| format!("«{x}» no es un tamaño")));
             let e: Escena = lee(Path::new(escena))?;
-            let i = motor.foto(&e, &abre(&b, &e)?, &Pedido { pasadas, ..Pedido::nuevo(lado(0, 1600)?, lado(1, 900)?) })?;
+            let i = motor.foto(&e, &abre(&b, &Abiertas::default(), &e)?, &Pedido { pasadas, ..Pedido::nuevo(lado(0, 1600)?, lado(1, 900)?) })?;
             guarda(Path::new(salida), &i)?;
         }
         _ => return Err("uso: foto <escena.json> <salida.png> [ancho alto] · foto lista <lista.json> <carpeta> · foto compara <antes> <ahora>".into()),
