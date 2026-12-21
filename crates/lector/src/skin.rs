@@ -116,7 +116,7 @@ pub struct Skin {
     /// Opacidad desde la que se ve un píxel: el 10 %, como el juego, salvo que el modelo pida otra cosa.
     pub corte: f32,
     pub particulas: Vec<(String, Value)>,
-    /// La shiny de esta skin es otro modelo: hay que leerla aparte.
+    /// La shiny de esta skin tiene otro modelo u otras animaciones: hay que leerla aparte.
     pub shiny_aparte: bool,
     /// Solo existe en shiny: se pone ya así.
     pub solo_shiny: bool,
@@ -127,6 +127,8 @@ static BEDROCK: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"^\s*(?:(?:q|query)\.)?bedrock(_primary|_stateful)?\(\s*['"]?([^'",()]+?)['"]?\s*,\s*['"]?([^'",()]+?)['"]?\s*[,)]"#).unwrap());
 /// Cualquier forma de nombrar una animación: `q.bedrock('grupo', …)`, `q.bedrock_quirk('grupo', …)`…
 static GRUPO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"bedrock\w*\(\s*\\?['"]?([^'",()\\]+?)\\?['"]?\s*,"#).unwrap());
+/// Grupo y animación: `q.bedrock_primary('x', 'tajo', …)` → `x`, `tajo`
+static NOMBRADA: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"bedrock\w*\(\s*\\?['"]?([^'",()\\]+?)\\?['"]?\s*,\s*\\?['"]?([^'",()\\]+?)\\?['"]?\s*[,)]"#).unwrap());
 /// El nombre de un archivo, sin carpetas ni terminaciones: `a/farigiraf.animation.json` → `farigiraf`
 fn raiz_de(r: &str) -> &str {
     r.rsplit('/').next().unwrap_or(r).split('.').next().unwrap_or("")
@@ -386,7 +388,7 @@ impl Biblioteca {
         Biblioteca { indice, almacen, album: Album::default() }
     }
 
-    /// `shiny`: solo cambia algo si esa skin tiene otro modelo para su shiny.
+    /// `shiny`: solo cambia algo si esa skin tiene otro modelo u otras animaciones para su shiny.
     pub fn abre(&self, o: &Origen, shiny: bool) -> Res<Skin> {
         match o {
             Origen::Cobblemon { geo, nombre } => self.de_cobblemon(geo, nombre),
@@ -517,9 +519,10 @@ impl Biblioteca {
             (out, capas)
         };
         let (normal, con) = (junta(false), junta(true));
-        let modelo_de = |j: &Junto| j.0.get("model").cloned();
-        let shiny_aparte = !shiny && modelo_de(&con).is_some() && modelo_de(&con) != modelo_de(&normal);
-        let (n, capas_n) = if shiny { con.clone() } else { normal };
+        // (otro modelo, o el mismo con otro poser: sus ataques, sus partículas)
+        let shiny_aparte = !shiny && ["model", "poser"].iter().any(|k| con.0.get(*k).is_some_and(|x| Some(x) != normal.0.get(*k)));
+        let la_shiny = shiny;
+        let (n, capas_n) = if la_shiny { con.clone() } else { normal };
         let crudo = |k: &str| n.get(k).and_then(Value::as_str).unwrap_or("");
         let texto = |k: &str| sin_espacio(crudo(k));
 
@@ -660,7 +663,22 @@ impl Biblioteca {
                 anims.extend(a.clone());
             }
         }
-        let clips: Vec<Clip> = anims.iter().map(|(n, a)| Clip::lee(n, a)).collect();
+        let mut clips: Vec<Clip> = anims.iter().map(|(n, a)| Clip::lee(n, a)).collect();
+        // en una shiny, de dos que se llaman igual en grupos distintos, antes la que nombra su poser: puede cambiar solo un ataque y
+        // tener los demás de la normal
+        if let Some(p) = poser.as_ref().filter(|_| la_shiny) {
+            let usadas: HashSet<String> = NOMBRADA.captures_iter(&p.to_string()).map(|m| format!("animation.{}.{}", &m[1], &m[2])).collect();
+            let corto = |c: &Clip| c.nombre.splitn(3, '.').nth(2).map(str::to_string);
+            for i in 0..clips.len() {
+                let k = corto(&clips[i]);
+                if k.is_some()
+                    && !usadas.contains(&clips[i].nombre)
+                    && let Some(j) = (i + 1..clips.len()).find(|j| corto(&clips[*j]) == k && usadas.contains(&clips[*j].nombre))
+                {
+                    clips.swap(i, j);
+                }
+            }
+        }
         let poser = poser.map(|p| Poser::lee(&p)).unwrap_or_else(|| {
             let nombres: Vec<&str> = clips.iter().map(|c| c.nombre.as_str()).filter(|n| suya(n) || de_cobblemon.iter().any(|x| x == n)).collect();
             Poser::de_serie(&nombres, poses)
@@ -992,6 +1010,54 @@ mod pruebas {
         assert_eq!(de("farigiraf"), (vec!["animation.farigiraf.ground_idle".into(), "animation.farigiraf.cry".into()], vec!["animation.farigiraf.ground_idle".into()]));
         assert_eq!(de("annihilape").0.len(), 2);
         assert_eq!(de("porygonz"), (vec![], vec![]));
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+    /// Una shiny con el modelo de la normal pero con su poser trae sus propias animaciones: hay que leerla aparte.
+    #[test]
+    fn la_shiny_con_su_propio_poser() {
+        let d = std::env::temp_dir().join(format!("skin shiny {}", std::process::id()));
+        let b = d.join("assets/cobblemon/bedrock/pokemon");
+        let pon = |r: &str, t: &str| escribe(&b.join(r), t.as_bytes()).unwrap();
+        pon("models/x.geo.json", r#"{"minecraft:geometry":[{"bones":[{"name":"body","cubes":[{"origin":[0,0,0],"size":[1,1,1],"uv":[0,0]}]}]}]}"#);
+        for (n, c) in [("rojo", [200, 0, 0, 255]), ("azul", [0, 0, 200, 255])] {
+            let mut p = std::io::Cursor::new(Vec::new());
+            image::RgbaImage::from_pixel(2, 2, image::Rgba(c)).write_to(&mut p, image::ImageFormat::Png).unwrap();
+            escribe(&d.join(format!("assets/cobblemon/textures/{n}.png")), p.get_ref()).unwrap();
+        }
+        for n in ["x", "x_shiny"] {
+            pon(&format!("posers/{n}.json"), &format!(r#"{{"poses":{{"standing":{{"poseTypes":["STAND"],"animations":["q.bedrock('{n}','ground_idle')"]}}}}}}"#));
+            pon(&format!("animations/{n}.animation.json"), &format!(r#"{{"animations":{{"animation.{n}.ground_idle":{{"loop":true,"animation_length":1}}}}}}"#));
+        }
+        let textura = |n: &str| format!(r#""texture":"cobblemon:textures/{n}.png""#);
+        let r = |poser: &str| {
+            let (rojo, azul) = (textura("rojo"), textura("azul"));
+            format!(
+                r#"{{"species":"cobblemon:x","variations":[{{"aspects":["bruja"],"model":"cobblemon:x.geo","poser":"cobblemon:x",{rojo}}},{{"aspects":["bruja","shiny"],{poser}{azul}}}]}}"#
+            )
+        };
+        let ve = |shiny| {
+            let s = Biblioteca::nueva(Indice::default(), Almacen::Vacio).abre(&Origen::Pack { raiz: d.clone(), especie: "x".into(), aspecto: "bruja".into() }, shiny).unwrap();
+            (s.shiny_aparte, s.postura("standing").unwrap().clips, s.textura.en(0.0).rgba[2] > 100)
+        };
+        pon("resolvers/x.json", &r(r#""poser":"cobblemon:x_shiny","#));
+        assert_eq!(ve(false), (true, vec!["animation.x.ground_idle".to_string()], false));
+        assert_eq!(ve(true).1, ["animation.x_shiny.ground_idle"]);
+        assert!(ve(true).2, "no lleva su textura");
+        // si solo cambia un ataque y lo demás es de la normal, entre los dos que se llaman igual va antes el que nombra su poser
+        pon("animations/x.animation.json", r#"{"animations":{"animation.x.ground_idle":{"loop":true},"animation.x.tajo":{},"animation.x.salto":{}}}"#);
+        pon("animations/x_shiny.animation.json", r#"{"animations":{"animation.x_shiny.tajo":{},"animation.x_shiny.salto":{}}}"#);
+        pon(
+            "posers/x_shiny.json",
+            r#"{"animations":{"tajo":"q.bedrock_primary('x_shiny', 'tajo')","salto":"q.bedrock_primary('x', 'salto')"},"poses":{"standing":{"poseTypes":["STAND"],"animations":["q.bedrock('x','ground_idle')"]}}}"#,
+        );
+        let s = Biblioteca::nueva(Indice::default(), Almacen::Vacio).abre(&Origen::Pack { raiz: d.clone(), especie: "x".into(), aspecto: "bruja".into() }, true).unwrap();
+        let primero = |k: &str| s.clips.iter().map(|c| c.nombre.as_str()).find(|n| n.ends_with(k)).unwrap();
+        assert_eq!((primero("tajo"), primero("salto"), s.clips.len()), ("animation.x_shiny.tajo", "animation.x.salto", 5));
+        // (con el de la normal, basta con cambiarle la textura)
+        for poser in ["", r#""poser":"cobblemon:x","#] {
+            pon("resolvers/x.json", &r(poser));
+            assert_eq!(ve(true), (false, vec!["animation.x.ground_idle".to_string()], false));
+        }
         std::fs::remove_dir_all(&d).unwrap();
     }
     /// Lo que hace el juego con varios archivos de la misma especie, la base, el orden y lo mal escrito.

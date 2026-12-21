@@ -77,6 +77,9 @@ pub fn halton(mut i: u32, b: u32) -> f64 {
 }
 
 pub const LADO_SOMBRA: u32 = 2048;
+const ANCHO_SOMBRA: f64 = 1.03;
+/// Cuánto se difumina el borde de la sombra, en puntos de su mapa: siempre lo mismo respecto al Pokémon.
+pub const BORDE_SOMBRA: f64 = 8.0 / ANCHO_SOMBRA;
 
 impl Puestas {
     pub fn nuevas(l: &Luz, giro_camara: f64, medio: DVec3, radio: f64) -> Puestas {
@@ -139,7 +142,8 @@ impl Puestas {
             sitio += u * (f.cos() * lejos) + v * (f.sin() * lejos);
         }
         let vista = DMat4::from_rotation_translation(crate::camara::mira(sitio, self.medio), sitio).inverse();
-        let (x, cerca, lejos) = (r * 3.2, r, r * 20.0);
+        // (lo que da sombra cabe en la esfera, y fuera de ella nada la recibe: con el mapa más ancho salía en dientes de sierra)
+        let (x, cerca, lejos) = (r * ANCHO_SOMBRA, r, r * 20.0);
         let plana = DMat4::from_cols_array(&[1.0 / x, 0.0, 0.0, 0.0, 0.0, 1.0 / x, 0.0, 0.0, 0.0, 0.0, -1.0 / (lejos - cerca), 0.0, 0.0, 0.0, -cerca / (lejos - cerca), 1.0]);
         ((sitio - self.medio).normalize(), plana * vista)
     }
@@ -219,6 +223,26 @@ mod pruebas {
                 let v = DVec3::new(f.cos() * r, y, f.sin() * r);
                 let q = p.focos.iter().fold(p.tierra[0] + (p.cielo[0] - p.tierra[0]) * (0.5 * y + 0.5), |q, x| q + x.0[0] * v.dot(x.1).max(0.0));
                 assert!(q < 1.32, "{}: {q}", e.id);
+            }
+        }
+    }
+    /// El mapa de la sombra cubre lo que da sombra y poco más: lo que sobra sale en dientes de sierra.
+    #[test]
+    fn el_mapa_de_la_sombra_va_justo() {
+        let (medio, r) = (DVec3::new(3.0, 20.0, -5.0), 30.0);
+        for e in &ESTILOS {
+            let p = Puestas::nuevas(&Luz { estilo: e.id.into(), ..Default::default() }, 50.0, medio, r);
+            for k in 0..16 {
+                let (n, m) = p.sol(k);
+                let u = n.any_orthonormal_vector();
+                for f in 0..12 {
+                    let d = glam::DQuat::from_axis_angle(n, f as f64 * 0.5) * u;
+                    let q = m.project_point3(medio + d * r);
+                    let lejos = q.truncate().length();
+                    assert!((0.9..0.995).contains(&lejos) && (0.0..1.0).contains(&q.z), "{} {k}: {q}", e.id);
+                }
+                // (y de fondo llega al suelo, aunque la sombra sea larga)
+                assert!(m.project_point3(medio - n * r * 11.0).z < 1.0);
             }
         }
     }

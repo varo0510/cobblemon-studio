@@ -1,14 +1,14 @@
 //! El dibujo en la tarjeta gráfica.
 use crate::camara::{Encuadre, Medida, Puesta, Trozo, ejes, encuadra};
 use crate::escena::{Camara, Escena, TipoFondo};
-use crate::luz::{LADO_SOMBRA, Puestas, color, color_a_juego, halton};
+use crate::luz::{BORDE_SOMBRA, LADO_SOMBRA, Puestas, color, color_a_juego, halton};
 use crate::particulas::Cuadro;
 use crate::posa::Figura;
 use glam::{DMat4, DVec3, Mat4};
 use lector::Res;
 use lector::fuente::Imagen;
 use std::collections::HashMap;
-use std::sync::{Arc, Weak};
+use std::sync::{Arc, Mutex, Weak};
 use wgpu::util::DeviceExt;
 use wgpu::*;
 
@@ -102,8 +102,12 @@ struct Lote {
     tramos: Vec<Tramo>,
 }
 
-/// Lo que da sombra: vértices, índices y cuántos.
-type Tapan = (Buffer, Buffer, u32);
+/// Lo que da sombra: vértices, índices, y qué textura dice dónde tapa cada trozo.
+struct Tapan {
+    vertices: Buffer,
+    indices: Buffer,
+    tramos: Vec<(BindGroup, BindGroup, u32, u32)>,
+}
 /// Lo del resplandor: sus lienzos y sus pasadas, que de un dibujo a otro son los mismos.
 struct Halo {
     nitido: Texture,
@@ -265,7 +269,7 @@ impl Motor {
         let forma = |g: &[Option<&BindGroupLayout>]| d.create_pipeline_layout(&PipelineLayoutDescriptor { label: None, bind_group_layouts: g, immediate_size: 0 });
         let l_escena = forma(&[Some(&g_pasada), Some(&g_material), Some(&g_textura)]);
         let l_plano = forma(&[Some(&g_plano)]);
-        let l_sombra = forma(&[Some(&g_sombra)]);
+        let l_sombra = forma(&[Some(&g_sombra), Some(&g_material), Some(&g_textura)]);
         let s_escena = d.create_shader_module(include_wgsl!("escena.wgsl"));
         let s_plano = d.create_shader_module(include_wgsl!("plano.wgsl"));
         let t_sombra = d.create_render_pipeline(&RenderPipelineDescriptor {
@@ -275,7 +279,7 @@ impl Motor {
             primitive: PrimitiveState { cull_mode: Some(Face::Back), ..Default::default() },
             depth_stencil: Some(profundidad(true)),
             multisample: Default::default(),
-            fragment: None,
+            fragment: Some(FragmentState { module: &s_escena, entry_point: Some("fs_sombra"), compilation_options: Default::default(), targets: &[] }),
             multiview_mask: None,
             cache: None,
         });
@@ -589,7 +593,7 @@ impl Motor {
             focos[i * 2] = v4(*c);
             focos[i * 2 + 1] = v4(if i == 0 { sol } else { *d }.into());
         }
-        let som = [p.luces.margen_sombra() as f32, 2.5, LADO_SOMBRA as f32, 1.0];
+        let som = [p.luces.margen_sombra() as f32, BORDE_SOMBRA as f32, LADO_SOMBRA as f32, 1.0];
         // se pinta del revés y se endereza al componer, como WebGL: así las caras vistas de canto, más finas que un píxel, toman las
         // muestras en los mismos puntos que en la app de siempre y las fotos se pueden comparar
         let vp = DMat4::from_scale(DVec3::new(1.0, -1.0, 1.0)) * vp;
@@ -662,19 +666,38 @@ impl Motor {
         Ok(Imagen { w, h, rgba })
     }
 
-    /// Lo que da sombra: los cubos que se ven, sin capas ni suelo.
-    fn tapan(&self, fs: &[Figura], malla: &Malla) -> Tapan {
+    /// Lo que da sombra: lo macizo de los cubos que se ven, en su textura o en una capa. Lo que es luz (un aura, una llama) no.
+    fn tapan(&mut self, fs: &[Figura], malla: &Malla) -> Tapan {
         let mut is: Vec<u32> = Vec::with_capacity(malla.cubos.iter().map(Vec::len).sum::<usize>() * 36);
+        let mut tramos = Vec::new();
         for (f, sitios) in fs.iter().zip(&malla.cubos) {
+            let de = is.len() as u32;
             for (c, b) in f.skin.modelo.cubos.iter().zip(sitios).filter(|x| *x.1 != OCULTO) {
                 is.extend(c.indices.iter().map(|i| b + *i as u32));
             }
+            let a = is.len() as u32;
+            let (_, de_shiny, capas) = f.viste();
+            let shiny = f.actor.shiny && de_shiny.is_some();
+            let base = f.textura().en(f.t);
+            let mut pon = |i: &Arc<Imagen>, corte: f32| {
+                let u = self.datos(bytemuck::cast_slice(&[0.0, 0.0, 0.0, 0.0, corte, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0f32]), BufferUsages::UNIFORM);
+                let entries = &[BindGroupEntry { binding: 0, resource: u.as_entire_binding() }];
+                let m = self.d.create_bind_group(&BindGroupDescriptor { label: None, layout: &self.g_material, entries });
+                tramos.push((m, self.textura(i), de, a));
+            };
+            pon(base, f.skin.corte);
+            for c in capas.iter().filter(|c| !(c.brilla && c.translucida)) {
+                let i = c.shiny.as_ref().filter(|_| shiny).unwrap_or(&c.normal).en(f.t);
+                let corte = if c.translucida { 0.5 } else { 0.1 };
+                if tapa_mas(base, i, corte) {
+                    pon(i, corte);
+                }
+            }
         }
-        let n = is.len() as u32;
-        if n == 0 {
-            is.push(0);
+        if is.is_empty() {
+            (is, tramos) = (vec![0], Vec::new());
         }
-        (malla.vertices.clone(), self.datos(bytemuck::cast_slice(&is), BufferUsages::INDEX), n)
+        Tapan { vertices: malla.vertices.clone(), indices: self.datos(bytemuck::cast_slice(&is), BufferUsages::INDEX), tramos }
     }
 
     /// Pinta una pasada y la añade a la suma. `i`: cuántas hay ya; ninguna, si se va a usar tal cual.
@@ -684,9 +707,13 @@ impl Motor {
             let mut rp = pase(e, None, Some(&vs));
             rp.set_pipeline(&self.t_sombra);
             rp.set_bind_group(0, &g.1, &[desde]);
-            rp.set_vertex_buffer(0, tapan.0.slice(..));
-            rp.set_index_buffer(tapan.1.slice(..), IndexFormat::Uint32);
-            rp.draw_indexed(0..tapan.2, 0, 0..1);
+            rp.set_vertex_buffer(0, tapan.vertices.slice(..));
+            rp.set_index_buffer(tapan.indices.slice(..), IndexFormat::Uint32);
+            for (m, t, de, a) in &tapan.tramos {
+                rp.set_bind_group(1, m, &[]);
+                rp.set_bind_group(2, t, &[]);
+                rp.draw_indexed(*de..*a, 0, 0..1);
+            }
         }
         {
             let (v4c, vz, v1) = (vista(&lz.color4), vista(&lz.hondo), vista(&lz.una));
@@ -923,6 +950,26 @@ pub fn normal_de(a: DMat4) -> glam::DMat3 {
 const PASO: usize = 512;
 const _: () = assert!(size_of::<UPasada>() <= PASO);
 
+/// Si la capa es maciza en algún sitio donde la textura no lo es: si no, no añade sombra y no hay que pintarla.
+/// (Se pregunta en cada cuadro y hay que mirarlas enteras: la respuesta se guarda mientras las dos existan.)
+fn tapa_mas(base: &Arc<Imagen>, capa: &Arc<Imagen>, corte: f32) -> bool {
+    type Sabidas = HashMap<[usize; 2], (Weak<Imagen>, Weak<Imagen>, bool)>;
+    static YA: Mutex<Option<Sabidas>> = Mutex::new(None);
+    let k = [base, capa].map(|i| Arc::as_ptr(i) as usize);
+    let mut ya = YA.lock().unwrap_or_else(|e| e.into_inner());
+    let ya = ya.get_or_insert_default();
+    if let Some((_, _, si)) = ya.get(&k).filter(|(b, c, _)| b.strong_count() > 0 && c.strong_count() > 0) {
+        return *si;
+    }
+    ya.retain(|_, (b, c, _)| b.strong_count() > 0 && c.strong_count() > 0);
+    let opaco = |i: &Imagen, x: u32, y: u32| i.rgba[((y * i.w + x) * 4 + 3) as usize];
+    let si = (0..capa.h).any(|y| {
+        let yb = (y as u64 * base.h as u64 / capa.h as u64) as u32;
+        (0..capa.w).any(|x| opaco(capa, x, y) as f32 >= corte * 255.0 && opaco(base, (x as u64 * base.w as u64 / capa.w as u64) as u32, yb) < 26)
+    });
+    ya.insert(k, (Arc::downgrade(base), Arc::downgrade(capa), si));
+    si
+}
 fn profundidad(escribe: bool) -> DepthStencilState {
     DepthStencilState { format: FONDO, depth_write_enabled: Some(escribe), depth_compare: Some(CompareFunction::LessEqual), stencil: Default::default(), bias: Default::default() }
 }
