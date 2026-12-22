@@ -83,7 +83,7 @@ fn giro_de(m: &DMat4) -> DQuat {
     if q.is_finite() && q.length_squared() > 0.5 { q.normalize() } else { DQuat::IDENTITY }
 }
 
-fn suma(skin: &Skin, lista: &[(&str, f64, bool)]) -> Cambios {
+fn suma(skin: &Skin, lista: &[(&str, f64, bool)], paso: f64) -> Cambios {
     let mut d: Cambios = vec![None; skin.modelo.huesos.len()];
     for (nombre, t, fijo) in lista {
         let Some(c) = skin.clip(nombre) else { continue };
@@ -94,7 +94,7 @@ fn suma(skin: &Skin, lista: &[(&str, f64, bool)]) -> Cambios {
         for h in &c.huesos {
             let Some(i) = skin.modelo.hueso(&h.hueso) else { continue };
             let x = d[i].get_or_insert(NADA);
-            let en = |x: &Option<lector::anim::Canal>, nada: f64| x.as_ref().map_or([nada; 3], |k| k.en(dentro, seguido));
+            let en = |x: &Option<lector::anim::Canal>, nada: f64| x.as_ref().map_or([nada; 3], |k| k.andando(dentro, seguido, paso));
             let (r, p, s) = (en(&h.giro, 0.0), en(&h.sitio, 0.0), en(&h.talla, 1.0));
             let (r, p) = ([-r[0].to_radians(), -r[1].to_radians(), r[2].to_radians()], [-p[0], p[1], p[2]]);
             for k in 0..3 {
@@ -105,6 +105,25 @@ fn suma(skin: &Skin, lista: &[(&str, f64, bool)]) -> Cambios {
         }
     }
     d
+}
+
+/// Ritmos del juego, en bloques por segundo: a su aire, detrás de su entrenador y huyendo.
+pub const PASEA: f64 = 2.0;
+pub const SIGUE: f64 = 2.6;
+pub const HUYE: f64 = 4.0;
+
+/// Si está andando (por su animación o, sin ella, por su postura) y lo que suena va con el paso, lo que anda de serie en bloques por
+/// segundo: corriendo, como uno que huye; si no, como uno que pasea.
+pub fn anda(skin: &Skin, a: &Actor) -> Option<f64> {
+    let de = |n: &str, mueve: bool| mueve.then_some(if n.contains("run") { HUYE } else { PASEA });
+    let con_paso = |n: &str| skin.clip(n).is_some_and(|c| c.con_paso);
+    if let Some(n) = a.anim.as_deref().filter(|n| skin.clip(n).is_some()) {
+        let c = n.splitn(3, '.').nth(2).unwrap_or(n);
+        return de(c, con_paso(n) && ["walk", "run", "swim", "fly", "glide"].iter().any(|k| c.contains(k)));
+    }
+    let p = postura(skin, a)?;
+    let mueve = p.nombre.contains("run") || p.pose.tipos.iter().any(|x| ["WALK", "SWIM", "FLY"].contains(&x.as_str()));
+    de(p.nombre, mueve && p.clips.iter().any(|c| con_paso(c)))
 }
 
 /// La postura que toca, o la de pie, o la de combate.
@@ -118,22 +137,23 @@ pub fn coloca(skin: &Skin, a: &Actor, t: f64, corre: bool) -> Colocado {
     let p = postura(skin, a);
     let hay = |c: &Option<String>| c.as_deref().filter(|n| skin.clip(n).is_some()).map(str::to_string);
     let anim = hay(&a.anim);
+    let paso = anda(skin, a).map_or(0.0, |d| a.paso.unwrap_or(d));
     let gesto = a.anim.as_deref().is_some_and(|n| skin.accion(p.as_ref(), n.rsplit('.').next().unwrap_or("")).is_some_and(|x| x.1 == Junta::Suma));
     let mut d = match &anim {
-        Some(n) if !gesto => suma(skin, &[(n, t, !corre)]),
+        Some(n) if !gesto => suma(skin, &[(n, t, !corre)], paso),
         _ => {
             let clips = p.iter().flat_map(|p| &p.clips).map(|c| (c.as_str(), t + 1000.0, false));
-            suma(skin, &clips.chain(anim.iter().map(|n| (n.as_str(), t, false))).collect::<Vec<_>>())
+            suma(skin, &clips.chain(anim.iter().map(|n| (n.as_str(), t, false))).collect::<Vec<_>>(), paso)
         }
     };
     // la base, congelada y por debajo: se nota en lo que la otra no mueve
     if let Some(b) = hay(&a.base) {
-        let debajo = suma(skin, &[(&b, a.base_t, true)]);
+        let debajo = suma(skin, &[(&b, a.base_t, true)], 0.0);
         d.iter_mut().zip(debajo).for_each(|(x, y)| *x = x.or(y));
     }
     if let Some(c) = hay(&a.cara) {
         let medio = skin.clip(&c).map_or(0.0, |c| c.dura * 0.5);
-        let encima = suma(skin, &[(&c, medio, true)]);
+        let encima = suma(skin, &[(&c, medio, true)], 0.0);
         d.iter_mut().zip(encima).for_each(|(x, y)| *x = y.or(*x));
     }
     let partes = skin.partes(p.as_ref(), a.anim.as_deref().filter(|_| !gesto));

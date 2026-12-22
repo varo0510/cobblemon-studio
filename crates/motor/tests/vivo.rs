@@ -12,7 +12,10 @@ fn inventado() -> (Escena, Figura) {
     con_anim(r#"{"animations":{"animation.x.ground_idle":{"loop":true,"animation_length":1,"bones":{"head":{"rotation":{"0":[0,0,0],"0.5":[0,60,0],"1":[0,0,0]}}}}}}"#)
 }
 fn con_anim(anim: &str) -> (Escena, Figura) {
-    let d = std::env::temp_dir().join(format!("motor_vivo_{}_{}", std::process::id(), anim.len()));
+    // (una carpeta para cada una: por el largo de la animación, dos pruebas a la vez podían caer en la misma)
+    static N: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let d = std::env::temp_dir().join(format!("motor_vivo_{}_{n}", std::process::id()));
     let geo = r#"{"minecraft:geometry":[{"description":{"texture_width":16,"texture_height":16},"bones":[{"name":"body","cubes":[{"origin":[-5,0,-6],"size":[10,16,12],"uv":[0,0]}]},{"name":"head","parent":"body","pivot":[0,16,0],"cubes":[{"origin":[-3,16,-6],"size":[6,6,6],"uv":[0,0]}]}]}]}"#;
     let mut png = Vec::new();
     // un PNG de 1×1 naranja
@@ -180,4 +183,33 @@ fn las_particulas_suben() {
     // (en la escena, la X del modelo va reflejada)
     let (sitio, lado) = (nace("point", [1.0, 0.0, 0.0], r#","direction":[0,0,1]"#), nace("point", [0.0, 0.0, 0.0], r#","direction":[1,0,0]"#));
     assert!(sitio.x < -5.0 && lado.x > 5.0, "{sitio} {lado}");
+}
+
+/// Las piernas que van con lo que anda (`v.limb_swing`) se mueven andando (por la postura o por la animación), y de pie no; y la velocidad se puede elegir.
+#[test]
+fn anda_con_el_paso() {
+    let pierna = "\"math.sin(v.limb_swing*45)*30*math.clamp(v.limb_swing_amount*5,0,1)\"";
+    let (_, mut f) = con_anim(&format!(
+        r#"{{"animations":{{"animation.x.ground_walk":{{"loop":true,"animation_length":2,"bones":{{"head":{{"rotation":[0,{pierna},0]}}}}}},"animation.x.ground_idle":{{"loop":true,"animation_length":2,"bones":{{"head":{{"rotation":[0,{pierna},0]}}}}}}}}}}"#
+    ));
+    let gira = |f: &mut Figura, t: f64| {
+        f.lleva(t, false);
+        f.en.base[f.skin.modelo.hueso("head").unwrap()][1]
+    };
+    let mueve = |f: &mut Figura| (gira(f, 0.0) - gira(f, 0.25)).abs();
+    f.actor.postura = Some("walking".into());
+    assert!(mueve(&mut f) > 0.3, "en la postura de andar no se mueve");
+    f.actor.postura = Some("standing".into());
+    assert!(mueve(&mut f) < 1e-9, "de pie anda");
+    f.actor.anim = Some("animation.x.ground_walk".into());
+    assert!(mueve(&mut f) > 0.3, "con la animación de andar no se mueve");
+    assert_eq!(motor::posa::anda(&f.skin, &f.actor), Some(2.0));
+    // más despacio, menos recorrido en el mismo rato
+    let deprisa = (gira(&mut f, 0.0) - gira(&mut f, 0.05)).abs();
+    f.actor.paso = Some(0.5);
+    let despacio = (gira(&mut f, 0.0) - gira(&mut f, 0.05)).abs();
+    assert!(despacio < deprisa * 0.5, "{despacio} {deprisa}");
+    // y de pie, aunque se pida, no anda
+    f.actor.anim = None;
+    assert!(mueve(&mut f) < 1e-9 && motor::posa::anda(&f.skin, &f.actor).is_none());
 }

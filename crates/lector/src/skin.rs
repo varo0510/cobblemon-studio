@@ -255,7 +255,12 @@ impl Poser {
         if !lucha.1.animaciones.is_empty() {
             v.push(lucha);
         }
-        let otras = poses.into_iter().flat_map(|p| p.keys()).filter(|k| *k != "standing" && *k != "battle");
+        // (andando: la suya, aunque el índice no diga nada)
+        let anda = de("walking", acaba(".ground_walk"), false, &["WALK"]);
+        if !anda.1.animaciones.is_empty() || poses.is_some_and(|p| p.contains_key("walking")) {
+            v.push(anda);
+        }
+        let otras = poses.into_iter().flat_map(|p| p.keys()).filter(|k| !["standing", "battle", "walking"].contains(&k.as_str()));
         v.extend(otras.map(|k| de(k, None, false, &[])));
         Poser { poses: v, acciones: vec![] }
     }

@@ -1143,3 +1143,17 @@ fn la_shiny_ataca_con_lo_suyo() {
     b.al_dia();
     b.espera("el de la normal", |b| anim(b) == "animation.bicho.special");
 }
+
+/// Las animaciones de Cobblemon van solo con el tiempo: andando no sale la barra de la velocidad, que no haría nada (con una skin que va con
+/// el paso sí sale: `motor/tests/vivo.rs`, `anda_con_el_paso`).
+#[test]
+fn sin_barra_de_velocidad_si_no_sirve() {
+    let Some(mut b) = banco("andar") else { return };
+    b.quieta();
+    b.elige("Pose", "Andando");
+    if b.a().lado.is_none() {
+        b.pulsa("Ajustar");
+    }
+    b.espera("el panel", |b| b.h.query_by_label("Momento").is_some());
+    assert!(b.h.query_by_label("Velocidad").is_none());
+}

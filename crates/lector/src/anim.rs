@@ -49,12 +49,21 @@ pub struct Clip {
     pub bucle: bool,
     pub huesos: Vec<CanalesHueso>,
     pub sueltas: Vec<Suelta>,
+    /// Si algo va con lo que anda (`v.limb_swing`): las de Cobblemon van solo con el tiempo.
+    pub con_paso: bool,
 }
 
-struct Reloj(f64);
+/// El instante y lo que anda (bloques por segundo).
+struct Reloj(f64, f64);
 impl Entorno for Reloj {
     fn var(&mut self, id: u16) -> f64 {
-        if id == 0 { self.0 } else { self.0 * 20.0 }
+        match id {
+            0 => self.0,
+            1 => self.0 * 20.0,
+            // como el juego: el paso avanza 4 por bloque, y su fuerza es 0,2 por cada bloque por segundo, hasta 1
+            2 => self.0 * self.1 * 4.0,
+            _ => (self.1 * 0.2).min(1.0),
+        }
     }
 }
 
@@ -65,6 +74,8 @@ fn comp(v: Option<&Value>) -> Comp {
         Some(Value::String(s)) => compila(s, Tabla::Animacion, &|p, n| match (p, n) {
             ("query", "anim_time" | "life_time") => Some(0),
             ("variable", "age_in_ticks") => Some(1),
+            ("variable", "limb_swing") => Some(2),
+            ("variable", "limb_swing_amount") => Some(3),
             _ => None,
         })
         .map_or(Comp::Num(0.0), |e| if let Expr::Num(n) = e { Comp::Num(n) } else { Comp::Expr(e) }),
@@ -72,10 +83,10 @@ fn comp(v: Option<&Value>) -> Comp {
     }
 }
 impl Comp {
-    fn en(&self, t: f64) -> f64 {
+    fn en(&self, t: f64, paso: f64) -> f64 {
         match self {
             Comp::Num(n) => *n,
-            Comp::Expr(e) => e.valor(&mut Reloj(t)),
+            Comp::Expr(e) => e.valor(&mut Reloj(t, paso)),
         }
     }
 }
@@ -140,23 +151,27 @@ impl Canal {
     }
     /// `t`: dentro de la animación (fotogramas). `seguido`: sin cortar en cada vuelta (fórmulas: el seno fluye).
     pub fn en(&self, t: f64, seguido: f64) -> [f64; 3] {
+        self.andando(t, seguido, 0.0)
+    }
+    /// Lo mismo, andando a `paso` bloques por segundo (`v.limb_swing`).
+    pub fn andando(&self, t: f64, seguido: f64, paso: f64) -> [f64; 3] {
         let f = match self {
-            Canal::Fijo(v) => return v.each_ref().map(|c| c.en(seguido)),
+            Canal::Fijo(v) => return v.each_ref().map(|c| c.en(seguido, paso)),
             Canal::Fotogramas(f) => f,
         };
         let (Some(a), Some(z)) = (f.first(), f.last()) else { return [0.0; 3] };
         let mezcla = |x: &[Comp; 3], y: &[Comp; 3], k: f64| {
             std::array::from_fn(|j| {
-                let (p, q) = (x[j].en(t), y[j].en(t));
+                let (p, q) = (x[j].en(t, paso), y[j].en(t, paso));
                 p + (q - p) * k
             })
         };
         if t <= a.t {
-            return if t < a.t { &a.llega } else { &a.sale }.each_ref().map(|c| c.en(t));
+            return if t < a.t { &a.llega } else { &a.sale }.each_ref().map(|c| c.en(t, paso));
         }
         if t >= z.t {
             // (también en un bucle: el juego espera en el último hasta que acaba la vuelta)
-            return z.sale.each_ref().map(|c| c.en(t));
+            return z.sale.each_ref().map(|c| c.en(t, paso));
         }
         let mut i = 0;
         while i < f.len() - 1 && f[i + 1].t < t {
@@ -170,8 +185,8 @@ impl Canal {
         }
         let (antes, luego) = (i.checked_sub(1).map(|i| &f[i]), f.get(i + 2));
         std::array::from_fn(|j| {
-            let (p1, p2) = (a.sale[j].en(t), b.llega[j].en(t));
-            let (p0, p3) = (antes.map_or(p1, |x| x.sale[j].en(t)), luego.map_or(p2, |y| y.llega[j].en(t)));
+            let (p1, p2) = (a.sale[j].en(t, paso), b.llega[j].en(t, paso));
+            let (p0, p3) = (antes.map_or(p1, |x| x.sale[j].en(t, paso)), luego.map_or(p2, |y| y.llega[j].en(t, paso)));
             let (v0, v1) = ((p2 - p0) / 2.0, (p3 - p1) / 2.0);
             (2.0 * p1 - 2.0 * p2 + v0 + v1) * k * k * k + (-3.0 * p1 + 3.0 * p2 - 2.0 * v0 - v1) * k * k + v0 * k + p1
         })
@@ -211,7 +226,8 @@ impl Clip {
         }
         // (sin duración dicha, el juego no la repite)
         let bucle = dicha.is_some() && (matches!(a.get("loop"), Some(Value::Bool(true))) || a.get("loop").and_then(Value::as_str) == Some("true"));
-        Clip { nombre: nombre.into(), dura: dicha.unwrap_or(ultimo), sin_fin: dicha.is_none(), bucle, huesos, sueltas }
+        let con_paso = a.get("bones").is_some_and(|b| b.to_string().contains("limb_swing"));
+        Clip { nombre: nombre.into(), dura: dicha.unwrap_or(ultimo), sin_fin: dicha.is_none(), bucle, huesos, sueltas, con_paso }
     }
     /// Los dos relojes de un instante. `fijo`: congelado (en un bucle, el último fotograma es el último y no vuelve al primero).
     pub fn relojes(&self, t: f64, fijo: bool) -> (f64, f64, f64) {
@@ -237,6 +253,18 @@ mod pruebas {
         assert_eq!((en(salto.clone(), 0.5)[0], en(salto, 1.5)[0]), (5.0, 50.0));
         assert_eq!(en(json!({"1": {"vector": [4, 5, 6]}}), 0.0), [4.0, 5.0, 6.0]);
         assert_eq!(en(json!({}), 0.0), [0.0; 3]);
+    }
+    /// Andando, `v.limb_swing` avanza 4 por bloque y `v.limb_swing_amount` vale 0,2 por cada bloque por segundo (como en el juego).
+    #[test]
+    fn el_paso() {
+        let c = Canal::lee(&json!(["v.limb_swing", "variable.limb_swing_amount", "v.limb_swing*2"])).unwrap();
+        assert_eq!(c.andando(1.0, 1.0, 2.0), [8.0, 0.4, 16.0]);
+        assert_eq!(c.andando(1.0, 1.0, 9.0)[1], 1.0);
+        assert_eq!(c.en(1.0, 1.0), [0.0; 3]);
+        let f = Canal::lee(&json!({"0": ["v.limb_swing", 0, 0], "2": ["v.limb_swing", 0, 0]})).unwrap();
+        assert_eq!(f.andando(0.5, 0.5, 2.0)[0], 4.0);
+        let con = |b: Value| Clip::lee("x", &json!({"bones": {"a": {"rotation": b}}})).con_paso;
+        assert!(con(json!([0, "math.sin(variable.limb_swing*30)", 0])) && !con(json!([0, "math.sin(q.anim_time*30)", 0])));
     }
     #[test]
     fn duraciones() {

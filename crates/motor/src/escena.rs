@@ -35,6 +35,9 @@ pub struct Actor {
     pub t: f64,
     #[serde(default)]
     pub animado: bool,
+    /// Lo deprisa que anda, en bloques por segundo, si está andando. Sin decir: el de su postura (`posa::anda`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub paso: Option<f64>,
     /// Otra animación congelada por debajo: se nota en lo que la principal no mueve.
     #[serde(default)]
     pub base: Option<String>,
@@ -65,6 +68,7 @@ impl Actor {
             cara: None,
             t: 0.6,
             animado: false,
+            paso: None,
             base: None,
             base_t: 0.0,
             pose: BTreeMap::new(),

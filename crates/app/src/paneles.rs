@@ -855,6 +855,20 @@ impl App {
                 a.animado = va;
             });
         }
+        // andando: lo deprisa que va, con los tres ritmos del juego a mano
+        if let Some(de_serie) = motor::posa::anda(&skin, &a) {
+            use motor::posa::{HUYE, PASEA, SIGUE};
+            let ritmo = |v: f64| {
+                let cerca = [(PASEA, "a su aire"), (SIGUE, "detrás de su entrenador"), (HUYE, "huyendo")].into_iter().find(|x| (x.0 - v).abs() < 0.05);
+                format!("{} bloques/s{}", dos(v), cerca.map_or(String::new(), |x| format!(", {}", x.1)))
+            };
+            self.da(ui, "Velocidad", a.paso.unwrap_or(de_serie), (0.5, 6.0), 0.1, ritmo, |a, v| a.paso = Some(v));
+            let botones = [("A su aire", PASEA), ("Siguiendo", SIGUE), ("Huyendo", HUYE)];
+            let ahora = a.paso.unwrap_or(de_serie);
+            if let Some(i) = Self::opciones(ui, &botones.map(|b| (b.0, (b.1 - ahora).abs() < 0.05)), 3, true) {
+                self.con_elegido("velocidad", None, |a| a.paso = Some(botones[i].1));
+            }
+        }
         if !skin.particulas.is_empty() {
             let mut p = a.particulas;
             if marca(ui, "Partículas", &mut p).changed() {
