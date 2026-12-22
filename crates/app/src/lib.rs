@@ -1038,6 +1038,15 @@ impl App {
             (e.camara, e.a_mano) = (None, false);
         });
     }
+    /// Trae a los de otra escena guardada a la abierta, a la derecha de los que ya hay. Se deshace como todo.
+    fn junta_escena(&mut self, g: &Guardada) {
+        // con hueco para medio Pokémon de los anchos, que los de la otra aún no se han medido
+        let ancho = self.figuras.iter().map(|f| Medida::de(std::slice::from_ref(f))).map(|m| m.max.x - m.min.x).fold(0.0, f64::max);
+        let desde = (Medida::de(&self.figuras).max.x + ancho / 2.0 + 4.0).round();
+        if self.h.cambia(&format!("juntar con {}", g.titulo()), None, |e| e.junta(&g.estado, desde)) {
+            self.avisa(format!("{} está ahora en esta escena. Ctrl+Z lo deshace.", g.titulo()), false);
+        }
+    }
     pub fn suma_fondo(&mut self, p: &Path) {
         match self.datos.suma_fondo(p) {
             Ok(p) => {

@@ -905,6 +905,30 @@ fn papelera_copias_y_sesiones() {
     assert_eq!(b.datos().fondos().len(), 1);
 }
 
+/// Los de otra escena guardada se traen a la abierta con un botón, y se deshace como todo.
+#[test]
+fn juntar_escenas() {
+    let Some(mut b) = banco("juntar") else { return };
+    b.elige("Luz", "Atardecer");
+    b.guardada("que se guarde", |e| e.luz.estilo == "atardecer");
+    b.pulsa("Charizard. Mis escenas");
+    b.pulsa("Escena nueva");
+    b.al_dia();
+    let luz = b.a().h.estado().luz.clone();
+    // la abierta no se puede juntar consigo misma: el botón sale solo en la otra
+    b.h.step();
+    assert_eq!(b.h.get_all_by_label("Juntar con la escena abierta").count(), 1);
+    b.pulsa("Juntar con la escena abierta");
+    b.al_dia();
+    let e = b.a().h.estado();
+    assert_eq!((e.actores.len(), e.actores[1].id, e.elegido, &e.luz), (2, 2, Some(2), &luz));
+    assert!(e.actores[1].x > e.actores[0].x);
+    b.retrata("27 juntas");
+    b.tecla(Modifiers::COMMAND, Key::Z);
+    b.al_dia();
+    assert_eq!(b.a().h.estado().actores.len(), 1);
+}
+
 #[test]
 fn el_tamano_al_abrir() {
     let t = app::tamano_inicial;

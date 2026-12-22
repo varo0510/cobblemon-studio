@@ -1308,7 +1308,9 @@ impl App {
                 }
                 escribe(ui.painter(), dentro(r, 91.0, 33.0, r.width() - 100.0, 18.0), Align2::LEFT_CENTER, &cuando(g.fecha), texto(12.0), TENUE);
                 let b = |k: f32| dentro(r, r.width() - 90.0 + k * 28.0, 54.0, 27.0, 27.0);
-                if boton_icono(ui, b(0.0), "texto", "Cambiar el nombre", true, None).clicked() {
+                if !on && boton_icono(ui, b(-1.0), "junta", "Juntar con la escena abierta", true, None).clicked() {
+                    self.junta_escena(&g);
+                } else if boton_icono(ui, b(0.0), "texto", "Cambiar el nombre", true, None).clicked() {
                     self.renombra = Some((g.id.clone(), g.titulo().into()));
                 } else if boton_icono(ui, b(1.0), "duplica", "Duplicar la escena", true, None).clicked() {
                     if on {

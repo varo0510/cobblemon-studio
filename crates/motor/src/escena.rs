@@ -217,6 +217,18 @@ pub struct Escena {
     pub texto: Texto,
     pub logo: Option<Logo>,
 }
+impl Escena {
+    /// Trae a los de `otra`, con números nuevos y como estaban entre ellos: el de más a la izquierda en `x = desde`, salvo si aquí no hay nadie.
+    /// La luz, el fondo y lo demás siguen siendo los de esta; la cámara vuelve a encuadrar a todos.
+    pub fn junta(&mut self, otra: &Escena, desde: f64) {
+        let Some(izq) = otra.actores.iter().map(|a| a.x).reduce(f64::min) else { return };
+        let mueve = if self.actores.is_empty() { 0.0 } else { desde - izq };
+        let id = self.actores.iter().map(|a| a.id).max().unwrap_or(0);
+        self.elegido = Some(id + 1);
+        self.actores.extend((id + 1..).zip(&otra.actores).map(|(id, a)| Actor { id, x: a.x + mueve, ..a.clone() }));
+        (self.camara, self.a_mano) = (None, false);
+    }
+}
 
 #[cfg(test)]
 mod pruebas {
@@ -227,5 +239,30 @@ mod pruebas {
         let e: Escena = serde_json::from_str(j).unwrap();
         assert_eq!((e.actores[0].escala, e.actores[0].particulas, e.actores[0].base_t, e.luz.sol.i), (1.0, true, 0.5, Some(2.0)));
         assert_eq!(serde_json::from_str::<Escena>(&serde_json::to_string(&e).unwrap()).unwrap(), e);
+    }
+    #[test]
+    fn juntar_escenas() {
+        let o = |n: &str| Origen::Cobblemon { geo: format!("{n}.geo.json"), nombre: n.into() };
+        let con = |v: &[(u32, &str, f64)]| Escena {
+            actores: v.iter().map(|&(id, n, x)| Actor { x, z: 3.0, ..Actor::nuevo(id, o(n)) }).collect(),
+            elegido: v.first().map(|a| a.0),
+            a_mano: true,
+            camara: Some(Camara { giro: 0.0, elev: 0.0, dist: 50.0, centro: [0.0; 3], fov: 30.0 }),
+            ..Default::default()
+        };
+        let mut e = con(&[(1, "a", 0.0), (2, "b", 20.0)]);
+        let antes = e.luz.clone();
+        e.junta(&con(&[(1, "c", -5.0), (7, "d", 10.0)]), 40.0);
+        let v: Vec<_> = e.actores.iter().map(|a| (a.id, format!("{:?}", a.fuente), a.x, a.z)).collect();
+        // los que llegan, a la derecha a partir de x = 40, sin perder cómo estaban entre ellos ni pisar los números
+        assert_eq!(v.iter().map(|a| a.0).collect::<Vec<_>>(), [1, 2, 3, 4]);
+        assert_eq!(v.iter().map(|a| a.2).collect::<Vec<_>>(), [0.0, 20.0, 40.0, 55.0]);
+        assert!(v[2].1.contains("\"c\"") && v[3].1.contains("\"d\"") && v[3].3 == 3.0);
+        // queda elegido el primero que llega, y la cámara vuelve a encuadrar a todos
+        assert_eq!((e.elegido, e.camara.is_none(), e.a_mano, e.luz == antes), (Some(3), true, false, true));
+        // en una escena vacía se quedan donde estaban
+        let mut n = Escena::default();
+        n.junta(&con(&[(4, "c", -5.0)]), 40.0);
+        assert_eq!((n.actores[0].id, n.actores[0].x, n.elegido), (1, -5.0, Some(1)));
     }
 }
