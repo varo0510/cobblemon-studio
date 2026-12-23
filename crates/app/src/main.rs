@@ -32,7 +32,14 @@ fn main() {
     }
     let o = eframe::NativeOptions {
         wgpu_options: grafica,
-        viewport: ViewportBuilder::default().with_title(NOMBRE).with_inner_size([w, h]).with_min_inner_size([960.0, 480.0]).with_maximized(entera).with_icon(icono),
+        viewport: ViewportBuilder::default()
+            .with_title(NOMBRE)
+            .with_inner_size([w, h])
+            .with_min_inner_size([960.0, 480.0])
+            .with_maximized(entera)
+            .with_icon(icono)
+            .with_decorations(false),
+        // (sin la barra de Windows: la dibuja la app, del color de la escena; los bordes se agarran igual)
         ..Default::default()
     };
     let abre = || {

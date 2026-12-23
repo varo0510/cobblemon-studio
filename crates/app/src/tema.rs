@@ -191,6 +191,15 @@ pub fn boton_icono(ui: &Ui, r: Rect, ico: &str, nombre: &str, vale: bool, color:
     icono(ui.painter(), r.shrink(r.width() * 0.21), ico, c, 1.5);
     s.on_hover_text(nombre)
 }
+/// Uno de los de la ventana (minimizar, maximizar, cerrar): sin redondear y con un trazo fino, como los de Windows. `peligro`: el fondo al pasar por encima.
+pub fn boton_ventana(ui: &Ui, r: Rect, ico: &str, nombre: &str, peligro: Option<Color32>) -> Response {
+    let s = zona(ui, r, ("ventana", ico), nombre, true, None);
+    if s.hovered() {
+        ui.painter().rect_filled(r, CornerRadius::same(R), peligro.unwrap_or(HUECO2));
+    }
+    icono(ui.painter(), Rect::from_center_size(r.center(), vec2(15.0, 15.0)), ico, if s.hovered() { PAPEL } else { TENUE }, 1.4);
+    s.on_hover_text(nombre)
+}
 /// Un botón con texto. `fuerte`: el que hace lo importante.
 pub fn boton(ui: &Ui, r: Rect, t: &str, vale: bool, fuerte: bool) -> Response {
     let s = zona(ui, r, ("boton", t), t, vale, None);

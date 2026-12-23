@@ -92,6 +92,7 @@ impl App {
             ui.painter().rect_stroke(r, 0, Stroke::new(3.0, self.tema.acento), StrokeKind::Inside);
             ui.painter().text(r.center(), Align2::CENTER_CENTER, "Suelta aquí tu modelo, tu carpeta o tu fondo", rotulo(26.0), PAPEL);
         }
+        caja(ui, r, "bordes", |ui| self.bordes(ui));
         self.pide_tira(&ctx);
         self.autoguarda(&ctx, false);
     }
@@ -168,13 +169,36 @@ impl App {
     // ---------------------------------------------------------------- arriba
     fn arriba(&mut self, ui: &mut Ui) {
         let r = ui.max_rect();
+        let ctx = ui.ctx().clone();
+        // es la barra de la ventana: lo que queda libre la arrastra, y dos clics la agrandan o la devuelven
+        let entera = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        // (sin coger el foco: si no, se quedaría con el espacio y las flechas)
+        let mueve = ui.interact(r, ui.scope_id().with("mover"), Sense::CLICK | Sense::DRAG);
+        if mueve.drag_started_by(PointerButton::Primary) {
+            ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+        } else if mueve.double_clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!entera));
+        }
         let libre = self.guardar.va.is_none();
         let (d, h) = (self.h.deshara().map(str::to_string), self.h.rehara().map(str::to_string));
-        let b = |x| dentro(r, x, 8.0, 38.0, 38.0);
-        if boton_icono(ui, b(14.0), "deshacer", "Deshacer", libre && d.is_some(), None).on_hover_text(d.map_or("Nada que deshacer".into(), |d| format!("{d} (Ctrl+Z)"))).clicked() {
+        // el logo, y el nombre si hay sitio
+        let logo = self.logo.get_or_insert_with(|| {
+            let i = lector::fuente::Imagen::lee(include_bytes!("../icono/barra.png")).unwrap_or(lector::fuente::Imagen { w: 1, h: 1, rgba: vec![0; 4] });
+            textura(&ctx, "logo", &i)
+        });
+        egui::Image::new(&*logo).paint_at(ui, dentro(r, 17.0, 16.0, 22.0, 22.0));
+        let mut x = 52.0;
+        if r.width() >= 1180.0 {
+            let t = escribe(ui.painter(), dentro(r, 47.0, 8.0, 160.0, 38.0), Align2::LEFT_CENTER, crate::datos::NOMBRE, medio(14.0), TENUE);
+            ui.interact(t, ui.scope_id().with("nombre_app"), Sense::hover()).widget_info(|| egui::WidgetInfo::labeled(egui::Role::Label, true, crate::datos::NOMBRE));
+            ui.painter().line_segment([pos2(t.right() + 14.0, r.top() + 17.0), pos2(t.right() + 14.0, r.top() + 37.0)], Stroke::new(1.0, LINEA));
+            x = t.right() + 22.0 - r.left();
+        }
+        let b = |k: f32| dentro(r, x + k, 8.0, 38.0, 38.0);
+        if boton_icono(ui, b(0.0), "deshacer", "Deshacer", libre && d.is_some(), None).on_hover_text(d.map_or("Nada que deshacer".into(), |d| format!("{d} (Ctrl+Z)"))).clicked() {
             self.h.deshaz();
         }
-        if boton_icono(ui, b(56.0), "rehacer", "Rehacer", libre && h.is_some(), None).on_hover_text(h.map_or("Nada que rehacer".into(), |d| format!("{d} (Ctrl+Y)"))).clicked() {
+        if boton_icono(ui, b(42.0), "rehacer", "Rehacer", libre && h.is_some(), None).on_hover_text(h.map_or("Nada que rehacer".into(), |d| format!("{d} (Ctrl+Y)"))).clicked() {
             self.h.rehaz();
         }
         // quién sale: pulsándolo, «Mis escenas»
@@ -200,9 +224,52 @@ impl App {
             self.lado = if self.lado == Some(Lado::Escenas) { None } else { Some(Lado::Escenas) };
             self.lista = self.datos.escenas();
         }
-        let g = dentro(r, r.width() - 114.0, 8.0, 100.0, 38.0);
+        // los de la ventana, como los de Windows; cerrar se pone rojo
+        let v = |k: f32| dentro(r, r.width() - 150.0 + k * 46.0, 8.0, 46.0, 38.0);
+        let rojo = Color32::from_rgb(196, 43, 28);
+        if boton_ventana(ui, v(0.0), "minimiza", "Minimizar", None).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+        let (ico, n) = if entera { ("restaura", "Restaurar") } else { ("maximiza", "Maximizar") };
+        if boton_ventana(ui, v(1.0), ico, n, None).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!entera));
+        }
+        if boton_ventana(ui, v(2.0), "quita", "Cerrar", Some(rojo)).clicked() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+        }
+        let g = dentro(r, r.width() - 264.0, 8.0, 100.0, 38.0);
         if boton(ui, g, "Guardar", !self.figuras.is_empty(), true).clicked() {
             self.lado = if self.lado == Some(Lado::Guardar) { None } else { Some(Lado::Guardar) };
+        }
+    }
+    /// Los bordes de la ventana, que sin la barra de Windows se agarran aquí. Encima de todo.
+    fn bordes(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        if ctx.input(|i| i.viewport().maximized.unwrap_or(false) || i.viewport().fullscreen.unwrap_or(false)) {
+            return;
+        }
+        let r = ui.max_rect();
+        ui.painter().rect_stroke(r, 0, Stroke::new(1.0, LINEA), StrokeKind::Inside);
+        use egui::viewport::ResizeDirection as D;
+        let (g, e) = (5.0, 14.0);
+        let zonas = [
+            (D::NorthWest, Rect::from_min_size(r.left_top(), vec2(e, e)), CursorIcon::ResizeNorthWest),
+            (D::NorthEast, Rect::from_min_size(r.right_top() - vec2(e, 0.0), vec2(e, e)), CursorIcon::ResizeNorthEast),
+            (D::SouthWest, Rect::from_min_size(r.left_bottom() - vec2(0.0, e), vec2(e, e)), CursorIcon::ResizeSouthWest),
+            (D::SouthEast, Rect::from_min_size(r.right_bottom() - vec2(e, e), vec2(e, e)), CursorIcon::ResizeSouthEast),
+            (D::North, Rect::from_min_max(r.left_top(), pos2(r.right(), r.top() + g)), CursorIcon::ResizeVertical),
+            (D::South, Rect::from_min_max(pos2(r.left(), r.bottom() - g), r.right_bottom()), CursorIcon::ResizeVertical),
+            (D::West, Rect::from_min_max(r.left_top(), pos2(r.left() + g, r.bottom())), CursorIcon::ResizeHorizontal),
+            (D::East, Rect::from_min_max(pos2(r.right() - g, r.top()), r.right_bottom()), CursorIcon::ResizeHorizontal),
+        ];
+        for (k, (d, q, c)) in zonas.into_iter().enumerate() {
+            let s = ui.interact(q, ui.scope_id().with(("borde", k)), Sense::DRAG);
+            if s.hovered() || s.dragged() {
+                ctx.set_cursor_icon(c);
+            }
+            if s.drag_started_by(PointerButton::Primary) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::BeginResize(d));
+            }
         }
     }
 

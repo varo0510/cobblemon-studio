@@ -197,6 +197,8 @@ pub struct App {
     busca: String,
     encontrados: Vec<usize>,
     iconos: HashMap<Origen, Icono>,
+    /// El de la barra de arriba.
+    logo: Option<TextureHandle>,
     pedidos: Vec<Origen>,
 
     pub h: Historial,
@@ -312,6 +314,7 @@ impl App {
             de_carpeta: vec![],
             busca: String::new(),
             iconos: HashMap::new(),
+            logo: None,
             pedidos: vec![],
             h: Historial::default(),
             skins: HashMap::new(),

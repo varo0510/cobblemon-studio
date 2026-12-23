@@ -929,6 +929,37 @@ fn juntar_escenas() {
     assert_eq!(b.a().h.estado().actores.len(), 1);
 }
 
+/// La barra de arriba es la de la ventana: el nombre, los botones de Windows y se arrastra por lo que queda libre.
+#[test]
+fn la_barra_de_la_ventana() {
+    let Some(mut b) = banco("barra") else { return };
+    for n in ["Minimizar", "Maximizar", "Cerrar", "Deshacer", "Guardar"] {
+        assert!(b.h.get_all_by_label(n).any(|x| x.accesskit_node().role() == eframe::egui::accesskit::Role::Button), "falta «{n}»");
+    }
+    assert!(b.h.query_by_label("Cobblemon Studio").is_some());
+    // nada se pisa: el nombre, el Pokémon, Guardar y los botones de la ventana, en orden y sin tocarse
+    let x = |n: &str| b.h.get_all_by_label(n).next().unwrap().rect();
+    let (nombre, quien, guardar, menos, cerrar) = (x("Cobblemon Studio"), x("Charizard. Mis escenas"), x("Guardar"), x("Minimizar"), x("Cerrar"));
+    assert!(
+        nombre.right() < x("Deshacer").left() && quien.right() < guardar.left() && guardar.right() < menos.left() && cerrar.right() <= 1440.0,
+        "{nombre:?} {quien:?} {guardar:?} {menos:?}"
+    );
+    b.retrata("28 barra");
+    // cada botón le pide a Windows lo suyo
+    use eframe::egui::{ViewportCommand as V, ViewportId};
+    for (n, quiere) in [("Minimizar", V::Minimized(true)), ("Maximizar", V::Maximized(true)), ("Cerrar", V::Close)] {
+        b.h.get_all_by_label(n).find(|x| x.accesskit_node().role() == eframe::egui::accesskit::Role::Button).unwrap().click();
+        let mut pide = Vec::new();
+        for _ in 0..3 {
+            b.h.step();
+            pide.extend(b.h.output().viewport_output.get(&ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default());
+        }
+        assert!(pide.contains(&quiere), "{n}: {pide:?}");
+        b.h.remove_cursor();
+        b.h.step();
+    }
+}
+
 #[test]
 fn el_tamano_al_abrir() {
     let t = app::tamano_inicial;
