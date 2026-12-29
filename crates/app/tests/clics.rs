@@ -335,6 +335,8 @@ fn las_escenas_se_guardan_solas() {
     b.pulsa("Escena nueva");
     b.al_dia();
     assert!(b.a().h.estado().luz != estado.luz);
+    // (empieza vacía: antes salía un Charizard, y parecía que se había colado en la escena)
+    assert!(b.a().h.estado().actores.is_empty());
     b.pulsa("Abrir Charizard");
     b.al_dia();
     assert_eq!(b.a().h.estado().luz, estado.luz);
@@ -920,13 +922,13 @@ fn juntar_escenas() {
     assert_eq!(b.h.get_all_by_label("Juntar con la escena abierta").count(), 1);
     b.pulsa("Juntar con la escena abierta");
     b.al_dia();
+    // (la nueva empieza vacía: llegan los de la otra, donde estaban)
     let e = b.a().h.estado();
-    assert_eq!((e.actores.len(), e.actores[1].id, e.elegido, &e.luz), (2, 2, Some(2), &luz));
-    assert!(e.actores[1].x > e.actores[0].x);
+    assert_eq!((e.actores.len(), e.actores[0].id, e.elegido, &e.luz), (1, 1, Some(1), &luz));
     b.retrata("27 juntas");
     b.tecla(Modifiers::COMMAND, Key::Z);
     b.al_dia();
-    assert_eq!(b.a().h.estado().actores.len(), 1);
+    assert!(b.a().h.estado().actores.is_empty());
 }
 
 /// La barra de arriba es la de la ventana: el nombre, los botones de Windows y se arrastra por lo que queda libre.

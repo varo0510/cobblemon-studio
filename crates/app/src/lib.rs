@@ -442,7 +442,7 @@ impl App {
             self.obrero.trae(k);
         }
     }
-    /// Algo en escena desde el primer momento.
+    /// La primera vez que se abre la app, algo en escena. (Una escena nueva empieza vacía.)
     fn primero(&mut self) {
         if let Some(f) = self.catalogo.iter().find(|f| f.nombre == "Charizard").map(|f| f.fuente.clone()) {
             self.pon(f, false, true);
@@ -1476,7 +1476,8 @@ impl App {
         self.h.carga(Escena::default());
         self.guardada = self.h.version;
         (self.id, self.nombre, self.falta_foto, self.toca_guardar, self.no_guarda) = (None, None, false, None, false);
-        self.primero();
+        // (vacía: con un Charizard puesto parecía que se había colado en la escena)
+        self.poniendo = None;
     }
     fn borra_escena(&mut self, id: &str) {
         if let Err(e) = self.datos.borra_escena(id) {
