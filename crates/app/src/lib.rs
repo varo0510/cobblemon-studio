@@ -29,13 +29,13 @@ use graba::{Encargo, Mov, Tanda, Toma, Trabajo};
 use historial::Historial;
 use lector::fuente::{Almacen, Carpeta, Imagen};
 use lector::indice::Indice;
-use lector::paquete::{Modelos, Paquete};
+use lector::paquete::{Dia, Modelos, Paquete};
 use lector::skin::{Biblioteca, Origen, Skin};
 use motor::camara::{Encuadre, Medida, Puesta};
 use motor::escena::{Actor, Camara, Escena, TipoFondo, Vista};
 use motor::posa::{Figura, Toque};
 use motor::{Motor, Vivo};
-use nombres::Ficha;
+use nombres::{Ficha, Filtro};
 use obrero::{Clave, EnUso, Hecho, Mini, Obrero, Para, Reparto};
 use pulso::Pulso;
 use ritmo::Ritmo;
@@ -80,12 +80,15 @@ enum Accion {
     Recupera(String),
     /// De dónde está a dónde estaba.
     RecuperaFondo(PathBuf, PathBuf),
+    /// Unos colores quitados de «Mis fondos», y qué puesto tenían.
+    RecuperaColor(usize, motor::escena::Fondo),
     /// Volver a buscar lo que no estaba.
     Busca,
     /// Cambiar de escena aunque la de ahora no se haya podido guardar. Sin nombre, a una nueva.
     Cambia(Option<String>),
     CierraYa,
     BajaModelos,
+    Novedades,
     Actualiza,
 }
 struct Aviso {
@@ -105,6 +108,8 @@ enum Item {
     Luz(usize),
     Fondo(usize),
     Mio(PathBuf),
+    /// Unos colores guardados, y cómo se llaman.
+    Color(motor::escena::Fondo, String),
     Nuevo,
     Vista(usize),
 }
@@ -196,6 +201,13 @@ pub struct App {
     de_carpeta: Vec<Ficha>,
     busca: String,
     encontrados: Vec<usize>,
+    /// Lo que Cobblemon ha cambiado estos meses, si los modelos lo traen.
+    novedades: Vec<Dia>,
+    /// La lista enseña las novedades, y de qué clase.
+    en_novedades: bool,
+    filtro: Filtro,
+    /// Las que salen, por días.
+    dias: Vec<nombres::Tanda>,
     iconos: HashMap<Origen, Icono>,
     /// El de la barra de arriba.
     logo: Option<TextureHandle>,
@@ -277,6 +289,7 @@ impl App {
         // (la lista que va dentro de la app sirve mientras llegan los modelos)
         let indice = paquete.as_ref().and_then(|p| p.indice().ok()).unwrap_or_else(Indice::propio);
         let version = paquete.as_ref().map(|p| p.version.clone());
+        let novedades = paquete.as_ref().map(Paquete::novedades).unwrap_or_default();
         let hay_modelos = paquete.is_some() || modelos.is_none();
         let almacen = match (de, paquete) {
             (_, Some(p)) => Almacen::Paquete(p),
@@ -299,6 +312,10 @@ impl App {
         let prefs = datos.preferencias();
         let mut a = App {
             encontrados: (0..catalogo.len()).collect(),
+            novedades,
+            en_novedades: false,
+            filtro: Filtro::Todo,
+            dias: vec![],
             catalogo,
             mios: datos.fondos(),
             datos,
@@ -412,6 +429,8 @@ impl App {
         let version = p.version.clone();
         let primera = !std::mem::replace(&mut self.hay_modelos, true);
         self.catalogo = nombres::catalogo(&indice);
+        self.novedades = p.novedades();
+        self.en_novedades &= !self.novedades.is_empty();
         let n = self.catalogo.len();
         self.obrero.usa(EnUso { biblioteca: Arc::new(Biblioteca::nueva(indice, Almacen::Paquete(p))), version: version.clone() });
         if let Some(m) = &self.modelos {
@@ -430,7 +449,8 @@ impl App {
             self.trae(k);
         }
         if !primera {
-            self.avisa(format!("Cobblemon ha cambiado sus modelos: ya tienes los nuevos ({n})."), false);
+            let ver = self.por_ver().then_some(("Ver novedades", Accion::Novedades));
+            self.avisa_con(format!("Cobblemon ha cambiado sus modelos: ya tienes los nuevos ({n})."), false, ver);
         }
     }
     fn version_en_uso(&self) -> &str {
@@ -569,6 +589,7 @@ impl App {
             self.iconos.retain(|o, _| !v.iter().any(|f| f.fuente == *o));
             self.de_carpeta = v;
             self.carpeta = Some(p.to_path_buf());
+            self.en_novedades = false;
             self.prefs.carpetas.retain(|x| x != p);
             self.prefs.carpetas.insert(0, p.to_path_buf());
             self.prefs.carpetas.truncate(8);
@@ -589,14 +610,40 @@ impl App {
     }
     fn ve_a_cobblemon(&mut self) {
         self.carpeta = None;
+        self.en_novedades = false;
         self.busca.clear();
         self.encuentra();
+    }
+    fn ve_a_novedades(&mut self) {
+        self.ve_a_cobblemon();
+        self.en_novedades = true;
+        self.encuentra();
+        if self.por_ver() {
+            self.prefs.novedades = self.lo_ultimo();
+            self.datos.guarda_preferencias(&self.prefs);
+        }
+    }
+    /// Cuáles son las últimas novedades: el día y cuántas (el mismo día puede haber más).
+    fn lo_ultimo(&self) -> Option<String> {
+        self.novedades.first().map(|d| format!("{} {}", d.fecha, d.cambios.len()))
+    }
+    /// Hay novedades que no se han mirado.
+    fn por_ver(&self) -> bool {
+        let x = self.lo_ultimo();
+        x.is_some() && x != self.prefs.novedades
     }
     fn fichas(&self) -> &[Ficha] {
         if self.carpeta.is_some() { &self.de_carpeta } else { &self.catalogo }
     }
     fn encuentra(&mut self) {
-        self.encontrados = nombres::encuentra(self.fichas(), &self.busca);
+        if self.en_novedades {
+            self.dias = nombres::novedades(&self.catalogo, &self.novedades, self.filtro, &self.busca);
+            let mut ya = HashSet::new();
+            self.encontrados = self.dias.iter().flat_map(|d| &d.1).map(|x| x.0).filter(|i| ya.insert(*i)).collect();
+        } else {
+            self.dias.clear();
+            self.encontrados = nombres::encuentra(self.fichas(), &self.busca);
+        }
     }
     /// Un modelo suelto: se copia a la carpeta de la app con lo que se llame como él, y así la escena no lo pierde.
     pub fn abre_modelo(&mut self, p: &Path) {
@@ -1072,13 +1119,41 @@ impl App {
                 .figura()
                 .map_or(vec![], |f| poses::poses(&f.skin).into_iter().map(Item::Pose).chain(poses::caras(&f.skin).into_iter().map(|(c, n)| Item::Cara(c, n))).collect()),
             Some(Apartado::Luz) => (0..motor::luz::ESTILOS.len()).map(Item::Luz).collect(),
-            Some(Apartado::Fondo) => (0..poses::FONDOS.len()).map(Item::Fondo).chain(self.mios.iter().cloned().map(Item::Mio)).chain([Item::Nuevo]).collect(),
+            Some(Apartado::Fondo) => (0..poses::FONDOS.len()).map(Item::Fondo).chain(self.colores()).chain(self.mios.iter().cloned().map(Item::Mio)).chain([Item::Nuevo]).collect(),
             Some(Apartado::Camara) => {
                 let cabeza = self.figura().is_some_and(|f| f.skin.modelo.cabeza().is_some());
                 (0..poses::VISTAS.len()).filter(|i| cabeza || !poses::VISTAS[*i].1.cabeza).map(Item::Vista).collect()
             }
             _ => vec![],
         }
+    }
+    /// Los colores de «Mis fondos», con su nombre: «Degradado mío», «Degradado mío 2»…
+    fn colores(&self) -> impl Iterator<Item = Item> {
+        let v = &self.prefs.colores;
+        v.iter().enumerate().map(|(i, f)| {
+            let n = match f.tipo {
+                TipoFondo::Degradado => "Degradado mío",
+                TipoFondo::Foco => "Foco mío",
+                _ => "Color mío",
+            };
+            let van = v[..=i].iter().filter(|x| x.tipo == f.tipo).count();
+            Item::Color(f.clone(), if van > 1 { format!("{n} {van}") } else { n.into() })
+        })
+    }
+    /// Los colores del fondo de ahora, si se han elegido: con los que se ven, también el que no se ha tocado.
+    fn color_puesto(&self) -> Option<motor::escena::Fondo> {
+        let f = &self.h.estado().fondo;
+        let dos = matches!(f.tipo, TipoFondo::Degradado | TipoFondo::Foco);
+        (dos || f.tipo == TipoFondo::Liso).then(|| motor::escena::Fondo {
+            tipo: f.tipo,
+            color: Some(f.color.clone().unwrap_or_else(|| self.a_juego())),
+            color2: dos.then(|| f.color2.clone().unwrap_or(poses::BORDE.into())),
+            imagen: None,
+        })
+    }
+    fn a_juego(&self) -> String {
+        let c = Motor::a_juego(self.h.estado(), &self.figuras);
+        format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])
     }
     fn nombre_item(i: &Item) -> String {
         match i {
@@ -1088,6 +1163,7 @@ impl App {
             Item::Luz(i) => motor::luz::ESTILOS[*i].nombre.into(),
             Item::Fondo(i) => poses::FONDOS[*i].0.into(),
             Item::Mio(p) => poses::nombre_fondo(p),
+            Item::Color(_, n) => n.clone(),
             Item::Nuevo => "Tu imagen".into(),
             Item::Vista(i) => poses::VISTAS[*i].0.into(),
         }
@@ -1106,6 +1182,7 @@ impl App {
                 f.tipo == e.fondo.tipo && f.color == e.fondo.color && f.color2 == e.fondo.color2
             }
             Item::Mio(p) => e.fondo.imagen.as_ref() == Some(p),
+            Item::Color(c, _) => self.color_puesto().as_ref() == Some(c),
             Item::Nuevo => false,
             Item::Vista(i) => !e.a_mano && (e.vista.giro, e.vista.elev, e.vista.cabeza) == (poses::VISTAS[*i].1.giro, poses::VISTAS[*i].1.elev, poses::VISTAS[*i].1.cabeza),
         }
@@ -1133,6 +1210,7 @@ impl App {
             }
             Item::Luz(i) => e.luz = motor::escena::Luz { estilo: motor::luz::ESTILOS[*i].id.into(), ..Default::default() },
             Item::Fondo(i) => e.fondo = poses::fondo(*i),
+            Item::Color(c, _) => e.fondo = c.clone(),
             Item::Mio(p) => e.fondo = motor::escena::Fondo { tipo: TipoFondo::Imagen, imagen: Some(p.clone()), ..Default::default() },
             Item::Nuevo => {}
             Item::Vista(i) => (e.vista, e.camara, e.a_mano) = (poses::VISTAS[*i].1, None, false),
@@ -1534,6 +1612,10 @@ impl App {
         match a {
             Accion::Actualiza => self.actualiza(ctx),
             Accion::BajaModelos => self.mira_modelos(),
+            Accion::Novedades => {
+                self.abierto = Some(Apartado::Pokemon);
+                self.ve_a_novedades();
+            }
             Accion::Reintentar(o, junto) => self.pon(o, junto, false),
             Accion::AbreCarpeta(p) => {
                 let _ = std::process::Command::new("explorer").arg(p).spawn();
@@ -1547,6 +1629,11 @@ impl App {
                 }
                 self.mios = self.datos.fondos();
                 (self.fondo_mal, self.falta_pintar) = (None, true);
+            }
+            Accion::RecuperaColor(i, f) => {
+                let v = &mut self.prefs.colores;
+                v.insert(i.min(v.len()), f);
+                self.datos.guarda_preferencias(&self.prefs);
             }
             Accion::Recupera(id) => {
                 if let Err(e) = self.datos.recupera_escena(&id) {

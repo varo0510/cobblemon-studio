@@ -1,5 +1,6 @@
 //! Nombres legibles, el catálogo y la búsqueda.
 use lector::indice::{Entrada, Indice};
+use lector::paquete::Dia;
 use lector::skin::Origen;
 
 /// Lo que se puede poner en escena: una ficha de la lista.
@@ -163,6 +164,78 @@ pub fn encuentra(v: &[Ficha], q: &str) -> Vec<usize> {
     r.into_iter().map(|x| x.1).collect()
 }
 
+/// Qué novedades se quieren ver.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Filtro {
+    #[default]
+    Todo,
+    Modelos,
+    Animaciones,
+    Texturas,
+}
+pub const FILTROS: [(Filtro, &str); 4] = [(Filtro::Todo, "Todo"), (Filtro::Modelos, "Modelos"), (Filtro::Animaciones, "Animaciones"), (Filtro::Texturas, "Texturas")];
+impl Filtro {
+    fn deja(self, que: &[String]) -> bool {
+        let hay = |v: &[&str]| que.iter().any(|q| v.contains(&q.as_str()));
+        match self {
+            Filtro::Todo => true,
+            Filtro::Modelos => hay(&["nuevo", "modelo"]),
+            Filtro::Animaciones => hay(&["animaciones", "movimiento"]),
+            Filtro::Texturas => hay(&["textura"]),
+        }
+    }
+}
+/// Un día de novedades: su título, y cuáles de la lista son y qué ha cambiado en cada uno.
+pub type Tanda = (String, Vec<(usize, String)>);
+/// Las novedades que hay que enseñar, buscadas como en la lista entera. Lo que ya no está en ella no sale.
+pub fn novedades(v: &[Ficha], dias: &[Dia], filtro: Filtro, q: &str) -> Vec<Tanda> {
+    let salen: Vec<usize> = encuentra(v, q);
+    let donde: std::collections::HashMap<&str, (usize, usize)> = salen
+        .iter()
+        .enumerate()
+        .filter_map(|(puesto, i)| match &v[*i].fuente {
+            Origen::Cobblemon { geo, .. } => Some((geo.as_str(), (puesto, *i))),
+            _ => None,
+        })
+        .collect();
+    dias.iter()
+        .filter_map(|d| {
+            let mut c: Vec<_> = d.cambios.iter().filter(|c| filtro.deja(&c.que)).filter_map(|c| donde.get(c.geo.as_str()).map(|x| (*x, que_cambia(&c.que)))).collect();
+            c.sort();
+            (!c.is_empty()).then(|| (fecha(&d.fecha), c.into_iter().map(|((_, i), t)| (i, t)).collect()))
+        })
+        .collect()
+}
+fn que_cambia(que: &[String]) -> String {
+    let hay = |x: &str| que.iter().any(|q| q == x);
+    if hay("nuevo") {
+        return "nuevo".into();
+    }
+    let v: Vec<(&str, &str)> = [
+        (hay("modelo"), ("modelo", "modelo cambiado")),
+        (hay("animaciones"), ("animaciones", "animaciones nuevas")),
+        (hay("movimiento") && !hay("animaciones"), ("animaciones", "animaciones retocadas")),
+        (hay("textura"), ("textura", "textura cambiada")),
+    ]
+    .into_iter()
+    .filter_map(|(si, t)| si.then_some(t))
+    .collect();
+    match &v[..] {
+        [] => "cambiado".into(),
+        [x] => x.1.into(),
+        [antes @ .., fin] => format!("{} y {}", antes.iter().map(|x| x.0).collect::<Vec<_>>().join(", "), fin.0),
+    }
+}
+/// `2026-12-03` → «3 de diciembre»
+fn fecha(f: &str) -> String {
+    const MESES: [&str; 12] = ["enero", "febrero", "marzo", "abril", "mayo", "junio", "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"];
+    let mut p = f.split('-').skip(1).map(|x| x.parse::<usize>().unwrap_or(0));
+    match (p.next().and_then(|m| MESES.get(m.wrapping_sub(1))), p.next()) {
+        (Some(m), Some(d)) => format!("{d} de {m}"),
+        _ => f.into(),
+    }
+}
+
 #[cfg(test)]
 mod pruebas {
     use super::*;
@@ -178,6 +251,35 @@ mod pruebas {
         assert_eq!(f("a/0026_raichu/alolan/raichu_alolan_cap.geo.json", "raichu_alolan_cap"), (Some(26), "Raichu".into(), "Alola cap".into()));
         let p = de_fuente(&Origen::Pack { raiz: "x".into(), especie: "venusaur".into(), aspecto: "bruja+mega".into() });
         assert_eq!(p.entero(), "Venusaur Bruja + Mega");
+    }
+    #[test]
+    fn las_novedades() {
+        let c = catalogo(&Indice::propio());
+        let geo = |n: &str| Indice::propio().por_nombre(n).unwrap().geo.clone();
+        let dias: Vec<Dia> = serde_json::from_value(serde_json::json!([
+            { "fecha": "2026-12-23", "cambios": [
+                { "geo": geo("pinsir"), "que": ["animaciones", "movimiento"] },
+                { "geo": geo("miltank"), "que": ["modelo", "animaciones", "movimiento", "textura"] },
+                { "geo": "uno/que/ya/no/esta.geo.json", "que": ["nuevo"] } ] },
+            { "fecha": "2026-11-03", "cambios": [{ "geo": geo("xerneas_neutral"), "que": ["nuevo"] }, { "geo": geo("pinsir"), "que": ["movimiento"] }, { "geo": geo("blastoise"), "que": ["textura", "raro"] }] }
+        ]))
+        .unwrap();
+        let ve = |f, q: &str| {
+            let v = novedades(&c, &dias, f, q);
+            v.iter().map(|(d, l)| format!("{d}: {}", l.iter().map(|(i, t)| format!("{} {t}", c[*i].entero())).collect::<Vec<_>>().join("; "))).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            ve(Filtro::Todo, ""),
+            [
+                "23 de diciembre: Pinsir animaciones nuevas; Miltank modelo, animaciones y textura",
+                "3 de noviembre: Blastoise textura cambiada; Pinsir animaciones retocadas; Xerneas neutral nuevo"
+            ]
+        );
+        assert_eq!(ve(Filtro::Modelos, ""), ["23 de diciembre: Miltank modelo, animaciones y textura", "3 de noviembre: Xerneas neutral nuevo"]);
+        assert_eq!(ve(Filtro::Texturas, "blas"), ["3 de noviembre: Blastoise textura cambiada"]);
+        assert_eq!(ve(Filtro::Animaciones, "pinsir").len(), 2);
+        assert!(ve(Filtro::Animaciones, "xerneas").is_empty());
+        assert_eq!((fecha("2027-01-09"), fecha("rara")), ("9 de enero".into(), "rara".into()));
     }
     #[test]
     fn buscar() {

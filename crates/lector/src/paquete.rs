@@ -26,6 +26,20 @@ pub struct Ficha {
     pub sha256: String,
 }
 
+/// Lo que cambió en Cobblemon un día.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Dia {
+    /// `2026-12-23`
+    pub fecha: String,
+    pub cambios: Vec<Cambio>,
+}
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct Cambio {
+    pub geo: String,
+    /// `nuevo`, `modelo`, `animaciones` (hay nuevas), `movimiento` (las que había, retocadas) y `textura`.
+    pub que: Vec<String>,
+}
+
 /// Un paquete abierto: entero en memoria, así nada lo tiene cogido en el disco cuando toca borrarlo.
 #[derive(Clone)]
 pub struct Paquete {
@@ -46,6 +60,10 @@ impl Paquete {
     }
     pub fn indice(&self) -> Res<Indice> {
         Indice::lee(&self.lee("indice.json")?)
+    }
+    /// Lo que ha cambiado estos meses, lo último primero. Los paquetes de antes no lo traen: entonces, nada.
+    pub fn novedades(&self) -> Vec<Dia> {
+        self.lee("novedades.json").ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
     }
 }
 

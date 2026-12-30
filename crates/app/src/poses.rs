@@ -132,6 +132,8 @@ pub const FONDOS: &[(&str, TipoFondo, &str, &str)] = &[
     ("Menta", TipoFondo::Foco, "#c8f0dd", "#57a98b"),
     ("Sin fondo", TipoFondo::Transparente, "", ""),
 ];
+/// El segundo color, mientras no se elige otro.
+pub const BORDE: &str = "#101218";
 pub fn fondo(i: usize) -> Fondo {
     let (_, tipo, a, b) = FONDOS[i];
     let c = |s: &str| (!s.is_empty()).then(|| s.to_string());

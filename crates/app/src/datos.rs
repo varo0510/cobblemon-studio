@@ -1,7 +1,7 @@
 //! Lo que la app guarda: escenas, fondos propios, iconos y preferencias. Todo en una carpeta, en archivos que se pueden abrir.
 use lector::fuente::escribe;
 use lector::paquete::Modelos;
-use motor::escena::Escena;
+use motor::escena::{Escena, Fondo};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -16,6 +16,10 @@ pub struct Preferencias {
     /// Las carpetas de skins abiertas, la última primero.
     pub carpetas: Vec<PathBuf>,
     pub ultima: Option<String>,
+    /// Las últimas novedades de Cobblemon que se han mirado.
+    pub novedades: Option<String>,
+    /// Los colores guardados en «Mis fondos», en el orden en que se guardaron.
+    pub colores: Vec<Fondo>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -1,8 +1,9 @@
 //! Lo que se ve: la foto, casi a pantalla completa, y alrededor dos franjas de mandos.
 use crate::graba::Mov;
 use crate::manos::Cual;
+use crate::nombres::FILTROS;
 use crate::obrero::Para;
-use crate::poses::{FORMAS, con_mayuscula, legible};
+use crate::poses::{BORDE, FORMAS, con_mayuscula, legible};
 use crate::tema::*;
 use crate::{Apartado, App, Arrastre, Icono, Item, LIMITES, Lado, Que, TAMANOS, nombre_carpeta, textura};
 use eframe::egui::{self, Align2, Color32, CornerRadius, CursorIcon, Key, PointerButton, Rect, ScrollArea, Sense, Stroke, StrokeKind, TextEdit, Ui, pos2, vec2};
@@ -552,8 +553,17 @@ impl App {
                             .clicked();
                     (s.clicked(), fuera, b)
                 };
-                if fila(ui, "pokemon", "Cobblemon", Some(self.carpeta.is_none()), false).0 {
+                if fila(ui, "pokemon", "Cobblemon", Some(self.carpeta.is_none() && !self.en_novedades), false).0 {
                     self.ve_a_cobblemon();
+                }
+                if !self.novedades.is_empty() {
+                    let (abre, _, q) = fila(ui, "novedades", "Novedades", Some(self.en_novedades), false);
+                    if self.por_ver() {
+                        ui.painter().circle_filled(pos2(q.right() - 14.0, q.center().y), 4.0, self.tema.acento);
+                    }
+                    if abre {
+                        self.ve_a_novedades();
+                    }
                 }
                 for p in self.prefs.carpetas.clone() {
                     let (abre, quita, _) = fila(ui, "carpeta", &nombre_carpeta(&p), Some(self.carpeta.as_ref() == Some(&p)), true);
@@ -573,23 +583,73 @@ impl App {
         });
     }
     fn pinta_fichas(&mut self, ui: &mut Ui) {
+        if self.en_novedades {
+            let r = ui.max_rect();
+            let mut x = 0.0;
+            for (f, n) in FILTROS {
+                let w = ancho(ui, n, medio(13.0)) + 24.0;
+                let q = dentro(r, x, 0.0, w, 28.0);
+                let on = self.filtro == f;
+                let s = opcion(ui, q, n, on, true);
+                escribe(ui.painter(), q, Align2::CENTER_CENTER, n, medio(13.0), if on { PAPEL } else { TENUE });
+                if s.clicked() {
+                    self.filtro = f;
+                    self.encuentra();
+                }
+                x += w + 6.0;
+            }
+            ui.add_space(34.0);
+        }
+        if self.encontrados.is_empty() && self.en_novedades && self.busca.trim().is_empty() {
+            return nota(ui, "De esto no ha cambiado nada en los últimos tres meses.");
+        }
         if self.encontrados.is_empty() {
-            return nota(ui, &if self.busca.is_empty() { "Aquí no hay nada todavía.".to_string() } else { format!("Ningún Pokémon se llama «{}».", self.busca) });
+            return nota(
+                ui,
+                &if self.busca.is_empty() {
+                    "Aquí no hay nada todavía.".to_string()
+                } else {
+                    format!("{} «{}».", if self.en_novedades { "Ninguna novedad es de" } else { "Ningún Pokémon se llama" }, self.busca)
+                },
+            );
         }
         let w = ui.available_width() - 12.0;
-        let n = ((w + 6.0) / 178.0).floor().max(1.0) as usize;
+        // (las novedades, por días y con lo que ha cambiado: algo más anchas)
+        let n = ((w + 6.0) / if self.en_novedades { 236.0 } else { 178.0 }).floor().max(1.0) as usize;
         let (an, al) = ((w + 6.0) / n as f32 - 6.0, 54.0);
-        let filas = self.encontrados.len().div_ceil(n);
+        // cada fila, a su altura: el título de un día, o unas fichas (desde la que hace tantas) y qué ha cambiado en cada una
+        enum Fila {
+            Dia(String),
+            Fichas(usize, Vec<(usize, String)>),
+        }
+        let (mut filas, mut alto, mut van) = (vec![], 0.0, 0);
+        let todas = [(String::new(), self.encontrados.iter().map(|i| (*i, String::new())).collect())];
+        for (dia, v) in if self.en_novedades { &self.dias[..] } else { &todas[..] } {
+            if !dia.is_empty() {
+                filas.push((alto, Fila::Dia(dia.clone())));
+                alto += 24.0;
+            }
+            for c in v.chunks(n) {
+                filas.push((alto, Fila::Fichas(van, c.to_vec())));
+                (alto, van) = (alto + al + 6.0, van + c.len());
+            }
+        }
         let ahora = self.elegido().map(|a| a.fuente.clone());
         let mut pone = None;
         let mut pide: Vec<_> = self.h.estado().actores.iter().map(|a| a.fuente.clone()).filter(|f| !self.iconos.contains_key(f)).collect();
-        ScrollArea::vertical().id_salt((&self.carpeta, &self.busca)).auto_shrink(false).show_viewport(ui, |ui, v| {
-            ui.set_height(filas as f32 * (al + 6.0));
+        ScrollArea::vertical().id_salt((&self.carpeta, &self.busca, self.en_novedades, self.filtro as u8)).auto_shrink(false).show_viewport(ui, |ui, v| {
+            ui.set_height(alto);
             let o = ui.max_rect().min;
-            let (a, b) = ((v.top() / (al + 6.0)).floor().max(0.0) as usize, (v.bottom() / (al + 6.0)).ceil() as usize);
-            for i in a * n..(b.min(filas) * n).min(self.encontrados.len()) {
-                let f = &self.fichas()[self.encontrados[i]];
-                let q = Rect::from_min_size(o + vec2((i % n) as f32 * (an + 6.0), (i / n) as f32 * (al + 6.0)), vec2(an, al));
+            let mut ven = vec![];
+            for (y, f) in filas.iter().filter(|(y, _)| *y < v.bottom() && y + al + 6.0 > v.top()) {
+                match f {
+                    Fila::Dia(d) => _ = escribe(ui.painter(), Rect::from_min_size(o + vec2(2.0, *y), vec2(w, 22.0)), Align2::LEFT_CENTER, d, medio(13.0), TENUE),
+                    Fila::Fichas(de, c) => ven.extend(c.iter().enumerate().map(|(k, (cual, que))| (de + k, *cual, que, vec2(k as f32 * (an + 6.0), *y)))),
+                }
+            }
+            for (i, cual, que, d) in ven {
+                let f = &self.fichas()[cual];
+                let q = Rect::from_min_size(o + d, vec2(an, al));
                 let on = ahora.as_ref() == Some(&f.fuente);
                 let s = zona(ui, q, ("ficha", i), &f.entero(), true, Some(on));
                 let p = ui.painter();
@@ -611,11 +671,16 @@ impl App {
                     }
                 }
                 let t = dentro(q, 60.0, 0.0, an - 68.0, al);
-                let abajo = [f.num.map(|x| format!("{x:03}")).unwrap_or_default(), f.forma.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ");
-                if abajo.is_empty() {
-                    escribe(p, t, Align2::LEFT_CENTER, &f.nombre, rotulo(14.5), PAPEL);
+                let nombre = if que.is_empty() { f.nombre.clone() } else { f.entero() };
+                let abajo = if !que.is_empty() {
+                    que.clone()
                 } else {
-                    escribe(p, dentro(t, 0.0, 8.0, t.width(), 20.0), Align2::LEFT_CENTER, &f.nombre, rotulo(14.5), PAPEL);
+                    [f.num.map(|x| format!("{x:03}")).unwrap_or_default(), f.forma.clone()].into_iter().filter(|x| !x.is_empty()).collect::<Vec<_>>().join(" · ")
+                };
+                if abajo.is_empty() {
+                    escribe(p, t, Align2::LEFT_CENTER, &nombre, rotulo(14.5), PAPEL);
+                } else {
+                    escribe(p, dentro(t, 0.0, 8.0, t.width(), 20.0), Align2::LEFT_CENTER, &nombre, rotulo(14.5), PAPEL);
                     escribe(p, dentro(t, 0.0, 27.0, t.width(), 18.0), Align2::LEFT_CENTER, &abajo, texto(12.0), TENUE);
                 }
                 if on {
@@ -1045,9 +1110,7 @@ impl App {
                 TipoFondo::Transparente => "transparente",
                 _ => "liso",
             };
-            let juego = motor::Motor::a_juego(self.h.estado(), &self.figuras);
-            let juego = format!("#{:02x}{:02x}{:02x}", juego[0], juego[1], juego[2]);
-            let c1 = f.color.clone().filter(|_| f.tipo != TipoFondo::Auto).unwrap_or(juego);
+            let c1 = f.color.clone().filter(|_| f.tipo != TipoFondo::Auto).unwrap_or_else(|| self.a_juego());
             if let Some(v) = lista(ui, "Cómo es", &t, ahora) {
                 let c = c1.clone();
                 self.h.cambia("tipo de fondo", None, |e| {
@@ -1077,12 +1140,29 @@ impl App {
                 });
             }
             if dos {
-                self.c(ui, if f.tipo == TipoFondo::Foco { "Color de los bordes" } else { "Color de abajo" }, f.color2.as_deref().unwrap_or("#101218"), |e, v| {
-                    e.fondo.color2 = Some(v)
-                });
+                self.c(ui, if f.tipo == TipoFondo::Foco { "Color de los bordes" } else { "Color de abajo" }, f.color2.as_deref().unwrap_or(BORDE), |e, v| e.fondo.color2 = Some(v));
             }
         }
         ui.add_space(4.0);
+        // (los que ya vienen en la lista no hace falta guardarlos)
+        if let Some(c) = self.color_puesto().filter(|c| !(0..crate::poses::FONDOS.len()).any(|i| crate::poses::fondo(i) == *c)) {
+            match self.prefs.colores.iter().position(|x| *x == c) {
+                None => {
+                    if self.llano(ui, "Guardar en «Mis fondos»", true) {
+                        self.prefs.colores.push(c);
+                        self.datos.guarda_preferencias(&self.prefs);
+                        self.avisa("Guardado: lo tienes en Fondo, en todas tus escenas.", false);
+                    }
+                }
+                Some(i) => {
+                    if self.llano(ui, "Quitar este de «Mis fondos»", true) {
+                        self.prefs.colores.remove(i);
+                        self.datos.guarda_preferencias(&self.prefs);
+                        self.avisa_con("Quitado de «Mis fondos».", false, Some(("Recuperarlo", crate::Accion::RecuperaColor(i, c))));
+                    }
+                }
+            }
+        }
         if self.llano(ui, "Volver al que va a juego", f.tipo != TipoFondo::Auto) {
             self.h.cambia("fondo a juego", None, |e| e.fondo = Default::default());
         }

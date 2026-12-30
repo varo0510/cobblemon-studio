@@ -474,6 +474,9 @@ impl Servidor {
     }
     /// Con estas especies, y las rutas cambiadas de `de` a `a` (como cuando Cobblemon reordena sus carpetas).
     fn publica(&self, version: &str, especies: &[&str], de: &str, a: &str) {
+        self.publica_con(version, especies, de, a, "");
+    }
+    fn publica_con(&self, version: &str, especies: &[&str], de: &str, a: &str, novedades: &str) {
         use sha2::Digest;
         use std::io::Write;
         fn rutas(v: &serde_json::Value, out: &mut std::collections::BTreeSet<String>) {
@@ -498,6 +501,10 @@ impl Servidor {
         for r in rs {
             mete(&r.replace(de, a), &std::fs::read(clon().unwrap().join(&r)).unwrap_or_default());
         }
+        if !novedades.is_empty() {
+            z.start_file("novedades.json", zip::write::SimpleFileOptions::default()).unwrap();
+            z.write_all(novedades.as_bytes()).unwrap();
+        }
         let b = z.finish().unwrap().into_inner();
         let suma: String = sha2::Sha256::digest(&b).iter().map(|x| format!("{x:02x}")).collect();
         let ficha = format!(r#"{{"formato":1,"version":"{version}","modelos":{},"bytes":{},"sha256":"{suma}"}}"#, especies.len(), b.len());
@@ -505,6 +512,53 @@ impl Servidor {
         w.insert(format!("/releases/download/m-{version}/modelos.zip"), b);
         w.insert("/releases/latest/download/modelos.json".into(), ficha.into());
     }
+}
+
+/// Lo que Cobblemon ha cambiado, por días: se avisa, se filtra, se busca y se pone en la escena.
+#[test]
+fn las_novedades() {
+    if clon().is_none() {
+        return;
+    }
+    let raiz = std::env::temp_dir().join(format!("clics novedades {}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&raiz);
+    let s = Servidor::nuevo();
+    let abre = |r: &Path| ventana_con(r, DeDonde::Internet(lector::paquete::Modelos::de_sitio(r, &s.dir)));
+    let _turno = TURNOS[1].lock().unwrap_or_else(|e| e.into_inner());
+    let tres = ["charizard", "squirtle", "wartortle"];
+    s.publica("uno", &tres, "", "");
+    let mut b = Banco { h: abre(&raiz), raiz, _turno };
+    b.espera("los modelos", |b| b.a().hay_modelos);
+    b.al_dia();
+    assert!(b.h.query_by_label("Novedades").is_none(), "estos modelos no traen novedades");
+    b.h.state_mut().0.cierra();
+    let i = lector::indice::Indice::propio();
+    let geo = |n: &str| i.por_nombre(n).unwrap().geo.clone();
+    let lista = serde_json::json!([
+        { "fecha": "2026-12-23", "cambios": [{ "geo": geo("squirtle"), "que": ["animaciones"] }] },
+        { "fecha": "2026-12-04", "cambios": [{ "geo": geo("squirtle"), "que": ["textura"] }, { "geo": geo("wartortle"), "que": ["modelo"] }] }
+    ]);
+    s.publica_con("dos", &tres, "", "", &lista.to_string());
+    b.h = abre(&b.raiz);
+    b.espera("el aviso", |b| b.h.query_by_label("Ver novedades").is_some());
+    b.al_dia();
+    b.retrata("18 novedades");
+    b.pulsa("Ver novedades");
+    let cuantos = |b: &Banco, n: &str| b.h.query_all_by_label(n).count();
+    assert_eq!((cuantos(&b, "Squirtle"), cuantos(&b, "Wartortle")), (2, 1));
+    b.pulsa("Animaciones");
+    assert_eq!((cuantos(&b, "Squirtle"), cuantos(&b, "Wartortle")), (1, 0));
+    b.pulsa("Modelos");
+    assert_eq!((cuantos(&b, "Squirtle"), cuantos(&b, "Wartortle")), (0, 1));
+    b.pulsa("Wartortle");
+    b.al_dia();
+    assert!(b.nombres()[0].contains("wartortle"));
+    b.pulsa("Cobblemon");
+    assert_eq!(cuantos(&b, "Modelos"), 0, "el filtro es solo de las novedades");
+    assert_eq!(cuantos(&b, "Squirtle"), 1);
+    b.h.state_mut().0.cierra();
+    let p = Datos { raiz: b.raiz.clone() }.preferencias();
+    assert_eq!(p.novedades.as_deref(), Some("2026-12-23 1"), "ya vistas: no se avisa otra vez");
 }
 
 /// Como quien la estrena, y como quien la abre cuando Cobblemon ha cambiado algo.
@@ -905,6 +959,51 @@ fn papelera_copias_y_sesiones() {
     assert_eq!(b.datos().fondos().len(), 0);
     b.pulsa("Recuperarla");
     assert_eq!(b.datos().fondos().len(), 1);
+}
+
+/// Una mezcla de colores se guarda en «Mis fondos» y sirve en otra escena, y otro día.
+#[test]
+fn guardar_colores_de_fondo() {
+    let Some(mut b) = banco("colores") else { return };
+    b.pulsa("Fondo");
+    b.pulsa("Ajustar");
+    b.al_dia();
+    let hay = |b: &Banco, n: &str| b.h.query_all_by_label(n).count();
+    assert_eq!(hay(&b, "Guardar en «Mis fondos»"), 0, "el que va a juego no son unos colores");
+    b.elige("Fondo", "Ocaso");
+    assert_eq!(hay(&b, "Guardar en «Mis fondos»"), 0, "ese ya está en la lista");
+    let pon = |b: &mut Banco, tipo, a: &str, c: Option<&str>| {
+        let f = motor::escena::Fondo { tipo, color: Some(a.into()), color2: c.map(String::from), imagen: None };
+        b.h.state_mut().0.h.cambia("fondo", None, |e| e.fondo = f);
+        b.al_dia();
+    };
+    pon(&mut b, TipoFondo::Degradado, "#5a0018", None);
+    b.pulsa("Guardar en «Mis fondos»");
+    b.al_dia();
+    pon(&mut b, TipoFondo::Degradado, "#00185a", Some("#ff00aa"));
+    b.pulsa("Guardar en «Mis fondos»");
+    b.al_dia();
+    b.h.get_by_label("Degradado mío 2").scroll_to_me();
+    for _ in 0..40 {
+        b.h.step();
+    }
+    b.retrata("19 colores míos");
+    // en una escena nueva, y al abrir la app otro día
+    b.h.state_mut().0.cierra();
+    b.h = ventana(&b.raiz);
+    b.al_dia();
+    b.h.state_mut().0.lado = Some(Lado::Escenas);
+    b.h.step();
+    b.pulsa("Escena nueva");
+    b.elige("Fondo", "Degradado mío");
+    let f = b.a().h.estado().fondo.clone();
+    assert_eq!((f.tipo, f.color.as_deref(), f.color2.as_deref()), (TipoFondo::Degradado, Some("#5a0018"), Some("#101218")));
+    // quitarlo no cambia la escena, y se puede recuperar en su sitio
+    b.pulsa("Ajustar");
+    b.pulsa("Quitar este de «Mis fondos»");
+    assert!(hay(&b, "Degradado mío") == 1 && hay(&b, "Degradado mío 2") == 0 && b.a().h.estado().fondo == f);
+    b.pulsa("Recuperarlo");
+    assert_eq!(b.datos().preferencias().colores.iter().map(|c| c.color.as_deref().unwrap()).collect::<Vec<_>>(), ["#5a0018", "#00185a"]);
 }
 
 /// Los de otra escena guardada se traen a la abierta con un botón, y se deshace como todo.
