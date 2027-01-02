@@ -168,7 +168,9 @@ pub fn graba(
                 f.avanza(t)
             }
             let k = 1.0 - (segundos - va) / FUNDE;
-            if k > 0.0 && f.actor.animado && f.actor.anim.is_none() {
+            // (también una suelta que se repite: puede no dar tiempo a que acabe)
+            let repite = f.actor.anim.as_deref().and_then(|n| f.skin.clip(n)).is_some_and(|c| c.bucle);
+            if k > 0.0 && (repite || f.actor.animado && f.actor.anim.is_none()) {
                 f.funde(segundos, k * k * (3.0 - 2.0 * k));
             }
         }
@@ -187,6 +189,16 @@ pub fn graba(
         }
     }
     Ok(())
+}
+
+/// Cuántos segundos grabar. `dura`: su animación; `entera`: un ataque suelto, que no se corta. Una que se repite va en ciclos enteros, para
+/// que no dé un salto, salvo que se pase mucho de lo pedido: entonces manda lo pedido.
+pub fn cuanto(pide: f64, dura: f64, entera: bool) -> f64 {
+    if dura <= 0.2 {
+        return pide;
+    }
+    let ciclos = dura.max(((pide / dura).round() * dura).min(12.0));
+    if entera || (ciclos - pide).abs() <= motor::posa::margen(pide) { ciclos } else { pide }
 }
 
 /// Seis ángulos en una sola imagen.
@@ -357,6 +369,17 @@ fn archivo_de(n: &str) -> String {
 
 #[cfg(test)]
 mod pruebas {
+    #[test]
+    fn lo_que_se_graba() {
+        use super::cuanto;
+        // (una postura de 32 segundos: se pedían 7 y salían los 32)
+        assert_eq!(cuanto(7.0, 32.0, false), 7.0);
+        assert_eq!((cuanto(12.0, 40.0, false), cuanto(7.0, 11.0, false), cuanto(7.0, 4.6, false)), (12.0, 7.0, 7.0));
+        // las que se repiten, en ciclos enteros cerca de lo pedido
+        assert_eq!((cuanto(5.0, 2.0, false), cuanto(5.0, 6.0, false), cuanto(12.0, 5.0, false)), (6.0, 6.0, 10.0));
+        // un ataque, entero; y sin animación, lo pedido
+        assert_eq!((cuanto(2.0, 14.0, true), cuanto(5.0, 0.0, false)), (14.0, 5.0));
+    }
     #[test]
     fn nombres_de_archivo() {
         assert_eq!(super::archivo_de("Raichu Alola: ¿qué? «x/y»"), "raichu_alola_que_x_y");

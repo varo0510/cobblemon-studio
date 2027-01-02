@@ -232,7 +232,7 @@ impl Clip {
     /// Los dos relojes de un instante. `fijo`: congelado (en un bucle, el último fotograma es el último y no vuelve al primero).
     pub fn relojes(&self, t: f64, fijo: bool) -> (f64, f64, f64) {
         let dura = if self.dura == 0.0 { 1.0 } else { self.dura };
-        (if self.bucle && !fijo { t % dura } else { t.min(dura) }, if self.bucle || self.sin_fin { t } else { t.min(dura) }, dura)
+        (if self.bucle && !fijo { t.rem_euclid(dura) } else { t.min(dura) }, if self.bucle || self.sin_fin { t } else { t.min(dura) }, dura)
     }
 }
 

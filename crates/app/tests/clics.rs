@@ -764,6 +764,17 @@ fn gif_video_angulos_y_sesion() {
     assert!(a.as_raw().iter().zip(c.as_raw()).filter(|(x, y)| x.abs_diff(**y) > 30).count() > 20_000);
     let copia = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../salida/ventana");
     std::fs::copy(&p, copia.join("vuelta.gif")).unwrap();
+    // en combate su animación dura 40 segundos: se graba lo pedido, no los 40
+    let (postura, anim) = (b.a().h.estado().actores[0].postura.clone(), b.a().h.estado().actores[0].anim.clone());
+    for (n, suelta) in [("combate.gif", None), ("suelta.gif", Some("animation.charizard.battle_idle".to_string()))] {
+        b.h.state_mut().0.h.cambia("postura", None, |e| (e.actores[0].postura, e.actores[0].anim, e.actores[0].animado) = (Some("battle".into()), suelta, true));
+        b.al_dia();
+        let p = saca(&mut b, "GIF", n);
+        let dura: u32 = gif(&p).1.iter().map(|f| f.delay().numer_denom_ms().0).sum();
+        assert!((1000..4200).contains(&dura), "{n}: {dura}");
+    }
+    b.h.state_mut().0.h.cambia("postura", None, |e| (e.actores[0].postura, e.actores[0].anim) = (postura, anim));
+    b.al_dia();
     let p = saca(&mut b, "Vídeo", "vuelta.mp4");
     let v = std::fs::read(&p).unwrap();
     assert!(v.len() > 100_000 && &v[4..8] == b"ftyp", "{}", v.len());

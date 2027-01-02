@@ -201,6 +201,10 @@ fn distancia(a: &Colocado, b: &Colocado) -> f64 {
     let n = a.huesos.len().max(1) as f64;
     a.huesos.iter().zip(&b.huesos).map(uno).sum::<f64>() / n + 4.0 * a.visible.iter().zip(&b.visible).filter(|x| x.0 != x.1).count() as f64 / n
 }
+/// Cuánto se puede apartar de lo pedido para que el final enlace: más ya no es lo que se pidió.
+pub fn margen(pide: f64) -> f64 {
+    (pide * 0.25).max(1.0)
+}
 /// Cuántos segundos grabar para que el final enlace con el principio: lo más parecido a lo pedido en que todo vuelve a su sitio. Muchos
 /// respiran con fórmulas que no dicen cuánto duran, y con una duración cualquiera el bucle daba un tirón.
 pub fn bucle(fs: &[Figura], pide: f64, fps: f64) -> f64 {
@@ -223,7 +227,7 @@ pub fn bucle(fs: &[Figura], pide: f64, fps: f64) -> f64 {
         };
         vivos.iter().zip(&inicio).map(uno).sum::<f64>() + 0.01 * (l - pide).abs()
     };
-    let (a, b) = ((pide * 0.6).max(1.0), (pide * 1.6).min(12.0));
+    let (a, b) = ((pide - margen(pide)).max(1.0), (pide + margen(pide)).min(12.0));
     let n = |s: f64| (s * fps).round() as usize;
     (n(a)..=n(b)).map(|k| k as f64 * paso).map(|l| (coste(l), l)).min_by(|x, y| x.0.total_cmp(&y.0)).map_or(pide, |x| x.1)
 }

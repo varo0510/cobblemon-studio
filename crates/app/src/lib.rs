@@ -1351,20 +1351,20 @@ impl App {
         let par = |x: f64| ((x / 2.0).round() as u32).max(1) * 2;
         (par(w), par(h))
     }
-    /// Ciclos enteros de la animación, para que el bucle no dé un salto; un ataque suelto, lo que dure.
+    /// Lo que va a durar lo que se grabe, según la animación del elegido.
     fn duracion(&self) -> f64 {
         let (pide, anima) = (self.guardar.segundos, self.guardar.mov == Mov::Nada);
         let vale = |a: &Actor| a.animado || (anima && a.anim.is_some());
         let sel = self.elegido().map(|a| a.id);
         let f = self.figuras.iter().find(|f| Some(f.actor.id) == sel && vale(&f.actor)).or(self.figuras.iter().find(|f| vale(&f.actor)));
-        let l = f.map_or(0.0, |f| {
+        let (l, entera) = f.map_or((0.0, false), |f| {
             let dura = |n: &str| f.skin.clip(n).map_or(0.0, |c| c.dura);
             match &f.actor.anim {
-                Some(n) => dura(n),
-                None => motor::posa::postura(&f.skin, &f.actor).map_or(0.0, |p| p.clips.iter().map(|c| dura(c)).fold(0.0, f64::max)),
+                Some(n) => (dura(n), f.skin.clip(n).is_some_and(|c| !c.bucle)),
+                None => (motor::posa::postura(&f.skin, &f.actor).map_or(0.0, |p| p.clips.iter().map(|c| dura(c)).fold(0.0, f64::max)), false),
             }
         });
-        if l > 0.2 { l.max(((pide / l).round() * l).min(12.0)) } else { pide }
+        graba::cuanto(pide, l, entera)
     }
     /// Lo que se enseña de una skin; solo lo que el Pokémon tiene.
     fn tomas(&self) -> Vec<Toma> {
